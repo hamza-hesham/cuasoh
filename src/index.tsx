@@ -1,258 +1,209 @@
 #!/usr/bin/env node
-// import { input } from "@inquirer/prompts";
-import { Ollama } from "ollama";
-import chalk from "chalk";
-import ora from "ora";
-import { readFile } from "./tools/file-tools.js";
-import { appState } from "./state.js";
-import readline from 'node:readline';
-import { dispatchTool, tools } from "./tools/registry.js";
-import handleCommand from "./commands.js";
-import { createTerminal, indexedColor, terminalDraw, terminalResize, createSize } from "terminui";
-import { Box, Column, terminalDrawJsx, Text, Panel, Cursor, Row, Label } from "terminui/jsx";
-import { fillConstraint, lengthConstraint, Color } from "terminui";
-import { stdin as input, stdout as output } from "node:process";
-import { createBackend } from "./backend.js";
-import { UserMessage, } from "./components/message.js";
+import React, { useState, useCallback, useRef } from 'react';
+import { render, Box, Text, useInput, useStdout } from 'ink';
+import { TextInput } from '@inkjs/ui';
+import { Ollama } from 'ollama';
+import { appState } from './state.js';
+import { tools, dispatchTool } from './tools/registry.js';
+import handleCommand, { commands } from './commands.js';
+import { UserMessage, AssistantMessage } from './components/message.js';
+import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
 
-// const customFetch = (url: URL|RequestInfo, options: RequestInit) => {
-//   return fetch(url, {
-//     ...options,
-//     dispatcher: new Agent({ 
-//       headersTimeout: 0, // 0 means no timeout (infinite)
-//       bodyTimeout: 0 
-//     })
-//   });
-// };
-
-const ollama = new Ollama();
-
-const THEME = {
-    accent: indexedColor(81),
-    muted: indexedColor(244),
-    success: indexedColor(84),
-    user: indexedColor(111),
-    assistant: indexedColor(222)
+interface ToolCall {
+    function: { name: string; arguments: any };
 }
 
-interface ChatMessage {
-    role: 'user' | 'assistant';
-    content: string;
-}
-interface AppState {
-    messages: ChatMessage[];
-    input: string;
-    status: string;
-    busy: boolean;
-    scrollOffset: number;
-}
-const state: AppState = {
-    messages: [{ role: 'assistant', content: 'Welcome. Type a message or /exit to quit.' }],
-    input: '',
-    status: 'Ready',
-    busy: false,
-    scrollOffset: 0,
-};
 
-function render(terminal: ReturnType<typeof createTerminal>) {
-    const transcript = appState.conversationHistory
-        .map((m) => `${m.role === 'user' ? 'You' : 'AI'}: ${m.content}`)
-        .join('\n\n');
 
-    terminalDrawJsx(terminal, (
-        <Column constraints={[lengthConstraint(3), fillConstraint(1), lengthConstraint(4)]} gap={1}>
-            {/* Status Bar */}
-            <Panel title="lite-code" p={0} fg={THEME.accent}>
-                <Row constraints={[lengthConstraint(12), fillConstraint(1), lengthConstraint(20)]}>
-                    <Label text={state.busy ? 'BUSY' : 'READY'} fg={state.busy ? Color.LightYellow : Color.LightGreen} bold />
-                    <Label text={state.status} align="center" fg={THEME.muted} />
-                    <Label text={`model: ${appState.model}`} align="right" fg={THEME.muted} />
-                </Row>
-            </Panel>
-            {/* Chat Area */}
-            <Panel title="conversation" p={0} fg={THEME.accent}>
-                {/* <Text text={transcript} wrap={{ trim: true }} scroll={[state.scrollOffset, 0]} /> */}
-                {appState.conversationHistory.map((message, index) => (
-                    <Box key={index}>
-                        {message.role === 'user' ? <UserMessage content={message.content} /> : <AssistantMessage content={message.content} />}
-                    </Box>
-                ))}
-            </Panel>
-            {/* Input Bar */}
-            <Panel title="input" p={0} fg={THEME.accent}>
-                <Box>
-                    <Text text={`> ${state.input}`} fg={Color.White} />
-                    <Cursor x={2 + state.input.length} y={0} />
-                </Box>
-            </Panel>
-        </Column>
-    ));
-}
 
-async function main() {
-    if (!input.isTTY || !output.isTTY) {
-        console.error('Requires interactive TTY');
-        process.exit(1);
-    }
-    const backend = createBackend();
-    const terminal = createTerminal(backend);
+function App() {
+    const [isStreaming, setIsStreaming] = useState(false);
+    const [status, setStatus] = useState('Ready');
+    const [messages, setMessages] = useState([...appState.conversationHistory]);
+    const [resetKey, setResetKey] = useState(0);
+    const abortRef = useRef(false);
+    const { stdout } = useStdout();
+    const terminalHeight = stdout.rows ?? 24;
+    const terminalWidth = stdout.columns ?? 80;
+    const scrollRef = useRef<ScrollViewRef>(null);
+    const [input, setInput] = useState('');
 
-    const requestRender = () => render(terminal);
-    // Enter alternate screen
-    output.write('\x1b[?1049h');
-    output.write('\x1b[2J\x1b[H');
-    output.write('\x1b[?25l');
-    requestRender();
+    const [showCommand, setShowCommand] = useState(false);
 
-    // Keyboard input
-    readline.emitKeypressEvents(input);
-    input.setRawMode(true);
-    input.resume();
-    input.on('keypress', async (_str: string, key: readline.Key) => {
-        if (key.ctrl && key.name === 'c') {
-            cleanup();
+    const onInputChange = useCallback((value: string) => {
+        if (value.startsWith('/')) {
+            setShowCommand(true);
+        } else {
+            setShowCommand(false);
+        }
+    }, []);
+
+    const ollama = new Ollama();
+
+    useInput((input, key) => {
+        if (key.escape) {
+            abortRef.current = true;
             process.exit(0);
         }
-        if (key.name === 'escape') {
-            cleanup();
-            process.exit(0);
+        if (key.upArrow || key.pageUp) {
+            scrollRef.current?.scrollBy(-1)
         }
-        if (key.name === 'up') {
-            state.scrollOffset = Math.max(0, state.scrollOffset - 1);
-            requestRender();
-            return;
+        if (key.downArrow || key.pageDown) {
+            scrollRef.current?.scrollBy(1)
         }
-        if (key.name === 'down') {
-            state.scrollOffset += 1;
-            requestRender();
-            return;
-        }
-        if (key.name === 'backspace') {
-            if (!state.busy && state.input.length > 0) {
-                state.input = state.input.slice(0, -1);
-                requestRender();
-            }
-            return;
-        }
-        if (key.name === 'enter' || key.name === 'return') {
-            const msg = state.input.trim();
-            state.input = '';
-            requestRender()
-            if (msg === '/exit') {
-                cleanup();
+    });
+
+    const handleSubmit = useCallback(async (value: string) => {
+        if (isStreaming || !value.trim()) return;
+
+        setResetKey((prev) => prev + 1);
+        setShowCommand(false);
+
+        const trimmed = value.trim();
+
+        if (trimmed.startsWith('/')) {
+            const result = await handleCommand(trimmed);
+            if (result.type === 'exit') {
+                abortRef.current = true;
                 process.exit(0);
             }
-            if (msg.length > 0 && !state.busy) {
-                appState.conversationHistory.push({ role: "user", content: msg });
+            appState.conversationHistory.push({ role: 'assistant', content: result.message });
+            setMessages([...appState.conversationHistory]);
+            return;
+        }
+
+        setIsStreaming(true);
+        setStatus('Thinking...');
+
+        appState.conversationHistory.push({ role: 'user', content: trimmed });
+        setMessages([...appState.conversationHistory]);
+
+        try {
+            let keepLooping = true;
+            while (keepLooping && !abortRef.current) {
                 const response = await ollama.chat({
                     model: appState.model,
                     messages: [...appState.conversationHistory],
                     tools: tools,
                     stream: true,
-                    think: false,
                 });
-                let finalResponse = "";
-                for await (const chunk of response) {
-                    if (chunk.message?.content) {
-                        finalResponse += chunk.message.content;
+
+                let finalResponse = '';
+                let toolCalls: ToolCall[] = [];
+
+                for await (const part of response) {
+                    if (abortRef.current) break;
+                    if (part.message.content) {
+                        finalResponse += part.message.content;
+                    }
+                    if (part.message.tool_calls) {
+                        toolCalls.push(...part.message.tool_calls);
                     }
                 }
-                appState.conversationHistory.push({ role: "assistant", content: finalResponse });
-                requestRender();
+
+                if (toolCalls.length > 0) {
+                    appState.conversationHistory.push({
+                        role: 'assistant',
+                        content: finalResponse,
+                        tool_calls: toolCalls,
+                    });
+
+                    for (const toolCall of toolCalls) {
+                        setStatus(`Running: ${toolCall.function.name}`);
+                        setMessages([...appState.conversationHistory]);
+                        const result = await dispatchTool(toolCall.function.name, toolCall.function.arguments);
+                        appState.conversationHistory.push({ role: 'tool', content: result });
+                        setMessages([...appState.conversationHistory]);
+                    }
+                } else {
+                    appState.conversationHistory.push({ role: 'assistant', content: finalResponse });
+                    setMessages([...appState.conversationHistory]);
+                    keepLooping = false;
+                }
             }
-            return;
+        } catch (error: any) {
+            appState.conversationHistory.push({
+                role: 'assistant',
+                content: `Error: ${error.message}`,
+            });
+            setMessages([...appState.conversationHistory]);
         }
-        if (!state.busy) {
-            let char = _str ?? '';
-            if (char.length === 0) {
-                if (key.name === 'space') char = ' ';
-                else if (typeof key.name === 'string' && key.name.length === 1) char = key.name;
-            }
-            const printable = char.replace(/[\x00-\x1F\x7F]/g, '');
-            if (printable.length > 0) {
-                state.input += printable;
-                requestRender();
-            }
-        }
-    });
-    output.on('resize', () => {
-        terminalResize(terminal, createSize(backend.size().width, backend.size().height));
-        requestRender();
-    });
 
-    // console.log(chalk.green("Welcome to the Ollama CLI!"));
-    // while (true) {
-    //     const userInput = await input({
-    //         message: chalk.blue(">"),
-    //     });
+        setIsStreaming(false);
+        setStatus('Ready');
+    }, [isStreaming]);
 
-    //     if (!userInput.trim()) {
-    //         continue;
-    //     }
+    const displayMessages = messages.filter((m) => m.role !== 'system');
+    const chatAreaHeight = terminalHeight - 7;
+    const maxScroll = Math.max(0, displayMessages.length - chatAreaHeight);
+    const showScrollbar = displayMessages.length > chatAreaHeight;
 
-    //     if (userInput.startsWith("/")) {
-    //         await handleCommand(userInput);
-    //         continue;
-    //     }
+    return (
+        <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
+            {/* Status Bar */}
+            <Box borderStyle="single" borderColor="cyan" width="100%">
+                <Box paddingX={1} flexGrow={1}>
+                    <Text color={isStreaming ? 'yellow' : 'green'} bold>
+                        {isStreaming ? ' BUSY ' : ' READY '}
+                    </Text>
+                    <Text color="gray"> · {status}</Text>
+                </Box>
+                <Box paddingX={1}>
+                    <Text color="cyan" bold>lite-code</Text>
+                    <Text color="gray"> · {appState.model}</Text>
+                </Box>
+            </Box>
 
-    //     try {
-    //         appState.conversationHistory.push({ role: "user", content: userInput });
+            {/* Chat Area */}
+            <Box borderStyle="single" borderColor="cyan" flexGrow={1} flexDirection="column">
+                <Box flexDirection="column" flexGrow={1} paddingX={1} paddingY={0}>
+                    <ScrollView ref={scrollRef}>
+                        {displayMessages.map((msg, i) => {
+                            const key = `${msg.role}-${i}-${msg.content.slice(0, 20)}`;
+                            if (msg.role === 'user') {
+                                return <UserMessage key={key} content={msg.content} />;
+                            }
+                            if (msg.role === 'assistant') {
+                                return <AssistantMessage key={key} content={msg.content} />;
+                            }
+                            if (msg.role === 'tool') {
+                                return <Text key={key} color="cyan">[tool result]</Text>;
+                            }
+                            return null;
+                        })}
+                    </ScrollView>
+                </Box>
 
-    //         let keepLooping = true;
-    //         while (keepLooping) {
-    //             const response = await ollama.chat({
-    //                 model: appState.model,
-    //                 messages: [...appState.conversationHistory],
-    //                 tools: tools,
-    //                 stream: true,
-    //                 think: false,
-    //             });
-
-    //             console.log(chalk.green(appState.model + ":"));
-
-    //             let finalResponse = "";
-    //             let toolCalls: Array<{ function: { name: string; arguments: any } }> = [];
-
-    //             for await (const part of response) {
-    //                 if (part.message.content) {
-    //                     process.stdout.write(chalk.yellow(part.message.content));
-    //                     finalResponse += part.message.content;
-    //                 }
-    //                 if (part.message.tool_calls) {
-    //                     toolCalls.push(...part.message.tool_calls);
-    //                 }
-    //             }
-
-    //             console.log();
-
-    //             if (toolCalls.length > 0) {
-    //                 appState.conversationHistory.push({
-    //                     role: "assistant",
-    //                     content: finalResponse,
-    //                     tool_calls: toolCalls,
-    //                 });
-    //                 for (const toolCall of toolCalls) {
-    //                     const toolName = toolCall.function.name;
-    //                     const toolArgs = toolCall.function.arguments;
-    //                     console.log(chalk.cyan(`[tool call: ${toolName}]`));
-    //                     const toolResult = await dispatchTool(toolName, toolArgs);
-    //                     appState.conversationHistory.push({ role: "tool", content: toolResult });
-    //                 }
-    //                 // continue looping so the model can respond to the tool result
-    //             } else {
-    //                 appState.conversationHistory.push({ role: "assistant", content: finalResponse });
-    //                 keepLooping = false;
-    //             }
-    //         }
-    //     } catch (error) {
-    //         console.error(chalk.red("Error running command:"), error);
-    //     }
-    // }
+                {/* Input Bar */}
+                <Box borderStyle="single" borderColor="cyan" width="100%" paddingX={1}>
+                    <Text color="green" bold>{'> '}</Text>
+                    <TextInput
+                        key={resetKey}
+                        onSubmit={handleSubmit}
+                        onChange={onInputChange}
+                        placeholder="Type a message or /help..."
+                    />
+                </Box>
+                {showCommand && (
+                    <Box borderStyle="single" flexDirection='column' borderColor="cyan" width="100%" paddingX={1}>
+                        <Text color="green" bold>Available commands:</Text>
+                        {commands.map((cmd) => (
+                            <Text key={cmd.name} color="yellow">{cmd.name} - {cmd.description}</Text>
+                        ))}
+                    </Box>
+                )}
+            </Box>
+        </Box>
+    );
 }
 
-main();
+const enterAltScreenCommand = '\x1b[?1049h';
+const leaveAltScreenCommand = '\x1b[?1049l';
+process.stdout.write(enterAltScreenCommand);
+process.on('exit', () => {
+    process.stdout.write(leaveAltScreenCommand);
+});
 
-function cleanup() {
-    output.write('\x1b[?1049l');
-    output.write('\x1b[?25h');
-}
+render(<App />, {
+    patchConsole: true,
+});
