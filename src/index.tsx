@@ -1,199 +1,88 @@
 #!/usr/bin/env node
-import React, { useState, useCallback, useRef } from 'react';
-import { render, Box, Text, useInput, useStdout } from 'ink';
-import { TextInput } from '@inkjs/ui';
-import { Ollama } from 'ollama';
-import { appState } from './state.js';
-import { tools, dispatchTool } from './tools/registry.js';
-import handleCommand, { commands } from './commands.js';
-import { UserMessage, AssistantMessage } from './components/message.js';
-import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
+import React from 'react';
+import { render, Box, Text } from 'ink';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { loadConfig, saveConfig } from './config.js';
+import { SetupWizard } from './components/SetupWizard.js';
+import { App } from './components/App.js';
+import { SessionProvider } from "./state/SessionProvider.js"
+import { UIProvider } from "./state/UIProvider.js"
+import { OpenAIProvider } from './providers/openai.js';
+import { listProviders, registerProvider } from './providers/registry.js';
 
-interface ToolCall {
-    function: { name: string; arguments: any };
+const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
+
+function isConfiguredSync(): boolean {
+    try {
+        fs.accessSync(CONFIG_FILE);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
+function Root() {
+    const [config, setConfig] = React.useState<Awaited<ReturnType<typeof loadConfig>> | null>(null);
+    const [loading, setLoading] = React.useState(true);
 
-
-
-function App() {
-    const [isStreaming, setIsStreaming] = useState(false);
-    const [status, setStatus] = useState('Ready');
-    const [messages, setMessages] = useState([...appState.conversationHistory]);
-    const [resetKey, setResetKey] = useState(0);
-    const abortRef = useRef(false);
-    const { stdout } = useStdout();
-    const terminalHeight = stdout.rows ?? 24;
-    const terminalWidth = stdout.columns ?? 80;
-    const scrollRef = useRef<ScrollViewRef>(null);
-    const [input, setInput] = useState('');
-
-    const [showCommand, setShowCommand] = useState(false);
-
-    const onInputChange = useCallback((value: string) => {
-        if (value.startsWith('/')) {
-            setShowCommand(true);
-        } else {
-            setShowCommand(false);
-        }
+    React.useEffect(() => {
+        loadConfig().then((c) => {
+            if (c?.providers) {
+                const knownProviders = new Set(listProviders().map(p => p.name));
+                for (const providerName of Object.keys(c.providers)) {
+                    if (!knownProviders.has(providerName)) {
+                        const newProvider = new OpenAIProvider();
+                        newProvider.name = providerName;
+                        newProvider.displayName = providerName;
+                        registerProvider(providerName, newProvider);
+                    }
+                }
+            }
+            setConfig(c);
+            setLoading(false);
+        });
     }, []);
 
-    const ollama = new Ollama();
 
-    useInput((input, key) => {
-        if (key.escape) {
-            abortRef.current = true;
-            process.exit(0);
-        }
-        if (key.upArrow || key.pageUp) {
-            scrollRef.current?.scrollBy(-1)
-        }
-        if (key.downArrow || key.pageDown) {
-            scrollRef.current?.scrollBy(1)
-        }
-    });
+    const handleSetupComplete = async (newConfig: Awaited<ReturnType<typeof loadConfig>>) => {
+        await saveConfig(newConfig);
+        setConfig(newConfig);
+    };
 
-    const handleSubmit = useCallback(async (value: string) => {
-        if (isStreaming || !value.trim()) return;
+    if (loading) {
+        return (
+            <Box flexDirection="column" paddingX={1}>
+                <Text color="cyan">Loading...</Text>
+            </Box>
+        );
+    }
 
-        setResetKey((prev) => prev + 1);
-        setShowCommand(false);
+    if (!config || !isConfiguredSync()) {
+        return <SetupWizard existingConfig={config} onComplete={handleSetupComplete} />;
+    }
 
-        const trimmed = value.trim();
-
-        if (trimmed.startsWith('/')) {
-            const result = await handleCommand(trimmed);
-            if (result.type === 'exit') {
-                abortRef.current = true;
-                process.exit(0);
+    const getSessionIdFromArgs = () => {
+        const sessionArg = process.argv.find(arg => arg.startsWith('--session'));
+        if (sessionArg) {
+            if (sessionArg.includes('=')) {
+                return sessionArg.split('=')[1]?.trim();
             }
-            appState.conversationHistory.push({ role: 'assistant', content: result.message });
-            setMessages([...appState.conversationHistory]);
-            return;
-        }
-
-        setIsStreaming(true);
-        setStatus('Thinking...');
-
-        appState.conversationHistory.push({ role: 'user', content: trimmed });
-        setMessages([...appState.conversationHistory]);
-
-        try {
-            let keepLooping = true;
-            while (keepLooping && !abortRef.current) {
-                const response = await ollama.chat({
-                    model: appState.model,
-                    messages: [...appState.conversationHistory],
-                    tools: tools,
-                    stream: true,
-                });
-
-                let finalResponse = '';
-                let toolCalls: ToolCall[] = [];
-
-                for await (const part of response) {
-                    if (abortRef.current) break;
-                    if (part.message.content) {
-                        finalResponse += part.message.content;
-                    }
-                    if (part.message.tool_calls) {
-                        toolCalls.push(...part.message.tool_calls);
-                    }
-                }
-
-                if (toolCalls.length > 0) {
-                    appState.conversationHistory.push({
-                        role: 'assistant',
-                        content: finalResponse,
-                        tool_calls: toolCalls,
-                    });
-
-                    for (const toolCall of toolCalls) {
-                        setStatus(`Running: ${toolCall.function.name}`);
-                        setMessages([...appState.conversationHistory]);
-                        const result = await dispatchTool(toolCall.function.name, toolCall.function.arguments);
-                        appState.conversationHistory.push({ role: 'tool', content: result });
-                        setMessages([...appState.conversationHistory]);
-                    }
-                } else {
-                    appState.conversationHistory.push({ role: 'assistant', content: finalResponse });
-                    setMessages([...appState.conversationHistory]);
-                    keepLooping = false;
-                }
+            const index = process.argv.indexOf('--session');
+            if (index !== -1 && index + 1 < process.argv.length) {
+                return process.argv[index + 1]?.trim();
             }
-        } catch (error: any) {
-            appState.conversationHistory.push({
-                role: 'assistant',
-                content: `Error: ${error.message}`,
-            });
-            setMessages([...appState.conversationHistory]);
         }
-
-        setIsStreaming(false);
-        setStatus('Ready');
-    }, [isStreaming]);
-
-    const displayMessages = messages.filter((m) => m.role !== 'system');
-    const chatAreaHeight = terminalHeight - 7;
-    const maxScroll = Math.max(0, displayMessages.length - chatAreaHeight);
-    const showScrollbar = displayMessages.length > chatAreaHeight;
+        return undefined;
+    };
 
     return (
-        <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
-            {/* Status Bar */}
-            <Box borderStyle="single" borderColor="cyan" width="100%">
-                <Box paddingX={1} flexGrow={1}>
-                    <Text color={isStreaming ? 'yellow' : 'green'} bold>
-                        {isStreaming ? ' BUSY ' : ' READY '}
-                    </Text>
-                    <Text color="gray"> · {status}</Text>
-                </Box>
-                <Box paddingX={1}>
-                    <Text color="cyan" bold>lite-code</Text>
-                    <Text color="gray"> · {appState.model}</Text>
-                </Box>
-            </Box>
-
-            {/* Chat Area */}
-            <Box borderStyle="single" borderColor="cyan" flexGrow={1} flexDirection="column">
-                <Box flexDirection="column" flexGrow={1} paddingX={1} paddingY={0}>
-                    <ScrollView ref={scrollRef}>
-                        {displayMessages.map((msg, i) => {
-                            const key = `${msg.role}-${i}-${msg.content.slice(0, 20)}`;
-                            if (msg.role === 'user') {
-                                return <UserMessage key={key} content={msg.content} />;
-                            }
-                            if (msg.role === 'assistant') {
-                                return <AssistantMessage key={key} content={msg.content} />;
-                            }
-                            if (msg.role === 'tool') {
-                                return <Text key={key} color="cyan">[tool result]</Text>;
-                            }
-                            return null;
-                        })}
-                    </ScrollView>
-                </Box>
-
-                {/* Input Bar */}
-                <Box borderStyle="single" borderColor="cyan" width="100%" paddingX={1}>
-                    <Text color="green" bold>{'> '}</Text>
-                    <TextInput
-                        key={resetKey}
-                        onSubmit={handleSubmit}
-                        onChange={onInputChange}
-                        placeholder="Type a message or /help..."
-                    />
-                </Box>
-                {showCommand && (
-                    <Box borderStyle="single" flexDirection='column' borderColor="cyan" width="100%" paddingX={1}>
-                        <Text color="green" bold>Available commands:</Text>
-                        {commands.map((cmd) => (
-                            <Text key={cmd.name} color="yellow">{cmd.name} - {cmd.description}</Text>
-                        ))}
-                    </Box>
-                )}
-            </Box>
-        </Box>
+        <SessionProvider initialSessionId={getSessionIdFromArgs()}>
+            <UIProvider>
+                <App initialConfig={config} />
+            </UIProvider>
+        </SessionProvider>
     );
 }
 
@@ -204,6 +93,6 @@ process.on('exit', () => {
     process.stdout.write(leaveAltScreenCommand);
 });
 
-render(<App />, {
+render(<Root />, {
     patchConsole: true,
 });

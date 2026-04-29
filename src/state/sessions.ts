@@ -1,0 +1,79 @@
+import * as fs from "fs/promises";
+import * as path from "path";
+import * as os from "os";
+import { randomUUID } from "crypto";
+import type { ChatMessage } from "../providers/types.js";
+import type { Task } from "../helpers/types.js";
+import { getDefaultSession } from "./appstate.js";
+
+export type Session = {
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    messages: Array<ChatMessage>;
+    tasks: Array<Task>;
+    agentMode: "plan" | "build";
+    rootPath: string;
+}
+
+export async function createSession(rootPath: string) {
+    const sessionId = randomUUID();
+    const sessionFile = path.join(os.homedir(), ".lite-code", sessionId, "session.json");
+    try {
+        await fs.mkdir(path.join(os.homedir(), ".lite-code", sessionId), { recursive: true });
+        const newSession = await getDefaultSession(sessionId, rootPath);
+        await fs.writeFile(sessionFile, JSON.stringify(newSession, null, 2));
+        return newSession;
+    } catch (error) {
+        console.error("Error creating session:", error);
+    }
+}
+
+export async function loadSession(sessionFile: string) {
+    try {
+        const session = await fs.readFile(sessionFile, "utf-8");
+        return JSON.parse(session);
+    } catch (error) {
+        console.error("Error loading session:", error);
+        return null;
+    }
+}
+
+let pendingWrite: { latest: string; writing: boolean } | null = null;
+
+export async function saveSession(session: Session, sessionFile: string) {
+    const data = JSON.stringify(session, null, 2);
+
+    if (pendingWrite) {
+        pendingWrite.latest = data;
+        return;
+    }
+
+    pendingWrite = { latest: data, writing: false };
+    pendingWrite.writing = true;
+
+    try {
+        while (true) {
+            const snapshot = pendingWrite.latest;
+            await fs.writeFile(sessionFile, snapshot);
+            if (pendingWrite.latest === snapshot) break;
+        }
+    } catch (error) {
+        throw new Error("Failed to save session: " + error);
+    } finally {
+        pendingWrite = null;
+    }
+}
+
+
+export async function deleteSession(sessionFile: string) {
+    try {
+        await fs.unlink(sessionFile);
+    } catch (error) {
+        console.error("Error deleting session:", error);
+    }
+}
+
+export function getSessionPath(sessionId: string) {
+    return path.join(os.homedir(), ".lite-code", sessionId, "session.json");
+}

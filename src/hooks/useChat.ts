@@ -1,0 +1,136 @@
+import { useState, useCallback, useRef } from 'react';
+import type { ChatMessage, ToolDefinition } from '../providers/types.js';
+import type { AIProvider } from '../providers/types.js';
+import { dispatchTool, tools } from '../tools/registry.js';
+import { useUI } from '../state/UIProvider.js';
+
+interface UseChatOptions {
+    provider: AIProvider;
+    providerConfig?: { apiKey?: string; baseUrl?: string };
+    model: string;
+    messages: ChatMessage[];
+    onMessagesChange: (messages: ChatMessage[]) => void;
+    agentMode?: "plan" | "build";
+    onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }) => void;
+}
+
+export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, onTokenUsage }: UseChatOptions) {
+    const { isStreaming, status, setStatus, setIsStreaming } = useUI();
+    const abortControllerRef = useRef<AbortController | null>(null)
+    const abort = useCallback(() => {
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
+            abortControllerRef.current = null;
+            setStatus('Aborted');
+            setIsStreaming(false);
+        }
+    }, [])
+
+    const sendMessage = useCallback(async (content: string) => {
+        if (isStreaming || !content.trim()) return;
+
+        setIsStreaming(true);
+        setStatus('Thinking...');
+
+        const userMessage: ChatMessage = { role: 'user', content: content.trim(), metadata: { time: new Date().toISOString() } };
+        const newHistory = [...messages, userMessage];
+        onMessagesChange(newHistory);
+
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        try {
+            let keepLooping = true;
+            while (keepLooping && !controller.signal.aborted) {
+                const startTime = Date.now();
+                const chatOptions: any = {
+                    model,
+                    messages: newHistory,
+                    tools: tools,
+                    config: providerConfig,
+                    signal: controller.signal
+                };
+                const stream = provider.chat(chatOptions);
+
+                let finalResponse = '';
+                let toolCalls: { function: { name: string; arguments: any } }[] = [];
+
+                let assistantMessage: ChatMessage = { role: 'assistant', content: '', metadata: { time: new Date().toISOString(), model, ...(agentMode ? { agentMode } : {}) } };
+                newHistory.push(assistantMessage);
+                onMessagesChange([...newHistory]);
+
+                let currentUsage: any = null;
+
+                for await (const chunk of stream) {
+                    if (controller.signal.aborted) break;
+
+                    if (chunk.usage) {
+                        currentUsage = chunk.usage;
+                    }
+
+                    if (chunk.content) {
+                        finalResponse += chunk.content;
+                        assistantMessage = { ...assistantMessage, content: finalResponse };
+                        newHistory[newHistory.length - 1] = assistantMessage;
+                        onMessagesChange([...newHistory]);
+                    }
+                    if (chunk.tool_calls) {
+                        toolCalls.push(...chunk.tool_calls);
+                    }
+                }
+
+                if (toolCalls.length > 0) {
+                    assistantMessage = { ...assistantMessage, content: finalResponse, tool_calls: toolCalls, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
+                    newHistory[newHistory.length - 1] = assistantMessage;
+                    onMessagesChange([...newHistory]);
+
+                    for (const toolCall of toolCalls) {
+                        setStatus(`Running: ${toolCall.function.name}`);
+                        const result = await dispatchTool(toolCall.function.name, toolCall.function.arguments);
+                        const toolMessage: ChatMessage = { role: 'tool', content: result, metadata: { time: new Date().toISOString() } };
+                        newHistory.push(toolMessage);
+                        onMessagesChange([...newHistory]);
+                    }
+                } else {
+                    if (!finalResponse.trim()) {
+                        // If the response is entirely empty (e.g. aborted before text, or empty response), remove it
+                        newHistory.pop();
+                    } else {
+                        assistantMessage = { ...assistantMessage, content: finalResponse, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
+                        newHistory[newHistory.length - 1] = assistantMessage;
+                    }
+                    onMessagesChange([...newHistory]);
+                    keepLooping = false;
+                }
+
+                if (currentUsage && onTokenUsage) {
+                    onTokenUsage(currentUsage);
+                }
+            }
+        } catch (error: any) {
+            if (error.name === "AbortError") {
+                console.log("request aborted")
+            }
+            const errorMessage: ChatMessage = {
+                role: 'command',
+                content: `Error: ${error.message}`,
+                metadata: { time: new Date().toISOString() }
+            };
+            const updated = [...newHistory, errorMessage];
+            onMessagesChange(updated);
+        } finally {
+            setIsStreaming(false);
+            setStatus("ready")
+            abortControllerRef.current = null;
+        }
+
+    }, [isStreaming, messages, provider, model, providerConfig, agentMode, onTokenUsage, onMessagesChange, setIsStreaming, setStatus]);
+
+    const handleCommandResult = useCallback((content: string, role: "system" | "user" | "assistant" | "tool" | "command" = 'command') => {
+        const msg: ChatMessage = { role, content, metadata: { time: new Date().toISOString() } };
+        const updated = [...messages, msg];
+        onMessagesChange(updated);
+    }, [messages, onMessagesChange]);
+
+    return { isStreaming, status, messages, abort, sendMessage, handleCommandResult };
+}

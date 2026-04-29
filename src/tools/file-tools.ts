@@ -1,26 +1,38 @@
 import * as fs from "fs/promises";
+import { sessionStore } from "../state/SessionProvider.js";
+import path from "path";
+import * as os from "os"
 
 export async function readFile(filePath: string): Promise<string> {
     try {
-    const file = await fs.readFile(filePath, "utf-8");
-    return file;
-} catch (error) {
-    return `Error reading file: ${error}`;
-}
+        const file = await fs.readFile(filePath, "utf-8");
+        return file;
+    } catch (error) {
+        return `Error reading file: ${error}`;
+    }
 }
 
 export async function writeFile(filePath: string, content: string): Promise<string> {
+    const session = sessionStore.getSnapshot();
+    if (session?.agentMode === "plan" && !filePath.startsWith(`${path.join(os.homedir(), ".lite-code", session.id)}`)) {
+        return `Error unexpected Write in plan mode`
+    }
     try {
         console.log(`Writing to file: ${filePath}`);
         console.log(`Content: ${content}`);
-    await fs.writeFile(filePath, content, "utf-8");
-    return `Successfully wrote to ${filePath}`;
+        await fs.writeFile(filePath, content, "utf-8");
+        return `Successfully wrote to ${filePath}`;
     } catch (error) {
         return `Error writing to file: ${error}`;
     }
 }
 
 export async function appendFile(filePath: string, content: string): Promise<string> {
+    const session = sessionStore.getSnapshot();
+
+    if (session?.agentMode === "plan" && !filePath.startsWith(`${path.join(os.homedir(), ".lite-code", session.id)}`)) {
+        return `Error unexpected Write in plan mode`
+    }
     try {
         await fs.appendFile(filePath, content, "utf-8");
         return `Successfully appended to ${filePath}`;
@@ -47,6 +59,10 @@ export async function listDirectory(dirPath: string): Promise<string> {
 }
 
 export async function createDirectory(dirPath: string): Promise<string> {
+    const session = sessionStore.getSnapshot();
+    if (session?.agentMode === "plan" && !dirPath.startsWith(`${path.join(os.homedir(), ".lite-code", session.id)}`)) {
+        return `Error unexpected Write in plan mode`
+    }
     try {
         await fs.mkdir(dirPath, { recursive: true });
         return `Successfully created directory: ${dirPath}`;
