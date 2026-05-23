@@ -1,2 +1,13 @@
 /node_modules
 /dist
+.env
+
+# --- Packaged Executables & Runtimes ---
+/lite-code-linux
+/lite-code-linux-sea
+/lite-code-linux-test
+/lite-code.exe
+/node.exe
+
+plan.md
+package.js

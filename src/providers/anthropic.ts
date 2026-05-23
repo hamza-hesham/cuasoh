@@ -1,0 +1,159 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
+
+const ANTHROPIC_MODELS: ModelInfo[] = [
+    { name: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4" },
+    { name: "claude-opus-4-20250514", displayName: "Claude Opus 4" },
+    { name: "claude-3-5-sonnet-latest", displayName: "Claude 3.5 Sonnet" },
+    { name: "claude-3-5-haiku-latest", displayName: "Claude 3.5 Haiku" },
+];
+
+function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
+    const filtered = messages.filter((m) => m.role !== "system" && m.role !== "command");
+    return filtered.map((m) => {
+        if (m.role === "user") {
+            return { role: "user", content: m.content };
+        }
+        if (m.role === "assistant") {
+            if (m.tool_calls && m.tool_calls.length > 0) {
+                const content: Anthropic.ContentBlockParam[] = [];
+                if (m.content) {
+                    content.push({ type: "text", text: m.content });
+                }
+                for (const tc of m.tool_calls) {
+                    content.push({
+                        type: "tool_use",
+                        id: `call_${tc.function.name}`,
+                        name: tc.function.name,
+                        input: tc.function.arguments,
+                    });
+                }
+                return { role: "assistant", content };
+            }
+            return { role: "assistant", content: m.content };
+        }
+        if (m.role === "tool") {
+            if (m.content.startsWith("Agent mode changed to")) {
+                return { role: "user", content: `<system_notification>\n${m.content}\n</system_notification>` };
+            }
+            let toolName = "tool_result";
+            let toolContent = m.content;
+            try {
+                const parsed = JSON.parse(m.content);
+                toolName = parsed.name || "tool_result";
+                toolContent = parsed.response !== undefined ? parsed.response : m.content;
+            } catch {
+                // use as-is
+            }
+            return {
+                role: "user",
+                content: [
+                    {
+                        type: "tool_result",
+                        tool_use_id: `call_${toolName}`,
+                        content: toolContent,
+                    },
+                ],
+            };
+        }
+        return { role: "user" as const, content: m.content };
+    });
+}
+
+function mapTools(tools?: ToolDefinition[]): Anthropic.Tool[] {
+    if (!tools || tools.length === 0) return [];
+    return tools.map((t) => ({
+        name: t.function.name,
+        description: t.function.description,
+        input_schema: t.function.parameters as any,
+    }));
+}
+
+export class AnthropicProvider implements AIProvider {
+    name = "anthropic";
+    displayName = "Anthropic";
+
+    isConfigured(config?: ProviderConnectionConfig): boolean {
+        return !!(config?.apiKey || process.env.ANTHROPIC_API_KEY);
+    }
+
+    async listModels(_config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+        return ANTHROPIC_MODELS;
+    }
+
+    async *chat(options: {
+        model: string;
+        messages: ChatMessage[];
+        tools?: ToolDefinition[];
+        config?: ProviderConnectionConfig;
+    }): AsyncIterable<ChatChunk> {
+        const apiKey = options.config?.apiKey || process.env.ANTHROPIC_API_KEY || "";
+        const client = new Anthropic({ apiKey });
+
+        const systemMessage = options.messages.find((m) => m.role === "system");
+
+        const params: any = {
+            model: options.model,
+            messages: mapMessages(options.messages),
+            tools: mapTools(options.tools),
+            max_tokens: 4096,
+            stream: true,
+        };
+        if (systemMessage?.content) {
+            params.system = systemMessage.content;
+        }
+
+        const stream = await client.messages.create(params) as any;
+
+        let currentToolName = "";
+        let currentToolInput = "";
+        let toolCallsAccumulated: any[] = [];
+
+        for await (const event of stream) {
+            const result: ChatChunk = {};
+
+            if (event.type === "content_block_delta") {
+                if (event.delta.type === "text_delta") {
+                    result.content = event.delta.text;
+                }
+                if (event.delta.type === "input_json_delta") {
+                    currentToolInput += event.delta.partial_json;
+                }
+            }
+
+            if (event.type === "content_block_start") {
+                if (event.content_block?.type === "tool_use") {
+                    currentToolName = event.content_block.name;
+                    currentToolInput = "";
+                }
+            }
+
+            if (event.type === "content_block_stop") {
+                if (currentToolName) {
+                    let parsedArgs: any = {};
+                    try {
+                        parsedArgs = currentToolInput ? JSON.parse(currentToolInput) : {};
+                    } catch {
+                        parsedArgs = {};
+                    }
+                    toolCallsAccumulated.push({
+                        function: {
+                            name: currentToolName,
+                            arguments: parsedArgs,
+                        },
+                    });
+                    currentToolName = "";
+                    currentToolInput = "";
+                }
+            }
+
+            if (event.type === "message_stop" && toolCallsAccumulated.length > 0) {
+                result.tool_calls = toolCallsAccumulated;
+            }
+
+            if (result.content || result.tool_calls) {
+                yield result;
+            }
+        }
+    }
+}

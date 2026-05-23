@@ -1,0 +1,72 @@
+import { Ollama } from "ollama";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
+
+function mapTools(tools?: ToolDefinition[]) {
+    if (!tools || tools.length === 0) return undefined;
+    return tools.map((t) => ({
+        type: "function" as const,
+        function: {
+            name: t.function.name,
+            description: t.function.description,
+            parameters: t.function.parameters,
+        },
+    }));
+}
+
+export class OllamaProvider implements AIProvider {
+    name = "ollama";
+    displayName = "Ollama";
+
+    isConfigured(_config?: ProviderConnectionConfig): boolean {
+        return true;
+    }
+
+    async listModels(_config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+        const ollama = new Ollama();
+        const res = await ollama.list();
+        return res.models.map((m: any) => ({
+            name: m.name,
+            displayName: m.name,
+        }));
+    }
+
+    async *chat(options: {
+        model: string;
+        messages: ChatMessage[];
+        tools?: ToolDefinition[];
+        config?: ProviderConnectionConfig;
+    }): AsyncIterable<ChatChunk> {
+        const ollama = new Ollama();
+        const mappedTools = mapTools(options.tools);
+        const chatOptions: any = {
+            model: options.model,
+            messages: options.messages.filter(m => m.role !== "command").map(m => ({ role: m.role, content: m.content, tool_calls: m.tool_calls })),
+            stream: true,
+
+        };
+        if (mappedTools) {
+            chatOptions.tools = mappedTools;
+        }
+        const response = await ollama.chat(chatOptions);
+
+        for await (const part of response) {
+            const chunk: ChatChunk = {};
+            if (part.message.content) {
+                chunk.content = part.message.content;
+            }
+            if (part.message?.tool_calls && part.message.tool_calls.length > 0) {
+                chunk.tool_calls = part.message.tool_calls as any;
+            }
+            if (part.done && (part.eval_count !== undefined || part.prompt_eval_count !== undefined)) {
+                chunk.usage = {
+                    prompt_tokens: part.prompt_eval_count || 0,
+                    completion_tokens: part.eval_count || 0,
+                    total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
+                };
+            }
+            if (chunk.content || chunk.tool_calls || chunk.usage) {
+                yield chunk;
+            }
+        }
+    }
+}
