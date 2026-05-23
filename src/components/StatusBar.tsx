@@ -2,7 +2,6 @@ import { Box, Text } from "ink";
 import { useUI } from "../state/UIProvider.js";
 import { useEffect, useState } from "react";
 import Spinner from "ink-spinner";
-import { start } from "node:repl";
 
 export default function StatusBar() {
     const { isStreaming, status } = useUI();

@@ -1,9 +1,8 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import { UserMessage, AssistantMessage, CommandMessage } from './message.js';
+import { UserMessage, AssistantMessage, CommandMessage, ToolMessage } from './message.js';
 import type { ChatMessage } from '../providers/types.js';
-import { randomUUID } from 'crypto';
 
 interface ChatAreaProps {
     messages: ChatMessage[];
@@ -38,11 +37,15 @@ export function ChatArea({ messages, scrollRef, terminalHeight }: ChatAreaProps)
                             if (msg.role === 'user') {
                                 return <UserMessage key={key} content={msg.content} metadata={msg.metadata} />;
                             }
-                            if (msg.role === 'assistant' && !msg.content && msg.tool_calls) {
+                            if (msg.role === 'assistant' && msg.tool_calls) {
+                                const toolName = msg.tool_calls[0]?.function.name;
                                 const args = msg.tool_calls[0]?.function.arguments;
-                                const argsString = typeof args === 'object' ? JSON.stringify(args) : args;
-
-                                return <Text key={randomUUID()}>{msg.tool_calls[0]?.function.name} : {argsString}</Text>;
+                                return (
+                                    <Box key={key} flexDirection="column">
+                                        {msg.content ? <AssistantMessage content={msg.content} metadata={msg.metadata} /> : null}
+                                        <ToolMessage toolName={toolName!} args={args as Record<string, string>} />
+                                    </Box>
+                                );
                             }
                             if (msg.role === 'assistant') {
                                 return <AssistantMessage key={key} content={msg.content} metadata={msg.metadata} />;
@@ -50,9 +53,9 @@ export function ChatArea({ messages, scrollRef, terminalHeight }: ChatAreaProps)
                             if (msg.role === 'command') {
                                 return <CommandMessage key={key} content={msg.content} metadata={msg.metadata} />;
                             }
-                            if (msg.role === 'tool') {
-                                return <Text key={key} color="cyan">{msg.content}</Text>;
-                            }
+                            // if (msg.role === 'tool') {
+                            //     return <Text key={key} color="cyan">{msg.content}</Text>;
+                            // }
                             return null;
                         })}
                     </ScrollView>

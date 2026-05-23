@@ -7,10 +7,16 @@ import {
   listDirectory,
   readFile,
   writeFile,
+  insertFile,
 } from "./file-tools.js";
 import { createTask, updateTask, getTasks } from "./tasks-tools.js";
 import { switchAgentMode } from "./agent-tools.js";
 import { grep } from "./grep-tool.js";
+import { runSubAgent } from "./subagent/subagent.js";
+import getToolPreview from "./utils/getToolPreview.js";
+import { sessionStore } from "../state/SessionProvider.js";
+import type { ChatMessage } from "../providers/types.js";
+import type { SubAgentState } from "../state/UIProvider.js";
 
 export interface ToolDefinition {
   type: "function";
@@ -23,6 +29,10 @@ export interface ToolDefinition {
       required?: string[];
     };
   };
+}
+
+type ToolContext = {
+  subAgentState?: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => void;
 }
 
 
@@ -62,6 +72,31 @@ export const tools: ToolDefinition[] = [
           }
         },
         required: ['filePath', 'content']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'insert_file',
+      description: 'Inserts content into a local file at a specific position.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'The relative or absolute path to the file'
+          },
+          content: {
+            type: 'string',
+            description: 'The content to insert into the file'
+          },
+          position: {
+            type: 'number',
+            description: 'The line number (1-indexed) to insert the content at. Lines are 1-indexed, so 1 means insert at the beginning of the file.'
+          }
+        },
+        required: ['filePath', 'content', 'position']
       }
     }
   },
@@ -147,7 +182,7 @@ export const tools: ToolDefinition[] = [
         properties: {
           filePath: {
             type: 'string',
-            description: 'The relative or absolute path to check'
+            description: 'The relative or absolute path to the file'
           }
         },
         required: ['filePath']
@@ -270,16 +305,84 @@ export const tools: ToolDefinition[] = [
         required: ['pattern']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'sub_agent',
+      description: `Delegates a task to a specialized sub-agent. Use this instead of doing the work yourself.
+
+        AVAILABLE TYPES:
+
+          scout — Inspects the codebase and writes project conventions to the guidelines file.
+                  Invoke before writing any code that must follow project conventions.
+                  The scout reads files, infers patterns, and writes guidelines.
+                  You must not do this yourself.
+
+        WHEN TO INVOKE:
+          • Before writing any UI component, page, or layout → invoke a scout
+          • Before any database query, schema, or migration → invoke a scout
+          • Any time the guidelines file is missing or incomplete
+
+        WAIT for the sub-agent to finish and read its final message before proceeding.
+        If it reports an error or missing conventions, stop and surface the issue to the user.`,
+      parameters: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            description: `The sub-agent type. Currently supported: "scout"`
+          },
+          prompt: {
+            type: 'string',
+            description: `A single, self-contained instruction for the sub-agent.
+            Include: what convention type to resolve (e.g. "forms", "modals", "data queries")
+            and any context it cannot infer from the codebase alone.
+            Do not include conversation history or your own reasoning.
+            Example: "Resolve conventions for form components in this Next.js project."`
+          }
+        },
+        required: ['type', 'prompt']
+      }
+    }
   }
 ];
 
+// Need a more robust risk system later
+const TOOL_RISK = {
+  read_file: "none",
+  write_file: "high",
+  insert_file: "high",
+  append_file: "high",
+  list_directory: "none",
+  create_directory: "medium",
+  delete_file: "high",
+  file_exists: "none",
+  run_command: "high",
+  create_task: "none",
+  update_task: "none",
+  get_tasks: "none",
+  switch_agent_mode: "high",
+  grep: "none",
+  sub_agent: "none"
+}
 
 
-type ToolHandler = (args: Record<string, string>) => Promise<string>;
+export type ConfirmationCallback = (
+  toolName: string,
+  args: Record<string, string>,
+  preview: Record<string, string>,
+) => Promise<boolean>
 
 
-const handlers: Map<string, ToolHandler> = new Map([
+
+
+type ToolHandler = (args: Record<string, string>, ctx: ToolContext) => Promise<string>;
+
+
+const handlers = new Map<string, ToolHandler>([
   ["read_file", ({ filePath }) => readFile(filePath!)],
+  ["insert_file", ({ filePath, content, position }) => insertFile(filePath!, content!, parseInt(position!))],
   ["write_file", ({ filePath, content }) => writeFile(filePath!, content!)],
   ["append_file", ({ filePath, content }) => appendFile(filePath!, content!)],
   ["list_directory", ({ dirPath }) => listDirectory(dirPath!)],
@@ -291,13 +394,28 @@ const handlers: Map<string, ToolHandler> = new Map([
   ["update_task", async ({ id, updates }) => (await updateTask(id!, JSON.parse(updates!))) ?? "Task not found"],
   ["get_tasks", () => getTasks()!],
   ["switch_agent_mode", async ({ mode }) => switchAgentMode(mode as "plan" | "build")],
-  ["grep", async ({ pattern, directory, recursive }) => grep(pattern!, directory as string, recursive as "true" | "false")]
+  ["grep", async ({ pattern, directory, recursive }) => grep(pattern!, directory as string, recursive as "true" | "false")],
+  ["sub_agent", async ({ type, prompt }, ctx) => (await runSubAgent(type as any, prompt || "", ctx)) || ""]
 ]);
 
-export async function dispatchTool(name: string, args: Record<string, string>): Promise<string> {
+export async function dispatchTool(
+  name: string,
+  args: Record<string, string>,
+  ctx: ToolContext,
+  confirm?: ConfirmationCallback
+): Promise<string> {
+  const riskLevel = TOOL_RISK[name as keyof typeof TOOL_RISK];
+  const preview = getToolPreview(name, args)
+  const session = sessionStore.getSnapshot()
+  if (riskLevel !== "none" && !session?.settings.autoAcceptEdits && confirm) {
+    const confirmation = await confirm(name, args, preview);
+    if (!confirmation) {
+      return "Tool execution cancelled by user";
+    }
+  }
   const handler = handlers.get(name);
   if (!handler) {
     return `There's no tool named ${name}`;
   }
-  return await handler(args);
+  return await handler(args, ctx);
 }

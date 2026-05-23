@@ -1,13 +1,35 @@
-import React, { createContext, useContext, useState, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, useRef, type ReactNode } from 'react';
+import type { ChatMessage } from '../providers/types.js';
 
 export interface AppStatus {
     isStreaming: boolean;
     status: string;
 }
 
+export interface PendingConfirmation {
+    toolName: string;
+    args: Record<string, string>;
+    preview: Record<string, string>;
+}
+
+export interface SubAgentState {
+    isRunning: boolean;
+    type: string;
+    messages: ChatMessage;
+}
+
 interface UIContextValue extends AppStatus {
     setStatus: (status: string) => void;
     setIsStreaming: (isStreaming: boolean) => void;
+    pendingConfirmation: PendingConfirmation | null;
+    requestToolConfirmation: (
+        toolName: string,
+        args: Record<string, string>,
+        preview: Record<string, string>
+    ) => Promise<boolean>;
+    resolveConfirmation: (approved: boolean) => void;
+    subAgent: SubAgentState | null;
+    setSubAgent: (state: SubAgentState) => void;
 }
 
 const UIContext = createContext<UIContextValue | undefined>(undefined);
@@ -15,9 +37,53 @@ const UIContext = createContext<UIContextValue | undefined>(undefined);
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);
+    const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+    const [subAgent, setSubAgent] = useState<SubAgentState | null>(null)
+    // Ref to store the resolve function from the Promise
+    const resolveRef = useRef<((approved: boolean) => void) | null>(null);
+
+    const requestToolConfirmation = (
+        toolName: string,
+        args: Record<string, string>,
+        preview: Record<string, string>
+    ): Promise<boolean> => {
+        return new Promise((resolve) => {
+            // Store resolve function so we can call it later
+            resolveRef.current = resolve;
+
+            // Update React state to show modal
+            setPendingConfirmation({
+                toolName,
+                args,
+                preview,
+            });
+        });
+    };
+
+    const resolveConfirmation = (approved: boolean) => {
+        setPendingConfirmation(null);
+
+        // Unblock the Promise in requestToolConfirmation
+        if (resolveRef.current) {
+            resolveRef.current(approved);
+            resolveRef.current = null;
+        }
+    };
 
     return (
-        <UIContext.Provider value={{ status, isStreaming, setStatus, setIsStreaming }}>
+        <UIContext.Provider
+            value={{
+                status,
+                isStreaming,
+                setStatus,
+                setIsStreaming,
+                pendingConfirmation,
+                requestToolConfirmation,
+                resolveConfirmation,
+                subAgent,
+                setSubAgent
+            }}
+        >
             {children}
         </UIContext.Provider>
     );

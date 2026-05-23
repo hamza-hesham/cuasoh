@@ -1,6 +1,5 @@
 import { Ollama } from "ollama";
 import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
-import { tools as toolRegistry } from "../tools/registry.js";
 
 function mapTools(tools?: ToolDefinition[]) {
     if (!tools || tools.length === 0) return undefined;
@@ -43,6 +42,7 @@ export class OllamaProvider implements AIProvider {
             model: options.model,
             messages: options.messages.filter(m => m.role !== "command").map(m => ({ role: m.role, content: m.content, tool_calls: m.tool_calls })),
             stream: true,
+
         };
         if (mappedTools) {
             chatOptions.tools = mappedTools;
@@ -57,7 +57,14 @@ export class OllamaProvider implements AIProvider {
             if (part.message?.tool_calls && part.message.tool_calls.length > 0) {
                 chunk.tool_calls = part.message.tool_calls as any;
             }
-            if (chunk.content || chunk.tool_calls) {
+            if (part.done && (part.eval_count !== undefined || part.prompt_eval_count !== undefined)) {
+                chunk.usage = {
+                    prompt_tokens: part.prompt_eval_count || 0,
+                    completion_tokens: part.eval_count || 0,
+                    total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
+                };
+            }
+            if (chunk.content || chunk.tool_calls || chunk.usage) {
                 yield chunk;
             }
         }

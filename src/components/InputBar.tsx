@@ -6,10 +6,11 @@ interface InputBarProps {
     onSubmit: (value: string) => void;
     onChange: (value: string) => void;
     resetKey: number;
+    defaultValue: string;
     placeholder?: string;
 }
 
-export function InputBar({ onSubmit, onChange, resetKey, placeholder }: InputBarProps) {
+export function InputBar({ onSubmit, onChange, resetKey, placeholder, defaultValue }: InputBarProps) {
     const { session } = useSession();
     return (
         <Box borderStyle="round" borderColor={session?.agentMode === "plan" ? "yellow" : "cyan"} width="100%" padding={1}>
@@ -18,6 +19,7 @@ export function InputBar({ onSubmit, onChange, resetKey, placeholder }: InputBar
                 key={resetKey}
                 onSubmit={onSubmit}
                 onChange={onChange}
+                defaultValue={defaultValue}
                 placeholder={placeholder || "Type a message or /help..."}
             />
         </Box>

@@ -6,21 +6,33 @@ import type { ChatMessage } from "../providers/types.js";
 import type { Task } from "../helpers/types.js";
 import { getDefaultSession } from "./appstate.js";
 
+type SessionSettings = {
+    autoAcceptEdits: boolean;
+    autoPlan: boolean;
+    fullMode: boolean;
+}
+
 export type Session = {
     id: string;
     createdAt: string;
     updatedAt: string;
+    tokensIn: number;
+    tokensOut: number
     messages: Array<ChatMessage>;
     tasks: Array<Task>;
     agentMode: "plan" | "build";
     rootPath: string;
+    settings: SessionSettings;
 }
 
 export async function createSession(rootPath: string) {
-    const sessionId = randomUUID();
+    const sessionId = randomUUID().slice(0, 8);
     const sessionFile = path.join(os.homedir(), ".lite-code", sessionId, "session.json");
+    const projectDirectory = path.join(os.homedir(), ".lite-code", "projects", path.basename(rootPath));
     try {
         await fs.mkdir(path.join(os.homedir(), ".lite-code", sessionId), { recursive: true });
+        await fs.mkdir(projectDirectory, { recursive: true });
+        await fs.mkdir(path.join(projectDirectory, "guidelines"), { recursive: true });
         const newSession = await getDefaultSession(sessionId, rootPath);
         await fs.writeFile(sessionFile, JSON.stringify(newSession, null, 2));
         return newSession;
@@ -39,7 +51,7 @@ export async function loadSession(sessionFile: string) {
     }
 }
 
-let pendingWrite: { latest: string; writing: boolean } | null = null;
+let pendingWrite: { latest: string } | null = null;
 
 export async function saveSession(session: Session, sessionFile: string) {
     const data = JSON.stringify(session, null, 2);
@@ -49,8 +61,7 @@ export async function saveSession(session: Session, sessionFile: string) {
         return;
     }
 
-    pendingWrite = { latest: data, writing: false };
-    pendingWrite.writing = true;
+    pendingWrite = { latest: data };
 
     try {
         while (true) {

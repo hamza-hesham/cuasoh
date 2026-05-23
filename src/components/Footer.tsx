@@ -16,8 +16,10 @@ export function Footer({ model, provider }: StatusBarProps) {
                 <Text color={session.agentMode === "plan" ? "yellow" : "cyan"}>{session.agentMode}</Text>
                 <Text color="gray"> · {process.cwd()}</Text>
             </Box>
-            <Box paddingX={1}>
-                <Text color="cyan" bold>lite-code</Text>
+            <Box gap={0.5} paddingX={1}>
+                <Text color="gray">{session.id}</Text>
+                <Text color="yellow" bold>↑ {session.tokensIn} </Text>
+                <Text color="green" bold>↓ {session.tokensOut} </Text>
                 <Text color="gray"> · {provider}</Text>
                 <Text color="gray"> · {model}</Text>
             </Box>

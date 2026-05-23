@@ -1,6 +1,7 @@
 import { loadConfig, saveConfig } from "./config.js";
 import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js";
 import type { Dispatch, SetStateAction } from "react";
+import { sessionStore } from "./state/SessionProvider.js";
 
 export interface CommandResult {
     type: "success" | "error" | "info" | "exit";
@@ -15,6 +16,7 @@ export const commands = [
     { name: "/providers", description: "List available providers" },
     { name: "/provider <name>", description: "Switch active provider" },
     { name: "/config", description: "Re-run setup wizard" },
+    { name: "/auto", description: "Toggle auto accept edits" },
 ];
 
 export async function handleCommand(
@@ -87,7 +89,7 @@ export async function handleCommand(
             setProvider(newProvider);
             const config = await loadConfig();
             config.activeProvider = providerName;
-            
+
             // set provider config from loaded AppConfig or clear it if not found
             const newConnConfig = config.providers[providerName];
             setProviderConnectionConfig(newConnConfig);
@@ -101,6 +103,14 @@ export async function handleCommand(
 
     if (command === "/config") {
         return { type: "info", message: "Use the /config command from the main menu to re-run setup." };
+    }
+    if (command === "/auto") {
+        const current = sessionStore.getSnapshot();
+        sessionStore.updateSession(
+            (prev) => ({ ...prev!, settings: { ...prev!.settings, autoAcceptEdits: !prev!.settings.autoAcceptEdits } })
+        )
+        return { type: "success", message: `Auto accept edits ${current?.settings?.autoAcceptEdits ? "disabled" : "enabled"}.` };
+
     }
 
     return { type: "error", message: `Unknown command: ${command}. Type /help for available commands.` };

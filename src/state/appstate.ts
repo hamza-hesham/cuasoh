@@ -16,5 +16,12 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         tasks: [],
         agentMode: "plan",
         rootPath: sessionRootPath,
+        tokensIn: 0,
+        tokensOut: 0,
+        settings: {
+            autoAcceptEdits: false,
+            autoPlan: false,
+            fullMode: false,
+        },
     }
 }

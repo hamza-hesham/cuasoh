@@ -1,8 +1,8 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import type { ChatMessage, ToolDefinition } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
 import { dispatchTool, tools } from '../tools/registry.js';
-import { useUI } from '../state/UIProvider.js';
+import { useUI, type SubAgentState } from '../state/UIProvider.js';
 
 interface UseChatOptions {
     provider: AIProvider;
@@ -15,7 +15,7 @@ interface UseChatOptions {
 }
 
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, onTokenUsage }: UseChatOptions) {
-    const { isStreaming, status, setStatus, setIsStreaming } = useUI();
+    const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation, setSubAgent } = useUI();
     const abortControllerRef = useRef<AbortController | null>(null)
     const abort = useCallback(() => {
         if (abortControllerRef.current) {
@@ -86,7 +86,16 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
                     for (const toolCall of toolCalls) {
                         setStatus(`Running: ${toolCall.function.name}`);
-                        const result = await dispatchTool(toolCall.function.name, toolCall.function.arguments);
+                        const result = await dispatchTool(
+                            toolCall.function.name,
+                            toolCall.function.arguments,
+                            {
+                                subAgentState: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => {
+                                    setSubAgent(state as any)
+                                }
+                            },
+                            requestToolConfirmation
+                        );
                         const toolMessage: ChatMessage = { role: 'tool', content: result, metadata: { time: new Date().toISOString() } };
                         newHistory.push(toolMessage);
                         onMessagesChange([...newHistory]);

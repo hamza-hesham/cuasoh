@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { Markdown } from "./Markdown/index.js";
 
 export function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
     const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
@@ -23,13 +24,8 @@ export function AssistantMessage({ content, metadata, provider }: { content: str
 
     return (
         <Box flexDirection="column" marginBottom={1}>
-            <Box
-                borderLeft borderBottom={false} borderRight={false} borderTop={false}
-                borderStyle={"bold"}
-                borderColor={"magenta"}
-                backgroundColor={"blackBright"}
-                paddingX={1} paddingY={1}>
-                <Text wrap="wrap">{content}</Text>
+            <Box paddingX={1} paddingY={1}>
+                <Markdown md={content} />
             </Box>
             <Box flexDirection="row" gap={1}>
                 <Text color="blackBright">{label}</Text>
@@ -56,4 +52,98 @@ export function CommandMessage({ content, metadata }: { content: string; metadat
             </Box>
         </Box>
     );
+}
+
+
+export function ToolMessage({ toolName, args }: { toolName: string, args: Record<string, string> }) {
+    switch (toolName) {
+        case 'write_file':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.filePath}
+                    </Text>
+                </Box>
+            )
+        case 'append_file':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.filePath}
+                    </Text>
+                </Box>
+            )
+        case 'create_directory':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.dirPath}
+                    </Text>
+                </Box>
+            )
+        case 'delete_file':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.filePath}
+                    </Text>
+                </Box>
+            )
+        case 'run_command':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.command}
+                    </Text>
+                </Box>
+            )
+        case 'read_file':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.filePath}
+                    </Text>
+                </Box>
+            )
+        case 'list_directory':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.dirPath}
+                    </Text>
+                </Box>
+            )
+        default:
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {JSON.stringify(args)}
+                    </Text>
+                </Box>
+            )
+    }
 }

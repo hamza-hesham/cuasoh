@@ -13,11 +13,12 @@ import { useKeyboard } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { loadConfig, saveConfig } from '../config.js';
-import SideBar from './SideBar.js';
 import { useSession } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
 import StatusBar from './StatusBar.js';
+import { ConfirmationModal } from './ToolConfirmationModal.js';
+import SubAgentPanel from './SubAgentPanel.js';
 
 
 interface AppProps {
@@ -36,7 +37,7 @@ export function App({ initialConfig }: AppProps) {
     const [model, setModel] = useState(initialConfig.model);
     const [connConfig, setConnConfig] = useState<ProviderConnectionConfig | undefined>(() => {
         if (initialConfig.providers?.[initialConfig.activeProvider]) {
-            return initialConfig.providers[initialConfig.activeProvider];
+            return initialConfig.providers?.[initialConfig.activeProvider];
         }
         if ((initialConfig as any).apiKey || (initialConfig as any).baseUrl) {
             const cfg: ProviderConnectionConfig = {};
@@ -52,10 +53,17 @@ export function App({ initialConfig }: AppProps) {
     const [showModelSelector, setShowModelSelector] = useState(false);
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
-    const [availableProviders, setAvailableProviders] = useState<{ name: string, displayName: string }[]>([]);
+    const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
-    const [sessionTokens, setSessionTokens] = useState({ input: 0, output: 0, total: 0 });
-    const { isStreaming, status, setStatus } = useUI();
+
+    const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, subAgent } = useUI();
+    const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
+
+    useEffect(() => {
+        if (!pendingConfirmation) {
+            setIsConfirmationExpanded(false);
+        }
+    }, [pendingConfirmation]);
 
     useEffect(() => {
         scrollRef.current?.scrollToBottom();
@@ -68,12 +76,12 @@ export function App({ initialConfig }: AppProps) {
         messages: session.messages,
         agentMode: session.agentMode,
         onTokenUsage: useCallback((usage) => {
-            setSessionTokens(prev => ({
-                input: prev.input + usage.prompt_tokens,
-                output: prev.output + usage.completion_tokens,
-                total: prev.total + usage.total_tokens
+            updateSession(prev => ({
+                ...prev!,
+                tokensIn: (prev!.tokensIn || 0) + usage.prompt_tokens,
+                tokensOut: (prev!.tokensOut || 0) + usage.completion_tokens
             }));
-        }, []),
+        }, [updateSession]),
         onMessagesChange: useCallback((newMessages: ChatMessage[]) => {
             updateSession(prev => ({ ...prev!, messages: newMessages }));
         }, [updateSession])
@@ -81,7 +89,8 @@ export function App({ initialConfig }: AppProps) {
 
     const handleSubmit = useCallback(async (value: string) => {
         if (isStreaming || !value.trim()) return;
-
+        if (showCommand) return;
+        setValue('');
         setResetKey((prev) => prev + 1);
         setShowCommand(false);
 
@@ -131,7 +140,13 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand]);
+
+    const onCommandSelect = useCallback((value: string) => {
+        setValue(value);
+        setShowCommand(false);
+        setResetKey((prev) => prev + 1);
+    }, []);
 
     const onInputChange = useCallback((value: string) => {
         setValue(value);
@@ -139,7 +154,29 @@ export function App({ initialConfig }: AppProps) {
     }, []);
 
 
-    useKeyboard(scrollRef, !showModelSelector && !showProviderSelector, abort, isStreaming);
+    useKeyboard(scrollRef, !showModelSelector && !showProviderSelector && !pendingConfirmation && !showCommand, abort, isStreaming);
+
+    if (pendingConfirmation) {
+        return (
+            <Box flexDirection="row">
+                <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
+                    {!isConfirmationExpanded && (
+                        <ChatArea messages={session.messages} scrollRef={scrollRef} terminalHeight={terminalHeight} />
+                    )}
+                    <ConfirmationModal
+                        toolName={pendingConfirmation.toolName}
+                        preview={pendingConfirmation.preview}
+                        onApprove={() => resolveConfirmation(true)}
+                        onReject={() => resolveConfirmation(false)}
+                        isExpanded={isConfirmationExpanded}
+                        onToggleExpand={() => setIsConfirmationExpanded(prev => !prev)}
+                        terminalHeight={terminalHeight}
+                    />
+                </Box>
+            </Box>
+        );
+    }
+
     return (
         <Box flexDirection='row'>
             <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
@@ -184,14 +221,16 @@ export function App({ initialConfig }: AppProps) {
                 ) : (
                     <>
                         <ChatArea messages={session.messages} scrollRef={scrollRef} terminalHeight={terminalHeight} />
+                        <SubAgentPanel subAgentState={subAgent} />
                         <StatusBar />
                         <InputBar
                             onSubmit={handleSubmit}
                             onChange={onInputChange}
                             resetKey={resetKey}
+                            defaultValue={value}
                             placeholder="Type a message or /help..."
                         />
-                        <CommandPanel visible={showCommand} commands={commands} input={value} />
+                        <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />
                         <Footer
                             model={model}
                             provider={provider.displayName}
@@ -199,7 +238,6 @@ export function App({ initialConfig }: AppProps) {
                     </>
                 )}
             </Box>
-            <SideBar sessionTokens={sessionTokens} />
         </Box>
     );
 }
