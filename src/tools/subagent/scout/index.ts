@@ -1,6 +1,6 @@
 import { getUIGuidelines } from "./UI-scout.js";
 import type { ToolDefinition } from "../../../providers/types.js";
-import { tools } from "../../registry.js"
+import { getTools } from "../../registry.js"
 
 const scoutTypesNamesMap = {
   "UI": (rootPath: string) => getUIGuidelines(rootPath),
@@ -118,4 +118,7 @@ const scoutToolNames = new Set([
   "write_file",
 ])
 
-export const getScoutTools = (): ToolDefinition[] => tools.filter(tool => scoutToolNames.has(tool.function.name))
+export const getScoutTools = async (): Promise<ToolDefinition[]> => {
+  const tools = await getTools();
+  return tools.filter(tool => scoutToolNames.has(tool.function.name));
+}

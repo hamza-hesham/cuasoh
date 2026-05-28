@@ -17,12 +17,15 @@ export type Session = {
     createdAt: string;
     updatedAt: string;
     tokensIn: number;
-    tokensOut: number
+    tokensOut: number;
+    lastPromptTokens: number;
+    contextLength: number;
     messages: Array<ChatMessage>;
     tasks: Array<Task>;
     agentMode: "plan" | "build";
     rootPath: string;
     settings: SessionSettings;
+
 }
 
 export async function createSession(rootPath: string) {

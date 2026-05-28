@@ -1,14 +1,8 @@
 import { runCommand } from "./cmd-tools.js";
 import {
-  appendFile,
-  createDirectory,
-  deleteFile,
-  fileExists,
-  listDirectory,
-  readFile,
-  writeFile,
-  insertFile,
-} from "./file-tools.js";
+  fileToolHandlers,
+  getAllFileToolDefinitions,
+} from "./file-tools/index.js";
 import { createTask, updateTask, getTasks } from "./tasks-tools.js";
 import { switchAgentMode } from "./agent-tools.js";
 import { grep } from "./grep-tool.js";
@@ -31,164 +25,12 @@ export interface ToolDefinition {
   };
 }
 
-type ToolContext = {
+export type ToolContext = {
   subAgentState?: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => void;
 }
 
 
 export const tools: ToolDefinition[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'read_file',
-      description: 'Reads the contents of a local file. Use this to inspect code before answering.',
-      parameters: {
-        type: 'object',
-        properties: {
-          filePath: {
-            type: 'string',
-            description: 'The relative or absolute path to the file'
-          }
-        },
-        required: ['filePath']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'write_file',
-      description: 'Writes content to a local file.',
-      parameters: {
-        type: 'object',
-        properties: {
-          filePath: {
-            type: 'string',
-            description: 'The relative or absolute path to the file'
-          },
-          content: {
-            type: 'string',
-            description: 'The content to write to the file'
-          }
-        },
-        required: ['filePath', 'content']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'insert_file',
-      description: 'Inserts content into a local file at a specific position.',
-      parameters: {
-        type: 'object',
-        properties: {
-          filePath: {
-            type: 'string',
-            description: 'The relative or absolute path to the file'
-          },
-          content: {
-            type: 'string',
-            description: 'The content to insert into the file'
-          },
-          position: {
-            type: 'number',
-            description: 'The line number (1-indexed) to insert the content at. Lines are 1-indexed, so 1 means insert at the beginning of the file.'
-          }
-        },
-        required: ['filePath', 'content', 'position']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'append_file',
-      description: 'Appends content to a local file without replacing existing content.',
-      parameters: {
-        type: 'object',
-        properties: {
-          filePath: {
-            type: 'string',
-            description: 'The relative or absolute path to the file'
-          },
-          content: {
-            type: 'string',
-            description: 'The content to append to the file'
-          }
-        },
-        required: ['filePath', 'content']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'list_directory',
-      description: 'Lists files and folders inside a directory.',
-      parameters: {
-        type: 'object',
-        properties: {
-          dirPath: {
-            type: 'string',
-            description: 'The relative or absolute path to the directory'
-          }
-        },
-        required: ['dirPath']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_directory',
-      description: 'Creates a directory recursively if it does not exist.',
-      parameters: {
-        type: 'object',
-        properties: {
-          dirPath: {
-            type: 'string',
-            description: 'The relative or absolute path to the directory'
-          }
-        },
-        required: ['dirPath']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'delete_file',
-      description: 'Deletes a file from the local filesystem.',
-      parameters: {
-        type: 'object',
-        properties: {
-          filePath: {
-            type: 'string',
-            description: 'The relative or absolute path to the file'
-          }
-        },
-        required: ['filePath']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'file_exists',
-      description: 'Checks whether a file or directory exists. Returns true or false as text.',
-      parameters: {
-        type: 'object',
-        properties: {
-          filePath: {
-            type: 'string',
-            description: 'The relative or absolute path to the file'
-          }
-        },
-        required: ['filePath']
-      }
-    }
-  },
   {
     type: 'function',
     function: {
@@ -348,12 +190,9 @@ export const tools: ToolDefinition[] = [
   }
 ];
 
-// Need a more robust risk system later
 const TOOL_RISK = {
   read_file: "none",
   write_file: "high",
-  insert_file: "high",
-  append_file: "high",
   list_directory: "none",
   create_directory: "medium",
   delete_file: "high",
@@ -381,14 +220,7 @@ type ToolHandler = (args: Record<string, string>, ctx: ToolContext) => Promise<s
 
 
 const handlers = new Map<string, ToolHandler>([
-  ["read_file", ({ filePath }) => readFile(filePath!)],
-  ["insert_file", ({ filePath, content, position }) => insertFile(filePath!, content!, parseInt(position!))],
-  ["write_file", ({ filePath, content }) => writeFile(filePath!, content!)],
-  ["append_file", ({ filePath, content }) => appendFile(filePath!, content!)],
-  ["list_directory", ({ dirPath }) => listDirectory(dirPath!)],
-  ["create_directory", ({ dirPath }) => createDirectory(dirPath!)],
-  ["delete_file", ({ filePath }) => deleteFile(filePath!)],
-  ["file_exists", ({ filePath }) => fileExists(filePath!)],
+  ...Object.entries(fileToolHandlers),
   ["run_command", ({ command }) => runCommand(command!)],
   ["create_task", ({ name, description }) => createTask(name!, description!)],
   ["update_task", async ({ id, updates }) => (await updateTask(id!, JSON.parse(updates!))) ?? "Task not found"],
@@ -418,4 +250,9 @@ export async function dispatchTool(
     return `There's no tool named ${name}`;
   }
   return await handler(args, ctx);
+}
+
+export async function getTools(): Promise<ToolDefinition[]> {
+  const fileTools = await getAllFileToolDefinitions();
+  return [...tools, ...fileTools];
 }

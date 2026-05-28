@@ -79,7 +79,8 @@ export function App({ initialConfig }: AppProps) {
             updateSession(prev => ({
                 ...prev!,
                 tokensIn: (prev!.tokensIn || 0) + usage.prompt_tokens,
-                tokensOut: (prev!.tokensOut || 0) + usage.completion_tokens
+                tokensOut: (prev!.tokensOut || 0) + usage.completion_tokens,
+                lastPromptTokens: usage.prompt_tokens + usage.completion_tokens
             }));
         }, [updateSession]),
         onMessagesChange: useCallback((newMessages: ChatMessage[]) => {

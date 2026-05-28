@@ -1,4 +1,5 @@
 export interface ToolCall {
+    id?: string;
     function: { name: string; arguments: any };
 }
 
@@ -44,6 +45,7 @@ export interface ChatStreamResponse {
 export interface ModelInfo {
     name: string;
     displayName?: string;
+    contextLength?: number | undefined;
 }
 
 export interface ProviderConnectionConfig {
@@ -57,6 +59,7 @@ export interface AIProvider {
     displayName: string;
     isConfigured(config?: ProviderConnectionConfig): boolean;
     listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]>;
+    getModelInfo?(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo>;
     chat(options: {
         model: string;
         messages: ChatMessage[];

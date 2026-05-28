@@ -1,5 +1,5 @@
 import { type ChatMessage, type AIProvider, type ProviderConnectionConfig } from "../../providers/types.js"
-import { type ToolDefinition, dispatchTool, tools as defaultTools } from "../registry.js"
+import { type ToolDefinition, dispatchTool, getTools } from "../registry.js"
 import { getScoutSystemPrompt, getScoutTools } from "./scout/index.js"
 import { loadConfig } from "../../config.js"
 import { sessionStore } from "../../state/SessionProvider.js"
@@ -28,7 +28,7 @@ export async function runSubAgent(subAgentType: SubAgentType, prompt: string, op
     const model = config.model
     const provider = getProvider(config.activeProvider);
 
-    let toolsToUse = defaultTools;
+    let toolsToUse: ToolDefinition[] = await getTools();
     const rootPath = sessionStore.getSnapshot()?.rootPath
 
     let newHistory: ChatMessage[] = [
@@ -41,7 +41,7 @@ export async function runSubAgent(subAgentType: SubAgentType, prompt: string, op
 
     switch (subAgentType) {
         case "scout":
-            toolsToUse = getScoutTools();
+            toolsToUse = await getScoutTools();
             newHistory.unshift({
                 role: "system",
                 content: getScoutSystemPrompt(rootPath || process.cwd(), "UI"),

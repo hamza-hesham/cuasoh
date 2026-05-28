@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { ChatMessage, ToolDefinition } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
-import { dispatchTool, tools } from '../tools/registry.js';
+import { dispatchTool, getTools } from '../tools/registry.js';
 import { useUI, type SubAgentState } from '../state/UIProvider.js';
 
 interface UseChatOptions {
@@ -46,7 +46,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 const chatOptions: any = {
                     model,
                     messages: newHistory,
-                    tools: tools,
+                    tools: await getTools(),
                     config: providerConfig,
                     signal: controller.signal
                 };

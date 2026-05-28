@@ -30,6 +30,24 @@ export class OllamaProvider implements AIProvider {
         }));
     }
 
+    async getModelInfo(model: string, _config?: ProviderConnectionConfig): Promise<ModelInfo> {
+        const ollama = new Ollama();
+        const res = await ollama.show({ model }) as any;
+
+        let contextLength: number | undefined = undefined;
+        if (res.model_info) {
+            const ctxKey = Object.keys(res.model_info).find(k => k.endsWith('.context_length'));
+            if (ctxKey) {
+                contextLength = res.model_info[ctxKey];
+            }
+        }
+
+        return {
+            name: res.model_info?.name || model,
+            contextLength: contextLength,
+        };
+    }
+
     async *chat(options: {
         model: string;
         messages: ChatMessage[];

@@ -121,6 +121,11 @@ export function ToolMessage({ toolName, args }: { toolName: string, args: Record
                     <Text>
                         {args.filePath}
                     </Text>
+                    {args.startLine && args.endLine && (
+                        <Text>
+                            #L{args.startLine}-{args.endLine}
+                        </Text>
+                    )}
                 </Box>
             )
         case 'list_directory':

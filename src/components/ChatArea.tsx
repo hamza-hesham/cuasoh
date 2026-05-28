@@ -38,12 +38,14 @@ export function ChatArea({ messages, scrollRef, terminalHeight }: ChatAreaProps)
                                 return <UserMessage key={key} content={msg.content} metadata={msg.metadata} />;
                             }
                             if (msg.role === 'assistant' && msg.tool_calls) {
-                                const toolName = msg.tool_calls[0]?.function.name;
-                                const args = msg.tool_calls[0]?.function.arguments;
                                 return (
                                     <Box key={key} flexDirection="column">
                                         {msg.content ? <AssistantMessage content={msg.content} metadata={msg.metadata} /> : null}
-                                        <ToolMessage toolName={toolName!} args={args as Record<string, string>} />
+                                        {msg.tool_calls.map((toolCall, toolIndex) => {
+                                            const toolName = toolCall.function.name;
+                                            const args = toolCall.function.arguments;
+                                            return <ToolMessage key={`${key}-${toolIndex}`} toolName={toolName!} args={args as Record<string, string>} />;
+                                        })}
                                     </Box>
                                 );
                             }
