@@ -1,6 +1,6 @@
 import path from "path"
 
-export default function getToolPreview(tool: string, args: Record<string, string>): Record<string, string> {
+export default function getToolPreview(tool: string, args: Record<string, any>): Record<string, string> {
     try {
         const lines = args.content?.split('\n')
         switch (tool) {
@@ -10,6 +10,22 @@ export default function getToolPreview(tool: string, args: Record<string, string
                     lang: path.extname(args.filePath!),
                     content: lines?.join('\n')!
                 }
+            case 'edit_file': {
+                let diffText = "";
+                try {
+                    const diffs = typeof args.diff === 'string' ? JSON.parse(args.diff) : args.diff;
+                    if (Array.isArray(diffs)) {
+                        diffText = diffs.map((d: any) => `<<<<<< OLD\n${d.oldContent}\n====== NEW\n${d.newContent}\n>>>>>>`).join('\n\n');
+                    }
+                } catch {
+                    diffText = String(args.diff || "");
+                }
+                return {
+                    title: `Editing file: ${args.filePath}`,
+                    lang: path.extname(args.filePath || ""),
+                    content: diffText
+                }
+            }
             case 'append_file':
                 return {
                     title: `Appending to file: ${args.filePath}`,

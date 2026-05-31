@@ -19,7 +19,7 @@ export interface ToolDefinition {
     description: string;
     parameters: {
       type: "object";
-      properties: Record<string, { type: string; description: string }>;
+      properties: Record<string, any>;
       required?: string[];
     };
   };
@@ -193,6 +193,7 @@ export const tools: ToolDefinition[] = [
 const TOOL_RISK = {
   read_file: "none",
   write_file: "high",
+  edit_file: "high",
   list_directory: "none",
   create_directory: "medium",
   delete_file: "high",
@@ -209,14 +210,14 @@ const TOOL_RISK = {
 
 export type ConfirmationCallback = (
   toolName: string,
-  args: Record<string, string>,
+  args: Record<string, any>,
   preview: Record<string, string>,
 ) => Promise<boolean>
 
 
 
 
-type ToolHandler = (args: Record<string, string>, ctx: ToolContext) => Promise<string>;
+type ToolHandler = (args: Record<string, any>, ctx: ToolContext) => Promise<string>;
 
 
 const handlers = new Map<string, ToolHandler>([
@@ -232,7 +233,7 @@ const handlers = new Map<string, ToolHandler>([
 
 export async function dispatchTool(
   name: string,
-  args: Record<string, string>,
+  args: Record<string, any>,
   ctx: ToolContext,
   confirm?: ConfirmationCallback
 ): Promise<string> {

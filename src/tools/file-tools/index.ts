@@ -4,6 +4,7 @@ import { listDirectory } from "./list-directory.js";
 import { createDirectory } from "./create-directory.js";
 import { deleteFile } from "./delete-file.js";
 import { fileExists } from "./file-exists.js";
+import { editFile } from "./edit-file.js";
 
 import type { ToolDefinition, ToolContext } from "../registry.js";
 
@@ -25,6 +26,18 @@ const deleteFileHandler = ({ filePath }: Record<string, string>, _ctx: ToolConte
 const fileExistsHandler = ({ filePath }: Record<string, string>, _ctx: ToolContext) => 
     fileExists(filePath!);
 
+const editFileHandler = ({ filePath, diff }: Record<string, any>, _ctx: ToolContext) => {
+    let parsedDiff = diff;
+    if (typeof diff === "string") {
+        try {
+            parsedDiff = JSON.parse(diff);
+        } catch {
+            // Keep it as is
+        }
+    }
+    return editFile(filePath!, parsedDiff);
+};
+
 export const fileToolHandlers = {
     read_file: readFileHandler,
     write_file: writeFileHandler,
@@ -32,6 +45,7 @@ export const fileToolHandlers = {
     create_directory: createDirectoryHandler,
     delete_file: deleteFileHandler,
     file_exists: fileExistsHandler,
+    edit_file: editFileHandler,
 } as const;
 
 import { getReadFileToolDefinition } from "./read-file.js";
@@ -40,6 +54,7 @@ import { getListDirectoryToolDefinition } from "./list-directory.js";
 import { getCreateDirectoryToolDefinition } from "./create-directory.js";
 import { getDeleteFileToolDefinition } from "./delete-file.js";
 import { getFileExistsToolDefinition } from "./file-exists.js";
+import { getEditFileToolDefinition } from "./edit-file.js";
 
 export async function getAllFileToolDefinitions(): Promise<ToolDefinition[]> {
     return [
@@ -49,5 +64,6 @@ export async function getAllFileToolDefinitions(): Promise<ToolDefinition[]> {
         await getCreateDirectoryToolDefinition(),
         await getDeleteFileToolDefinition(),
         await getFileExistsToolDefinition(),
+        await getEditFileToolDefinition(),
     ];
 }
