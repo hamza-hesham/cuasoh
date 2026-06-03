@@ -56,11 +56,26 @@ export class OllamaProvider implements AIProvider {
     }): AsyncIterable<ChatChunk> {
         const ollama = new Ollama();
         const mappedTools = mapTools(options.tools);
+
+        let numCtx = 4096;
+        try {
+            const info = await this.getModelInfo(options.model);
+            if (info.contextLength) {
+                numCtx = info.contextLength;
+            }
+        } catch (e) {
+            // Ignore
+        }
+
         const chatOptions: any = {
             model: options.model,
             messages: options.messages.filter(m => m.role !== "command").map(m => ({ role: m.role, content: m.content, tool_calls: m.tool_calls })),
             stream: true,
-
+            // thinking: true,
+            options: {
+                num_ctx: numCtx,
+                num_predict: 16384
+            }
         };
         if (mappedTools) {
             chatOptions.tools = mappedTools;
@@ -69,6 +84,9 @@ export class OllamaProvider implements AIProvider {
 
         for await (const part of response) {
             const chunk: ChatChunk = {};
+            if (part.message.thinking) {
+                chunk.thinking = part.message.thinking;
+            }
             if (part.message.content) {
                 chunk.content = part.message.content;
             }
@@ -82,7 +100,7 @@ export class OllamaProvider implements AIProvider {
                     total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
                 };
             }
-            if (chunk.content || chunk.tool_calls || chunk.usage) {
+            if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage) {
                 yield chunk;
             }
         }

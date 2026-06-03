@@ -15,7 +15,15 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                 try {
                     const diffs = typeof args.diff === 'string' ? JSON.parse(args.diff) : args.diff;
                     if (Array.isArray(diffs)) {
-                        diffText = diffs.map((d: any) => `<<<<<< OLD\n${d.oldContent}\n====== NEW\n${d.newContent}\n>>>>>>`).join('\n\n');
+                        diffText = diffs.map((d: any) => {
+                            if (!d || typeof d !== 'object') return "";
+                            const oldLines = (d.oldContent || "").split("\n").map((line: any) => `- ${line}`);
+                            const newLines = (d.newContent || "").split("\n").map((line: any) => `+ ${line}`);
+                            return [
+                                ...oldLines,
+                                ...newLines
+                            ].join('\n');
+                        }).filter(Boolean).join('\n\n').trim();
                     }
                 } catch {
                     diffText = String(args.diff || "");
@@ -26,23 +34,13 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                     content: diffText
                 }
             }
-            case 'append_file':
-                return {
-                    title: `Appending to file: ${args.filePath}`,
-                    lang: path.extname(args.filePath!),
-                    content: lines?.join('\n')!
-                }
 
             case 'create_directory':
                 return {
                     title: `Creating directory: ${args.dirPath}`,
                     content: ""
                 }
-            case 'insert_file':
-                return {
-                    title: `Inserting into file: ${args.filePath} at line ${args.position}`,
-                    content: args.content || ""
-                }
+
             case 'delete_file':
                 return {
                     title: `Deleting file: ${args.filePath}`,

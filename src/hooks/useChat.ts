@@ -3,6 +3,7 @@ import type { ChatMessage, ToolDefinition } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
 import { dispatchTool, getTools } from '../tools/registry.js';
 import { useUI, type SubAgentState } from '../state/UIProvider.js';
+import { sessionStore } from '../state/SessionProvider.js';
 
 interface UseChatOptions {
     provider: AIProvider;
@@ -53,6 +54,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 const stream = provider.chat(chatOptions);
 
                 let finalResponse = '';
+                let finalThinking = '';
                 let toolCalls: { function: { name: string; arguments: any } }[] = [];
 
                 let assistantMessage: ChatMessage = { role: 'assistant', content: '', metadata: { time: new Date().toISOString(), model, ...(agentMode ? { agentMode } : {}) } };
@@ -71,6 +73,12 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                     if (chunk.content) {
                         finalResponse += chunk.content;
                         assistantMessage = { ...assistantMessage, content: finalResponse };
+                        newHistory[newHistory.length - 1] = assistantMessage;
+                        onMessagesChange([...newHistory]);
+                    }
+                    if (chunk.thinking) {
+                        finalThinking += chunk.thinking;
+                        assistantMessage = { ...assistantMessage, thinking: finalThinking };
                         newHistory[newHistory.length - 1] = assistantMessage;
                         onMessagesChange([...newHistory]);
                     }
@@ -137,7 +145,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
     const handleCommandResult = useCallback((content: string, role: "system" | "user" | "assistant" | "tool" | "command" = 'command') => {
         const msg: ChatMessage = { role, content, metadata: { time: new Date().toISOString() } };
-        const updated = [...messages, msg];
+        const latestMessages = sessionStore.getSnapshot()?.messages || messages;
+        const updated = [...latestMessages, msg];
         onMessagesChange(updated);
     }, [messages, onMessagesChange]);
 

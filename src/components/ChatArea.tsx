@@ -50,7 +50,7 @@ export function ChatArea({ messages, scrollRef, terminalHeight }: ChatAreaProps)
                                 );
                             }
                             if (msg.role === 'assistant') {
-                                return <AssistantMessage key={key} content={msg.content} metadata={msg.metadata} />;
+                                return <AssistantMessage key={key} content={msg.content} metadata={msg.metadata} thinking={msg.thinking} />;
                             }
                             if (msg.role === 'command') {
                                 return <CommandMessage key={key} content={msg.content} metadata={msg.metadata} />;

@@ -7,6 +7,7 @@ export interface ChatMessage {
     role: "system" | "user" | "assistant" | "tool" | "command";
     content: string;
     tool_calls?: ToolCall[];
+    thinking?: string
     metadata?: {
         time?: string;
         model?: string;
@@ -31,6 +32,7 @@ export interface ToolDefinition {
 export interface ChatChunk {
     content?: string;
     tool_calls?: ToolCall[];
+    thinking?: string;
     usage?: {
         prompt_tokens: number;
         completion_tokens: number;
@@ -66,5 +68,6 @@ export interface AIProvider {
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
+        thinking?: boolean;
     }): AsyncIterable<ChatChunk>;
 }

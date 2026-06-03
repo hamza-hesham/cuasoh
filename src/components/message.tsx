@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
+import WaveText from "./ui/WaveText.js";
 
 export function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
     const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
@@ -14,7 +15,7 @@ export function UserMessage({ content, metadata }: { content: string; metadata?:
     );
 }
 
-export function AssistantMessage({ content, metadata, provider }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string }) {
+export function AssistantMessage({ content, metadata, provider, thinking }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string; thinking?: string | undefined }) {
     const labelItems = [provider, metadata?.model].filter(Boolean);
     if (metadata?.duration) {
         labelItems.push(`${(metadata.duration / 1000).toFixed(1)}s`);
@@ -24,9 +25,19 @@ export function AssistantMessage({ content, metadata, provider }: { content: str
 
     return (
         <Box flexDirection="column" marginBottom={1}>
+            {thinking && (
+                <Box flexDirection="column" paddingX={1} borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" >
+                    {!content && <WaveText text="Thinking" options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />}
+                    {!content ? <WaveText text={thinking}
+                        options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />
+                        : <Text color="grey">{thinking}</Text>}
+                </Box>
+            )}
+
             <Box paddingX={1} paddingY={1}>
                 <Markdown md={content} />
             </Box>
+
             <Box flexDirection="row" gap={1}>
                 <Text color="blackBright">{label}</Text>
                 <Text color="blackBright">{timeString}</Text>
@@ -139,6 +150,41 @@ export function ToolMessage({ toolName, args }: { toolName: string, args: Record
                     </Text>
                 </Box>
             )
+        case 'edit_file': {
+            let removeDiffCount = 0;
+            let addDiffCount = 0;
+            try {
+                const diffs = typeof args.diff === 'string' ? JSON.parse(args.diff) : args.diff;
+                if (Array.isArray(diffs)) {
+                    for (const d of diffs) {
+                        if (d && typeof d === 'object') {
+                            const oldLines = d.oldContent ? d.oldContent.split("\n").length : 0;
+                            const newLines = d.newContent ? d.newContent.split("\n").length : 0;
+                            removeDiffCount += oldLines;
+                            addDiffCount += newLines;
+                        }
+                    }
+                }
+            } catch (e) {
+                // Ignore any error and default to 0
+            }
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.filePath}
+                    </Text>
+                    <Text color="green">
+                        + {addDiffCount}
+                    </Text>
+                    <Text color="red">
+                        - {removeDiffCount}
+                    </Text>
+                </Box>
+            )
+        }
         default:
             return (
                 <Box gap={1} flexDirection="row">

@@ -137,6 +137,7 @@ export function App({ initialConfig }: AppProps) {
                 process.exit(0);
             }
             handleCommandResult(result.message, 'command');
+            setResetKey(prev => prev + 1);
             return;
         }
 
