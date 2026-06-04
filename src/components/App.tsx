@@ -56,6 +56,12 @@ export function App({ initialConfig }: AppProps) {
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
 
+    // Synchronous seed for the next <TextInput> mount.
+    // This ref is read at render time of the keyed TextInput and updated
+    // synchronously before `setResetKey` is called.
+
+    const initialInputValueRef = useRef<string>('');
+
     const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, subAgent } = useUI();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
 
@@ -91,7 +97,7 @@ export function App({ initialConfig }: AppProps) {
     const handleSubmit = useCallback(async (value: string) => {
         if (isStreaming || !value.trim()) return;
         if (showCommand) return;
-        setValue('');
+        initialInputValueRef.current = '';
         setResetKey((prev) => prev + 1);
         setShowCommand(false);
 
@@ -137,15 +143,21 @@ export function App({ initialConfig }: AppProps) {
                 process.exit(0);
             }
             handleCommandResult(result.message, 'command');
+            setValue('');
+            initialInputValueRef.current = '';
             setResetKey(prev => prev + 1);
             return;
         }
 
         await sendMessage(trimmed);
+        setValue('');
+        initialInputValueRef.current = '';
+        setResetKey(prev => prev + 1);
     }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand]);
 
     const onCommandSelect = useCallback((value: string) => {
         setValue(value);
+        initialInputValueRef.current = value;
         setShowCommand(false);
         setResetKey((prev) => prev + 1);
     }, []);
@@ -188,6 +200,9 @@ export function App({ initialConfig }: AppProps) {
                         terminalHeight={terminalHeight}
                         onSelect={async (selected) => {
                             setShowProviderSelector(false);
+                            setValue('');
+                            initialInputValueRef.current = '';
+                            setResetKey((prev) => prev + 1);
                             try {
                                 const { getProvider } = await import('../providers/registry.js');
                                 const newProvider = getProvider(selected.name);
@@ -204,7 +219,12 @@ export function App({ initialConfig }: AppProps) {
                                 updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Error switching provider: ${error.message}`, metadata: { time: new Date().toISOString() } }] }));
                             }
                         }}
-                        onCancel={() => setShowProviderSelector(false)}
+                        onCancel={() => {
+                            setShowProviderSelector(false);
+                            setValue('');
+                            initialInputValueRef.current = '';
+                            setResetKey((prev) => prev + 1);
+                        }}
                     />
                 ) : showModelSelector ? (
                     <ModelSelector
@@ -213,12 +233,20 @@ export function App({ initialConfig }: AppProps) {
                         onSelect={async (selected) => {
                             setModel(selected.name);
                             setShowModelSelector(false);
+                            setValue('');
+                            initialInputValueRef.current = '';
+                            setResetKey((prev) => prev + 1);
                             const config = await loadConfig();
                             config.model = selected.name;
                             await saveConfig(config);
                             updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".`, metadata: { time: new Date().toISOString() } }] }));
                         }}
-                        onCancel={() => setShowModelSelector(false)}
+                        onCancel={() => {
+                            setShowModelSelector(false);
+                            setValue('');
+                            initialInputValueRef.current = '';
+                            setResetKey((prev) => prev + 1);
+                        }}
                     />
                 ) : (
                     <>
@@ -229,7 +257,7 @@ export function App({ initialConfig }: AppProps) {
                             onSubmit={handleSubmit}
                             onChange={onInputChange}
                             resetKey={resetKey}
-                            defaultValue={value}
+                            initialValue={initialInputValueRef.current}
                             placeholder="Type a message or /help..."
                         />
                         <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />
