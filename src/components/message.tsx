@@ -15,7 +15,7 @@ export function UserMessage({ content, metadata }: { content: string; metadata?:
     );
 }
 
-export function AssistantMessage({ content, metadata, provider, thinking }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string; thinking?: string | undefined }) {
+export function AssistantMessage({ content, metadata, provider, thinking, isStreaming }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string; thinking?: string | undefined; isStreaming?: boolean }) {
     const labelItems = [provider, metadata?.model].filter(Boolean);
     if (metadata?.duration) {
         labelItems.push(`${(metadata.duration / 1000).toFixed(1)}s`);
@@ -27,8 +27,8 @@ export function AssistantMessage({ content, metadata, provider, thinking }: { co
         <Box flexDirection="column" marginBottom={1}>
             {thinking && (
                 <Box flexDirection="column" paddingX={1} borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" >
-                    {!content && <WaveText text="Thinking" options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />}
-                    {!content ? <WaveText text={thinking}
+                    {isStreaming && !content && <WaveText text="Thinking" options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />}
+                    {isStreaming && !content ? <WaveText text={thinking}
                         options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />
                         : <Text color="grey">{thinking}</Text>}
                 </Box>

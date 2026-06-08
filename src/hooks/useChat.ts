@@ -17,6 +17,7 @@ interface UseChatOptions {
 
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, onTokenUsage }: UseChatOptions) {
     const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation, setSubAgent } = useUI();
+    const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null)
     const abort = useCallback(() => {
         if (abortControllerRef.current) {
@@ -35,7 +36,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
         const userMessage: ChatMessage = { role: 'user', content: content.trim(), metadata: { time: new Date().toISOString() } };
         const newHistory = [...messages, userMessage];
-        onMessagesChange(newHistory);
+        onMessagesChange([...newHistory]);
 
         const controller = new AbortController();
         abortControllerRef.current = controller;
@@ -59,7 +60,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
                 let assistantMessage: ChatMessage = { role: 'assistant', content: '', metadata: { time: new Date().toISOString(), model, ...(agentMode ? { agentMode } : {}) } };
                 newHistory.push(assistantMessage);
-                onMessagesChange([...newHistory]);
+                setStreamingMessage(assistantMessage);
 
                 let currentUsage: any = null;
 
@@ -74,13 +75,13 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         finalResponse += chunk.content;
                         assistantMessage = { ...assistantMessage, content: finalResponse };
                         newHistory[newHistory.length - 1] = assistantMessage;
-                        onMessagesChange([...newHistory]);
+                        setStreamingMessage(assistantMessage);
                     }
                     if (chunk.thinking) {
                         finalThinking += chunk.thinking;
                         assistantMessage = { ...assistantMessage, thinking: finalThinking };
                         newHistory[newHistory.length - 1] = assistantMessage;
-                        onMessagesChange([...newHistory]);
+                        setStreamingMessage(assistantMessage);
                     }
                     if (chunk.tool_calls) {
                         toolCalls.push(...chunk.tool_calls);
@@ -88,6 +89,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 }
 
                 if (toolCalls.length > 0) {
+                    setStreamingMessage(null);
                     assistantMessage = { ...assistantMessage, content: finalResponse, tool_calls: toolCalls, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
                     newHistory[newHistory.length - 1] = assistantMessage;
                     onMessagesChange([...newHistory]);
@@ -109,6 +111,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         onMessagesChange([...newHistory]);
                     }
                 } else {
+                    setStreamingMessage(null);
                     if (!finalResponse.trim()) {
                         // If the response is entirely empty (e.g. aborted before text, or empty response), remove it
                         newHistory.pop();
@@ -136,6 +139,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             const updated = [...newHistory, errorMessage];
             onMessagesChange(updated);
         } finally {
+            setStreamingMessage(null);
             setIsStreaming(false);
             setStatus("ready")
             abortControllerRef.current = null;
@@ -150,5 +154,5 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         onMessagesChange(updated);
     }, [messages, onMessagesChange]);
 
-    return { isStreaming, status, messages, abort, sendMessage, handleCommandResult };
+    return { isStreaming, status, messages, streamingMessage, abort, sendMessage, handleCommandResult };
 }

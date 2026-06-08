@@ -48,19 +48,20 @@ export function App({ initialConfig }: AppProps) {
         return undefined;
     });
 
-    const [resetKey, setResetKey] = useState(0);
     const [showCommand, setShowCommand] = useState(false);
     const [showModelSelector, setShowModelSelector] = useState(false);
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
+    const [pastedTexts, setPastedTexts] = useState<{ id: number; token: string; content: string }[]>([]);
+    const lastPasteTimeRef = useRef<number>(0);
+    const lastPasteTokenIdRef = useRef<number>(0);
+    const latestValueRef = useRef<string>(value);
 
-    // Synchronous seed for the next <TextInput> mount.
-    // This ref is read at render time of the keyed TextInput and updated
-    // synchronously before `setResetKey` is called.
-
-    const initialInputValueRef = useRef<string>('');
+    useEffect(() => {
+        latestValueRef.current = value;
+    }, [value]);
 
     const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, subAgent } = useUI();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
@@ -75,7 +76,7 @@ export function App({ initialConfig }: AppProps) {
         scrollRef.current?.scrollToBottom();
     }, [session.messages]);
 
-    const { messages, sendMessage, handleCommandResult, abort } = useChat({
+    const { messages, streamingMessage, sendMessage, handleCommandResult, abort } = useChat({
         provider,
         providerConfig: connConfig as any,
         model,
@@ -94,14 +95,19 @@ export function App({ initialConfig }: AppProps) {
         }, [updateSession])
     });
 
-    const handleSubmit = useCallback(async (value: string) => {
-        if (isStreaming || !value.trim()) return;
+    const handleSubmit = useCallback(async (submittedValue: string) => {
+        if (isStreaming || !submittedValue.trim()) return;
         if (showCommand) return;
-        initialInputValueRef.current = '';
-        setResetKey((prev) => prev + 1);
         setShowCommand(false);
 
-        const trimmed = value.trim();
+        let finalValue = submittedValue;
+        for (const pt of pastedTexts) {
+            finalValue = finalValue.replace(pt.token, pt.content);
+        }
+
+        const trimmed = finalValue.trim();
+        setValue('');
+        setPastedTexts([]);
 
         if (trimmed.startsWith('/')) {
             if (trimmed === '/model') {
@@ -143,29 +149,81 @@ export function App({ initialConfig }: AppProps) {
                 process.exit(0);
             }
             handleCommandResult(result.message, 'command');
-            setValue('');
-            initialInputValueRef.current = '';
-            setResetKey(prev => prev + 1);
             return;
         }
 
         await sendMessage(trimmed);
-        setValue('');
-        initialInputValueRef.current = '';
-        setResetKey(prev => prev + 1);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand, pastedTexts]);
 
     const onCommandSelect = useCallback((value: string) => {
         setValue(value);
-        initialInputValueRef.current = value;
         setShowCommand(false);
-        setResetKey((prev) => prev + 1);
     }, []);
 
-    const onInputChange = useCallback((value: string) => {
-        setValue(value);
-        setShowCommand(value.startsWith('/'));
-    }, []);
+    const onInputChange = useCallback((newValue: string) => {
+        const oldLength = value.length;
+        const newLength = newValue.length;
+
+        if (newLength > oldLength) {
+            // Insertion
+            const insertedLength = newLength - oldLength;
+            let start = 0;
+            while (start < oldLength && value[start] === newValue[start]) start++;
+            const insertedText = newValue.slice(start, start + insertedLength);
+
+            const isPaste = insertedText.length > 15 || insertedText.includes('\n') || insertedText.includes('\r');
+            const isContinuation = Date.now() - lastPasteTimeRef.current < 200 && lastPasteTokenIdRef.current !== 0;
+
+            if (isPaste || isContinuation) {
+                if (isContinuation) {
+                    const activeTokenId = lastPasteTokenIdRef.current;
+                    setPastedTexts(prev => prev.map(pt => pt.id === activeTokenId ? { ...pt, content: pt.content + insertedText } : pt));
+                    lastPasteTimeRef.current = Date.now();
+                    setValue(latestValueRef.current); // Use the synchronous latest value so the token doesn't disappear!
+                    return;
+                }
+
+                // New paste
+                const tokenId = pastedTexts.length + 1;
+                const token = `[Pasted Text #${tokenId}]`;
+                setPastedTexts(prev => [...prev, { id: tokenId, token, content: insertedText }]);
+                const correctedValue = latestValueRef.current.slice(0, start) + token + latestValueRef.current.slice(start);
+                
+                lastPasteTimeRef.current = Date.now();
+                lastPasteTokenIdRef.current = tokenId;
+                latestValueRef.current = correctedValue;
+
+                setValue(correctedValue);
+                setShowCommand(correctedValue.startsWith('/'));
+                return;
+            }
+        } else if (newLength < oldLength) {
+            // Deletion
+            let start = 0;
+            while (start < newLength && value[start] === newValue[start]) start++;
+            const deletionEnd = start + oldLength - newLength;
+
+            for (const pt of pastedTexts) {
+                const tokenStart = latestValueRef.current.indexOf(pt.token);
+                if (tokenStart !== -1) {
+                    const tokenEnd = tokenStart + pt.token.length;
+                    if (start < tokenEnd && deletionEnd > tokenStart) {
+                        // Deletion overlaps with this token, remove the token entirely
+                        setPastedTexts(prev => prev.filter(p => p.id !== pt.id));
+                        const correctedValue = latestValueRef.current.slice(0, tokenStart) + latestValueRef.current.slice(tokenEnd);
+                        latestValueRef.current = correctedValue;
+                        setValue(correctedValue);
+                        setShowCommand(correctedValue.startsWith('/'));
+                        return;
+                    }
+                }
+            }
+        }
+
+        latestValueRef.current = newValue;
+        setValue(newValue);
+        setShowCommand(newValue.startsWith('/'));
+    }, [value, pastedTexts]);
 
 
     useKeyboard(scrollRef, !showModelSelector && !showProviderSelector && !pendingConfirmation && !showCommand, abort, isStreaming);
@@ -175,7 +233,7 @@ export function App({ initialConfig }: AppProps) {
             <Box flexDirection="row">
                 <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
                     {!isConfirmationExpanded && (
-                        <ChatArea messages={session.messages} scrollRef={scrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={scrollRef} terminalHeight={terminalHeight} />
                     )}
                     <ConfirmationModal
                         toolName={pendingConfirmation.toolName}
@@ -201,8 +259,6 @@ export function App({ initialConfig }: AppProps) {
                         onSelect={async (selected) => {
                             setShowProviderSelector(false);
                             setValue('');
-                            initialInputValueRef.current = '';
-                            setResetKey((prev) => prev + 1);
                             try {
                                 const { getProvider } = await import('../providers/registry.js');
                                 const newProvider = getProvider(selected.name);
@@ -222,8 +278,6 @@ export function App({ initialConfig }: AppProps) {
                         onCancel={() => {
                             setShowProviderSelector(false);
                             setValue('');
-                            initialInputValueRef.current = '';
-                            setResetKey((prev) => prev + 1);
                         }}
                     />
                 ) : showModelSelector ? (
@@ -234,8 +288,6 @@ export function App({ initialConfig }: AppProps) {
                             setModel(selected.name);
                             setShowModelSelector(false);
                             setValue('');
-                            initialInputValueRef.current = '';
-                            setResetKey((prev) => prev + 1);
                             const config = await loadConfig();
                             config.model = selected.name;
                             await saveConfig(config);
@@ -244,20 +296,17 @@ export function App({ initialConfig }: AppProps) {
                         onCancel={() => {
                             setShowModelSelector(false);
                             setValue('');
-                            initialInputValueRef.current = '';
-                            setResetKey((prev) => prev + 1);
                         }}
                     />
                 ) : (
                     <>
-                        <ChatArea messages={session.messages} scrollRef={scrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={scrollRef} terminalHeight={terminalHeight} />
                         <SubAgentPanel subAgentState={subAgent} />
                         <StatusBar />
                         <InputBar
+                            value={value}
                             onSubmit={handleSubmit}
                             onChange={onInputChange}
-                            resetKey={resetKey}
-                            initialValue={initialInputValueRef.current}
                             placeholder="Type a message or /help..."
                         />
                         <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />

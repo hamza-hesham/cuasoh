@@ -16,6 +16,8 @@ export function CommandPanel({ visible, commands, input, onInput, terminalHeight
     const filteredCommands = useMemo(() => commands.filter((cmd) => cmd.name.startsWith(input)), [input]);
     const safeIndex = Math.min(selectedIndex, filteredCommands.length - 1);
     useInput((_input, key) => {
+        if (!visible) return;
+        
         if (key.upArrow) {
             setSelectedIndex((prev) => {
                 if (prev - 1 < 4 && prev - 1 >= 0) scrollViewRef.current?.scrollBy(-1);

@@ -13,6 +13,9 @@ interface WaveTextOptions {
     minBrightness: number;
 }
 
+// Pre-allocate all 256 grayscale chalk styling functions to avoid high-frequency allocations during animation.
+const grayscaleChalks = Array.from({ length: 256 }, (_, i) => chalk.rgb(i, i, i));
+
 const brightWave = (text: string, t: number, options = {
     color: "whiteBright",
     speed: 2,
@@ -23,7 +26,8 @@ const brightWave = (text: string, t: number, options = {
     return text.split("").map((char, index) => {
         const raw = Math.sin(index * options.frequency - t * options.speed)
         const brightness = Math.round(options.minBrightness + ((raw + 1) / 2) * (255 - options.minBrightness))
-        return chalk.rgb(brightness, brightness, brightness)(char)
+        // Direct O(1) lookup to avoid dynamic function instantiation and color parsing
+        return grayscaleChalks[brightness]!(char)
     }).join("")
 }
 
@@ -32,7 +36,7 @@ export default function WaveText({ text, options }: { text: string, options: Wav
     const [t, setT] = useState(0)
     useEffect(() => {
         const start = Date.now();
-        const id = setInterval(() => setT((Date.now() - start) / 1000), 16);
+        const id = setInterval(() => setT((Date.now() - start) / 1000), 100);
         return () => clearInterval(id);
     }, []);
     return (
