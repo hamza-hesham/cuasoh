@@ -12,9 +12,14 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
     const config = await loadConfig()
     const provider = getProvider(config.activeProvider!)
     let contextLength = 4096;
-    if (provider.getModelInfo && provider?.name === "ollama") {
-        const modelInfo = await provider.getModelInfo(config.model!)
-        contextLength = modelInfo.contextLength ?? 4096
+    if (provider.getModelInfo) {
+        try {
+            const providerConfig = config.providers?.[provider.name];
+            const modelInfo = await provider.getModelInfo(config.model!, providerConfig);
+            contextLength = modelInfo.contextLength ?? 4096;
+        } catch (e) {
+            // Keep default contextLength if resolution fails
+        }
     }
     return {
         id: sessionId,

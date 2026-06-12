@@ -26,7 +26,7 @@ const LITE_CODE_LOGO = ` /$$       /$$   /$$                      /$$$$$$       
                                                                                 `;
 
 
-export function ChatArea({ messages, streamingMessage, scrollRef, terminalHeight }: ChatAreaProps) {
+export const ChatArea = React.memo(function ChatArea({ messages, streamingMessage, scrollRef, terminalHeight }: ChatAreaProps) {
     const { isStreaming } = useUI();
     const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
     const displayMessages = allMessages.filter((m) => m.role !== 'system');
@@ -81,4 +81,4 @@ export function ChatArea({ messages, streamingMessage, scrollRef, terminalHeight
             </Box>
         )
     );
-}
+});

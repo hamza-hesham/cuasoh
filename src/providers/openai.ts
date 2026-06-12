@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
+import { CONTEXT_LENGTH } from "../constants/modelContextLength.js";
 
 function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatCompletionTool[] {
     if (!tools || tools.length === 0) return [];
@@ -65,6 +66,38 @@ export class OpenAIProvider implements AIProvider {
             }
             throw error;
         }
+    }
+
+    async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
+        const apiKey = config?.apiKey || process.env.OPENAI_API_KEY || "";
+        const baseUrl = config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+        const client = new OpenAI({ apiKey, baseURL: baseUrl });
+
+        let contextLength: number | undefined = undefined;
+
+        try {
+            const res = await client.models.retrieve(model) as any;
+            if (res) {
+                const possibleKeys = ["context_length", "context_window", "max_context_length", "max_position_embeddings", "max_tokens"];
+                for (const key of possibleKeys) {
+                    if (res[key] !== undefined && typeof res[key] === "number") {
+                        contextLength = res[key];
+                        break;
+                    }
+                }
+            }
+        } catch (error) {
+            // Ignore API retrieve errors and fall back to local model match
+        }
+
+        if (contextLength === undefined) {
+            contextLength = getClosestModelMatch(model);
+        }
+
+        return {
+            name: model,
+            contextLength,
+        };
     }
 
     async *chat(options: {
@@ -141,4 +174,58 @@ export class OpenAIProvider implements AIProvider {
             }
         }
     }
+}
+
+function normalizeModelName(modelName: string): string {
+    if (!modelName) return "";
+    return modelName
+        .toLowerCase()
+        .replace(/[-\/_\s:]/g, "");
+}
+
+function getClosestModelMatch(modelName: string): number | undefined {
+    if (!modelName) return undefined;
+    const normalizedModel = normalizeModelName(modelName);
+    if (!normalizedModel) return undefined;
+
+    const keys = Object.keys(CONTEXT_LENGTH) as Array<keyof typeof CONTEXT_LENGTH>;
+
+    // 1. Exact match
+    for (const key of keys) {
+        if (normalizedModel === normalizeModelName(key)) {
+            return CONTEXT_LENGTH[key];
+        }
+    }
+
+    // 2. Fallback key is a substring of modelName
+    let bestKey: keyof typeof CONTEXT_LENGTH | null = null;
+    let bestKeyLength = 0;
+    for (const key of keys) {
+        const normalizedKey = normalizeModelName(key);
+        if (normalizedKey && normalizedModel.includes(normalizedKey)) {
+            if (normalizedKey.length > bestKeyLength) {
+                bestKey = key;
+                bestKeyLength = normalizedKey.length;
+            }
+        }
+    }
+    if (bestKey) {
+        return CONTEXT_LENGTH[bestKey];
+    }
+
+    // 3. modelName is a substring of fallback key
+    for (const key of keys) {
+        const normalizedKey = normalizeModelName(key);
+        if (normalizedKey && normalizedKey.includes(normalizedModel)) {
+            if (bestKey === null || normalizedKey.length < bestKeyLength) {
+                bestKey = key;
+                bestKeyLength = normalizedKey.length;
+            }
+        }
+    }
+    if (bestKey) {
+        return CONTEXT_LENGTH[bestKey];
+    }
+
+    return undefined;
 }
