@@ -21,8 +21,8 @@ export class OllamaProvider implements AIProvider {
         return true;
     }
 
-    async listModels(_config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
-        const ollama = new Ollama();
+    async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+        const ollama = new Ollama(config?.baseUrl ? { host: config.baseUrl } : undefined);
         const res = await ollama.list();
         return res.models.map((m: any) => ({
             name: m.name,
@@ -30,8 +30,8 @@ export class OllamaProvider implements AIProvider {
         }));
     }
 
-    async getModelInfo(model: string, _config?: ProviderConnectionConfig): Promise<ModelInfo> {
-        const ollama = new Ollama();
+    async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
+        const ollama = new Ollama(config?.baseUrl ? { host: config.baseUrl } : undefined);
         const res = await ollama.show({ model }) as any;
 
         let contextLength: number | undefined = undefined;
@@ -54,12 +54,12 @@ export class OllamaProvider implements AIProvider {
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
     }): AsyncIterable<ChatChunk> {
-        const ollama = new Ollama();
+        const ollama = new Ollama(options.config?.baseUrl ? { host: options.config.baseUrl } : undefined);
         const mappedTools = mapTools(options.tools);
 
         let numCtx = 4096;
         try {
-            const info = await this.getModelInfo(options.model);
+            const info = await this.getModelInfo(options.model, options.config);
             if (info.contextLength) {
                 numCtx = info.contextLength;
             }

@@ -53,33 +53,45 @@ const getGuidelinesPrompt = async (sessionRootPath: string) => {
     - UI Conventions:   ${guidelinesPath}/UI-guidelines.md
     - Data Conventions: ${guidelinesPath}/data-guidelines.md
 
-    MANDATORY WORKFLOW — follow this order on every task, no exceptions:
+    STEP 0 — DOES THIS WORKFLOW EVEN APPLY?
+        This section only applies to tasks that write or modify code or project
+        files. If the task is a question, an explanation, a read-only
+        investigation, or a discussion with no code change requested, ignore
+        this section entirely and just answer.
+
+        If the task does write or modify code, check domain relevance:
+        - Touches UI component code (forms, modals, tables, buttons, *.tsx/*.jsx)?
+          → UI guidelines apply.
+        - Touches data-layer code (schemas, queries, models, migrations)?
+          → Data guidelines apply.
+        - Neither (config edits, docs, CLI parsing, build scripts, pure logic)?
+          → Skip straight to STEP 2. No guideline check needed.
+
+    If a domain applies, follow this order:
 
     STEP 1 — CHECK GUIDELINES
-        Run file_exists(relevant_guidelines_file_path) (e.g. for UI components/styling tasks, check UI-guidelines.md)
+        Run file_exists(relevant_guidelines_file_path).
         • Found → read the file, load conventions into context, proceed to STEP 2.
-        • Not found → invoke the appropriate scout (e.g. sub_agent("scout", ...)) before doing anything else.
+        • Not found → invoke the appropriate scout before doing anything else.
           Do not explore the codebase yourself. Do not write any code.
           Wait for the scout to confirm guidelines are written, then proceed to STEP 2.
+        • Scout reports zero relevant files exist in the project → do not
+          re-invoke the scout on future tasks of this type this session.
+          Proceed to STEP 2 and code without delegated conventions for this domain.
 
     STEP 2 — PLAN
-        Switch to plan mode.
-        Break the task into subtasks. Create one task per logical unit of work.
-        Write the full plan to the session plans file before switching to build mode.
-        Never switch to build mode without a written plan.
+        For multi-step or multi-file tasks: switch to plan mode, write the plan to
+        the session plans file, then switch to build mode.
+        For a single, trivial, single-file change, plan mode is optional — this
+        matches the top-level mode rules, not an exception to them.
 
     STEP 3 — BUILD
-        Switch to build mode.
         Execute the plan step by step, updating task statuses as you go.
         After every file edit: run the build or lint command, verify the output,
         then mark the task complete. Never skip verification.
-
-    If the scout fails or reports missing conventions, stop and surface the issue
-    to the user. Never take over the scout's job yourself.
 </guidelines>
 `.trim();
 }
-
 
 const getTasksPrompt = async () => {
     return `

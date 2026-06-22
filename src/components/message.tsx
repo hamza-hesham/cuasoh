@@ -27,10 +27,7 @@ export function AssistantMessage({ content, metadata, provider, thinking, isStre
         <Box flexDirection="column" marginBottom={1}>
             {thinking && (
                 <Box flexDirection="column" paddingX={1} borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" >
-                    {isStreaming && !content && <WaveText text="Thinking" options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />}
-                    {isStreaming && !content ? <WaveText text={thinking}
-                        options={{ speed: 5, intensity: 2, frequency: 0.1, minBrightness: 30, color: "whiteBright" }} />
-                        : <Text color="grey">{thinking}</Text>}
+                    <Text color="grey">{thinking}</Text>
                 </Box>
             )}
 

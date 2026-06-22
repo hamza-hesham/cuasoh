@@ -7,6 +7,7 @@ export interface ChatMessage {
     role: "system" | "user" | "assistant" | "tool" | "command";
     content: string;
     tool_calls?: ToolCall[];
+    tool_call_id?: string;
     thinking?: string
     metadata?: {
         time?: string;

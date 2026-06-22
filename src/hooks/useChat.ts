@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { ChatMessage, ToolDefinition } from '../providers/types.js';
+import type { ChatMessage, ToolDefinition, ToolCall } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
 import { dispatchTool, getTools } from '../tools/registry.js';
 import { useUI, type SubAgentState } from '../state/UIProvider.js';
@@ -56,13 +56,14 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
                 let finalResponse = '';
                 let finalThinking = '';
-                let toolCalls: { function: { name: string; arguments: any } }[] = [];
+                let toolCalls: ToolCall[] = [];
 
                 let assistantMessage: ChatMessage = { role: 'assistant', content: '', metadata: { time: new Date().toISOString(), model, ...(agentMode ? { agentMode } : {}) } };
                 newHistory.push(assistantMessage);
                 setStreamingMessage(assistantMessage);
 
                 let currentUsage: any = null;
+                let lastUpdateTime = Date.now();
 
                 for await (const chunk of stream) {
                     if (controller.signal.aborted) break;
@@ -75,18 +76,25 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         finalResponse += chunk.content;
                         assistantMessage = { ...assistantMessage, content: finalResponse };
                         newHistory[newHistory.length - 1] = assistantMessage;
-                        setStreamingMessage(assistantMessage);
                     }
                     if (chunk.thinking) {
                         finalThinking += chunk.thinking;
                         assistantMessage = { ...assistantMessage, thinking: finalThinking };
                         newHistory[newHistory.length - 1] = assistantMessage;
-                        setStreamingMessage(assistantMessage);
                     }
                     if (chunk.tool_calls) {
                         toolCalls.push(...chunk.tool_calls);
                     }
+
+                    const now = Date.now();
+                    if (now - lastUpdateTime > 100) {
+                        setStreamingMessage(assistantMessage);
+                        lastUpdateTime = now;
+                    }
                 }
+                
+                // Final update after stream finishes or is aborted
+                setStreamingMessage(assistantMessage);
 
                 if (toolCalls.length > 0) {
                     setStreamingMessage(null);
@@ -106,7 +114,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                             },
                             requestToolConfirmation
                         );
-                        const toolMessage: ChatMessage = { role: 'tool', content: result, metadata: { time: new Date().toISOString() } };
+                        const toolMessage: ChatMessage = { role: 'tool', content: result, ...(toolCall.id ? { tool_call_id: toolCall.id } : {}), metadata: { time: new Date().toISOString() } };
                         newHistory.push(toolMessage);
                         onMessagesChange([...newHistory]);
                     }

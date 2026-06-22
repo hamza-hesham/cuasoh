@@ -14,23 +14,41 @@ function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatComplet
     }));
 }
 
+function safelyParseJSON(json: string) {
+    if (!json) return {};
+    try {
+        return JSON.parse(json);
+    } catch (e) {
+        console.warn("Failed to parse tool arguments:", json);
+        return {};
+    }
+}
+
 function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+    let pendingToolCallIds: string[] = [];
+    let fallbackIdCounter = 0;
+
     return messages.filter(m => m.role !== "command").map((m) => {
         if (m.role === "tool") {
             if (m.content.startsWith("Agent mode changed to")) {
                 return { role: "system" as const, content: `System Notification: ${m.content}` };
             }
-            return { role: "tool" as const, tool_call_id: "1", content: m.content };
+            const toolCallId = m.tool_call_id || pendingToolCallIds.shift() || "1";
+            return { role: "tool" as const, tool_call_id: toolCallId, content: m.content };
         }
         if (m.role === "assistant" && m.tool_calls) {
             return {
                 role: "assistant" as const,
                 content: m.content || null,
-                tool_calls: m.tool_calls.map((tc, i) => ({
-                    id: `call_${i}`,
-                    type: "function" as const,
-                    function: { name: tc.function.name, arguments: JSON.stringify(tc.function.arguments) },
-                })),
+                tool_calls: m.tool_calls.map((tc) => {
+                    const id = tc.id || `call_${fallbackIdCounter++}`;
+                    pendingToolCallIds.push(id);
+                    return {
+                        id: id,
+                        type: "function" as const,
+                        function: { name: tc.function.name, arguments: typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments) },
+                    };
+                }),
             };
         }
         return { role: m.role as any, content: m.content };
@@ -120,9 +138,11 @@ export class OpenAIProvider implements AIProvider {
         });
 
         let currentToolCallIndex = -1;
+        let currentToolCallId = "";
         let currentToolCallName = "";
         let currentToolCallArgs = "";
         let toolCallsAccumulated: any[] = [];
+        let yieldedToolCalls = false;
 
         for await (const chunk of stream) {
             const delta = chunk.choices[0]?.delta;
@@ -141,13 +161,15 @@ export class OpenAIProvider implements AIProvider {
                     if (tc.index !== currentToolCallIndex) {
                         if (currentToolCallIndex >= 0) {
                             toolCallsAccumulated.push({
+                                id: currentToolCallId || `call_${currentToolCallIndex}`,
                                 function: {
                                     name: currentToolCallName,
-                                    arguments: JSON.parse(currentToolCallArgs || "{}"),
+                                    arguments: safelyParseJSON(currentToolCallArgs),
                                 },
                             });
                         }
                         currentToolCallIndex = tc.index;
+                        currentToolCallId = tc.id || "";
                         currentToolCallName = tc.function?.name || "";
                         currentToolCallArgs = "";
                     }
@@ -157,21 +179,40 @@ export class OpenAIProvider implements AIProvider {
                 }
             }
 
-            if (chunk.choices[0]?.finish_reason === "tool_calls") {
+            if (chunk.choices[0]?.finish_reason) {
                 if (currentToolCallIndex >= 0) {
                     toolCallsAccumulated.push({
+                        id: currentToolCallId || `call_${currentToolCallIndex}`,
                         function: {
                             name: currentToolCallName,
-                            arguments: JSON.parse(currentToolCallArgs || "{}"),
+                            arguments: safelyParseJSON(currentToolCallArgs),
                         },
                     });
+                    currentToolCallIndex = -1;
                 }
-                result.tool_calls = toolCallsAccumulated;
+                if (toolCallsAccumulated.length > 0 && !yieldedToolCalls) {
+                    result.tool_calls = toolCallsAccumulated;
+                    yieldedToolCalls = true;
+                }
             }
 
             if (result.content || result.tool_calls || result.usage) {
                 yield result;
             }
+        }
+
+        if (currentToolCallIndex >= 0 && !yieldedToolCalls) {
+            toolCallsAccumulated.push({
+                id: currentToolCallId || `call_${currentToolCallIndex}`,
+                function: {
+                    name: currentToolCallName,
+                    arguments: safelyParseJSON(currentToolCallArgs),
+                },
+            });
+            currentToolCallIndex = -1;
+        }
+        if (toolCallsAccumulated.length > 0 && !yieldedToolCalls) {
+            yield { tool_calls: toolCallsAccumulated };
         }
     }
 }
