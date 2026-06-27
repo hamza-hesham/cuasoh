@@ -1,9 +1,10 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { ChatMessage, ToolDefinition, ToolCall } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
-import { dispatchTool, getTools } from '../tools/registry.js';
+import { getTools } from '../tools/registry.js';
 import { useUI, type SubAgentState } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
+import { runAgentLoop } from '../helpers/agentLoop.js';
 
 interface UseChatOptions {
     provider: AIProvider;
@@ -42,110 +43,70 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         abortControllerRef.current = controller;
 
         try {
-            let keepLooping = true;
-            while (keepLooping && !controller.signal.aborted) {
-                const startTime = Date.now();
-                const chatOptions: any = {
-                    model,
-                    messages: newHistory,
-                    tools: await getTools(),
-                    config: providerConfig,
-                    signal: controller.signal
-                };
-                const stream = provider.chat(chatOptions);
-
-                let finalResponse = '';
-                let finalThinking = '';
-                let toolCalls: ToolCall[] = [];
-
-                let assistantMessage: ChatMessage = { role: 'assistant', content: '', metadata: { time: new Date().toISOString(), model, ...(agentMode ? { agentMode } : {}) } };
-                newHistory.push(assistantMessage);
-                setStreamingMessage(assistantMessage);
-
-                let currentUsage: any = null;
-                let lastUpdateTime = Date.now();
-
-                for await (const chunk of stream) {
-                    if (controller.signal.aborted) break;
-
-                    if (chunk.usage) {
-                        currentUsage = chunk.usage;
+            const tools = await getTools();
+            const generator = runAgentLoop({
+                provider,
+                providerConfig,
+                model,
+                messages: newHistory,
+                tools,
+                signal: controller.signal,
+                agentMode,
+                dispatchContext: {
+                    subAgentState: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => {
+                        setSubAgent(state as any)
                     }
+                },
+                requestToolConfirmation
+            });
 
-                    if (chunk.content) {
-                        finalResponse += chunk.content;
-                        assistantMessage = { ...assistantMessage, content: finalResponse };
-                        newHistory[newHistory.length - 1] = assistantMessage;
-                    }
-                    if (chunk.thinking) {
-                        finalThinking += chunk.thinking;
-                        assistantMessage = { ...assistantMessage, thinking: finalThinking };
-                        newHistory[newHistory.length - 1] = assistantMessage;
-                    }
-                    if (chunk.tool_calls) {
-                        toolCalls.push(...chunk.tool_calls);
-                    }
+            let lastUpdateTime = Date.now();
 
-                    const now = Date.now();
-                    if (now - lastUpdateTime > 100) {
-                        setStreamingMessage(assistantMessage);
-                        lastUpdateTime = now;
-                    }
-                }
-                
-                // Final update after stream finishes or is aborted
-                setStreamingMessage(assistantMessage);
+            for await (const event of generator) {
+                if (controller.signal.aborted) break;
 
-                if (toolCalls.length > 0) {
-                    setStreamingMessage(null);
-                    assistantMessage = { ...assistantMessage, content: finalResponse, tool_calls: toolCalls, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
-                    newHistory[newHistory.length - 1] = assistantMessage;
-                    onMessagesChange([...newHistory]);
-
-                    for (const toolCall of toolCalls) {
-                        setStatus(`Running: ${toolCall.function.name}`);
-                        const result = await dispatchTool(
-                            toolCall.function.name,
-                            toolCall.function.arguments,
-                            {
-                                subAgentState: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => {
-                                    setSubAgent(state as any)
-                                }
-                            },
-                            requestToolConfirmation
-                        );
-                        const toolMessage: ChatMessage = { role: 'tool', content: result, ...(toolCall.id ? { tool_call_id: toolCall.id } : {}), metadata: { time: new Date().toISOString() } };
-                        newHistory.push(toolMessage);
-                        onMessagesChange([...newHistory]);
+                switch (event.type) {
+                    case 'chunk': {
+                        const now = Date.now();
+                        if (now - lastUpdateTime > 100) {
+                            setStreamingMessage(event.message);
+                            lastUpdateTime = now;
+                        }
+                        break;
                     }
-                } else {
-                    setStreamingMessage(null);
-                    if (!finalResponse.trim()) {
-                        // If the response is entirely empty (e.g. aborted before text, or empty response), remove it
-                        newHistory.pop();
-                    } else {
-                        assistantMessage = { ...assistantMessage, content: finalResponse, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
-                        newHistory[newHistory.length - 1] = assistantMessage;
-                    }
-                    onMessagesChange([...newHistory]);
-                    keepLooping = false;
-                }
-
-                if (currentUsage && onTokenUsage) {
-                    onTokenUsage(currentUsage);
+                    case 'usage':
+                        if (onTokenUsage) {
+                            onTokenUsage(event.usage);
+                        }
+                        break;
+                    case 'history_update':
+                        setStreamingMessage(null);
+                        onMessagesChange(event.messages);
+                        break;
+                    case 'tool_start':
+                        setStatus(`Running: ${event.toolName}`);
+                        break;
+                    case 'done':
+                        setStreamingMessage(null);
+                        onMessagesChange(event.messages);
+                        break;
+                    case 'error':
+                        setStreamingMessage(null);
+                        onMessagesChange(event.messages);
+                        break;
                 }
             }
         } catch (error: any) {
-            if (error.name === "AbortError") {
-                console.log("request aborted")
+            console.error("useChat sendMessage error:", error);
+            if (error.name !== "AbortError") {
+                const errorMessage: ChatMessage = {
+                    role: 'command',
+                    content: `Error: ${error.message}`,
+                    metadata: { time: new Date().toISOString() }
+                };
+                const updated = [...messages, errorMessage]; // In case newHistory wasn't fully updated, but it should be handled in generator usually.
+                onMessagesChange(updated);
             }
-            const errorMessage: ChatMessage = {
-                role: 'command',
-                content: `Error: ${error.message}`,
-                metadata: { time: new Date().toISOString() }
-            };
-            const updated = [...newHistory, errorMessage];
-            onMessagesChange(updated);
         } finally {
             setStreamingMessage(null);
             setIsStreaming(false);

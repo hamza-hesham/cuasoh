@@ -17,15 +17,26 @@ export async function createTask(name: string, description: string) {
 }
 
 export async function updateTask(id: string, updates: Partial<Task>) {
-    const task = sessionStore.getSnapshot()?.tasks.find((t) => t.id === id);
-    if (!task) {
+    let updatedTask: Task | null = null;
+    sessionStore.updateSession(prev => {
+        const tasks = prev!.tasks.map((t) => {
+            if (t.id === id) {
+                updatedTask = {
+                    ...t,
+                    ...updates,
+                    updatedAt: new Date().toISOString()
+                };
+                return updatedTask;
+            }
+            return t;
+        });
+        return { ...prev!, tasks };
+    });
+    
+    if (!updatedTask) {
         return null;
     }
-    task.name = updates.name || task.name;
-    task.description = updates.description || task.description;
-    task.status = updates.status || task.status;
-    task.updatedAt = new Date().toISOString();
-    return JSON.stringify(task);
+    return JSON.stringify(updatedTask);
 }
 
 export async function getTasks() {

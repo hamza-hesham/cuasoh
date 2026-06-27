@@ -1,5 +1,6 @@
 import { type ChatMessage, type AIProvider, type ProviderConnectionConfig } from "../../providers/types.js"
-import { type ToolDefinition, dispatchTool, getTools } from "../registry.js"
+import { type ToolDefinition, getTools } from "../registry.js"
+import { runAgentLoop } from "../../helpers/agentLoop.js"
 import { getScoutSystemPrompt, getScoutTools } from "./scout/index.js"
 import { loadConfig } from "../../config.js"
 import { sessionStore } from "../../state/SessionProvider.js"
@@ -60,104 +61,50 @@ export async function runSubAgent(subAgentType: SubAgentType, prompt: string, op
     const signal = controller.signal;
 
     try {
-        let keepLooping = true;
-        while (keepLooping && !signal.aborted) {
-            const startTime = Date.now();
-            const chatOptions: any = {
-                model: model,
-                messages: newHistory,
-                tools: toolsToUse,
-                config: config,
-                signal: signal
-            };
-            const stream = provider.chat(chatOptions);
+        const generator = runAgentLoop({
+            provider,
+            providerConfig: config,
+            model,
+            messages: newHistory,
+            tools: toolsToUse,
+            signal
+        });
 
-            let finalResponse = '';
-            let toolCalls: { function: { name: string; arguments: any } }[] = [];
+        for await (const event of generator) {
+            if (signal.aborted) break;
 
-            let assistantMessage: ChatMessage = { role: 'assistant', content: '', metadata: { time: new Date().toISOString(), model: model } };
-            newHistory.push(assistantMessage);
-
-            if (options.subAgentState) options.subAgentState({ isRunning: true, type: subAgentType, messages: assistantMessage });
-
-            let currentUsage: any = null;
-
-            for await (const chunk of stream) {
-                if (signal.aborted) break;
-
-                if (chunk.usage) {
-                    currentUsage = chunk.usage;
-                }
-
-                if (chunk.content) {
-                    finalResponse += chunk.content;
-                    assistantMessage = { ...assistantMessage, content: finalResponse };
-                    newHistory[newHistory.length - 1] = assistantMessage;
-                    if (options.subAgentState) options.subAgentState({ isRunning: true, type: subAgentType, messages: assistantMessage });
-                }
-                if (chunk.tool_calls) {
-                    toolCalls.push(...chunk.tool_calls);
-                }
-            }
-
-            if (toolCalls.length > 0) {
-                assistantMessage = { ...assistantMessage, content: finalResponse, tool_calls: toolCalls, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
-                newHistory[newHistory.length - 1] = assistantMessage;
-                if (options.subAgentState) options.subAgentState({ isRunning: true, type: subAgentType, messages: assistantMessage });
-
-                for (const toolCall of toolCalls) {
-                    const result = await dispatchTool(
-                        toolCall.function.name,
-                        toolCall.function.arguments,
-                        {}
-                    );
-                    const toolMessage: ChatMessage = { role: 'tool', content: result, metadata: { time: new Date().toISOString() } };
-                    newHistory.push(toolMessage);
-                    if (options.subAgentState) options.subAgentState({ isRunning: true, type: subAgentType, messages: toolMessage });
-                }
-            } else {
-                if (!finalResponse.trim()) {
-                    newHistory.pop();
-                } else {
-                    assistantMessage = { ...assistantMessage, content: finalResponse, metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime } };
-                    newHistory[newHistory.length - 1] = assistantMessage;
-                }
-                options.subAgentState?.((prev: SubAgentState) => {
-                    return {
-                        ...prev,
-                        isRunning: false,
-                        type: subAgentType,
+            switch (event.type) {
+                case 'chunk':
+                    if (options.subAgentState) {
+                        options.subAgentState({ isRunning: true, type: subAgentType, messages: event.message });
                     }
-                })
-                const subagentDir = `${os.homedir()}/.lite-code/${session?.id}/subagents`;
-                await fs.mkdir(subagentDir, { recursive: true }).catch(() => {});
-                fs.writeFile(`${subagentDir}/${Date.now()}`, JSON.stringify(newHistory)).catch(console.error);
-                keepLooping = false;
+                    break;
+                case 'history_update':
+                    if (options.subAgentState) {
+                        options.subAgentState({ isRunning: true, type: subAgentType, messages: event.messages[event.messages.length - 1]! });
+                    }
+                    newHistory = event.messages;
+                    break;
+                case 'done':
+                    newHistory = event.messages;
+                    options.subAgentState?.((prev: SubAgentState) => ({ ...prev, isRunning: false, type: subAgentType }));
+                    const subagentDir = `${os.homedir()}/.lite-code/${session?.id}/subagents`;
+                    await fs.mkdir(subagentDir, { recursive: true }).catch(() => {});
+                    await fs.writeFile(`${subagentDir}/${Date.now()}`, JSON.stringify(newHistory)).catch(console.error);
+                    break;
+                case 'error':
+                    newHistory = event.messages;
+                    if (options.subAgentState) {
+                        options.subAgentState({ isRunning: false, type: subAgentType, messages: event.messages[event.messages.length - 1]! });
+                    }
+                    break;
             }
-
-            // if (currentUsage && options.onTokenUsage) {
-            //     options.onTokenUsage(currentUsage);
-            // }
         }
     } catch (error: any) {
-        if (error.name === "AbortError") {
-            console.log("request aborted")
-        }
-        const errorMessage: ChatMessage = {
-            role: 'command',
-            content: `Error: ${error.message}`,
-            metadata: { time: new Date().toISOString() }
-        };
-        newHistory.push(errorMessage);
-        if (options.subAgentState) options.subAgentState({ isRunning: false, type: subAgentType, messages: errorMessage });
+        console.error("Subagent error:", error);
+    } finally {
+        options.subAgentState?.((prev: SubAgentState) => ({ ...prev, isRunning: false, type: subAgentType }));
     }
-    options.subAgentState?.((prev: SubAgentState) => {
-        return {
-            ...prev,
-            isRunning: false,
-            type: subAgentType,
-        }
-    })
 
     return newHistory[newHistory.length - 1]?.content;
 }

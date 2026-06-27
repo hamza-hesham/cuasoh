@@ -224,7 +224,7 @@ const handlers = new Map<string, ToolHandler>([
   ...Object.entries(fileToolHandlers),
   ["run_command", ({ command }) => runCommand(command!)],
   ["create_task", ({ name, description }) => createTask(name!, description!)],
-  ["update_task", async ({ id, updates }) => (await updateTask(id!, JSON.parse(updates!))) ?? "Task not found"],
+  ["update_task", async ({ id, updates }) => (await updateTask(id!, typeof updates === 'string' ? JSON.parse(updates) : updates)) ?? "Task not found"],
   ["get_tasks", () => getTasks()!],
   ["switch_agent_mode", async ({ mode }) => switchAgentMode(mode as "plan" | "build")],
   ["grep", async ({ pattern, directory, recursive }) => grep(pattern!, directory as string, recursive as "true" | "false")],
