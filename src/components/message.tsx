@@ -1,6 +1,8 @@
+import path from "path";
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import WaveText from "./ui/WaveText.js";
+import { DiffViewer } from "./ui/DiffViewer.js";
 
 export function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
     const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
@@ -63,7 +65,7 @@ export function CommandMessage({ content, metadata }: { content: string; metadat
 }
 
 
-export function ToolMessage({ toolName, args }: { toolName: string, args: Record<string, string> }) {
+export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: string, args: Record<string, string>, isExpanded?: boolean }) {
     switch (toolName) {
         case 'write_file':
             return (
@@ -148,6 +150,8 @@ export function ToolMessage({ toolName, args }: { toolName: string, args: Record
                 </Box>
             )
         case 'edit_file': {
+            const ext = path.extname(args.filePath || "").replace(/^\./, "");
+            
             let removeDiffCount = 0;
             let addDiffCount = 0;
             try {
@@ -165,20 +169,32 @@ export function ToolMessage({ toolName, args }: { toolName: string, args: Record
             } catch (e) {
                 // Ignore any error and default to 0
             }
+
             return (
-                <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
-                        {toolName}
-                    </Text>
-                    <Text>
-                        {args.filePath}
-                    </Text>
-                    <Text color="green">
-                        + {addDiffCount}
-                    </Text>
-                    <Text color="red">
-                        - {removeDiffCount}
-                    </Text>
+                <Box gap={1} flexDirection="column">
+                    <Box gap={1} flexDirection="row">
+                        <Text color={"cyan"} bold>
+                            {toolName}
+                        </Text>
+                        <Text>
+                            {args.filePath}
+                        </Text>
+                        {!isExpanded && (
+                            <>
+                                <Text color="green">
+                                    + {addDiffCount}
+                                </Text>
+                                <Text color="red">
+                                    - {removeDiffCount}
+                                </Text>
+                            </>
+                        )}
+                    </Box>
+                    {isExpanded && (
+                        <Box paddingLeft={2}>
+                            <DiffViewer diffs={args.diff} ext={ext} isExpanded={isExpanded} />
+                        </Box>
+                    )}
                 </Box>
             )
         }

@@ -7,7 +7,7 @@ import { createTask, updateTask, getTasks } from "./tasks-tools.js";
 import { switchAgentMode } from "./agent-tools.js";
 import { grep } from "./grep-tool.js";
 import { runSubAgent } from "./subagent/subagent.js";
-import getToolPreview from "./utils/getToolPreview.js";
+import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
 import { sessionStore } from "../state/SessionProvider.js";
 import type { ChatMessage } from "../providers/types.js";
 import type { SubAgentState } from "../state/UIProvider.js";
@@ -211,7 +211,7 @@ const TOOL_RISK = {
 export type ConfirmationCallback = (
   toolName: string,
   args: Record<string, any>,
-  preview: Record<string, string>,
+  preview: ToolPreview,
 ) => Promise<boolean>
 
 

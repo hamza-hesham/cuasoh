@@ -9,7 +9,7 @@ import { Footer } from './Footer.js';
 import { ChatArea } from './ChatArea.js';
 import { InputBar } from './InputBar.js';
 import { CommandPanel } from './CommandPanel.js';
-import { useKeyboard } from '../hooks/useKeyboard.js';
+import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { loadConfig, saveConfig } from '../config.js';
@@ -170,6 +170,11 @@ export function App({ initialConfig }: AppProps) {
             let start = 0;
             while (start < oldLength && value[start] === newValue[start]) start++;
             const insertedText = newValue.slice(start, start + insertedLength);
+
+            if (insertedText === 'o' && Date.now() - keyboardState.lastCtrlOTime < 50) {
+                // Synchronously ignore the update to prevent the text from ever rendering
+                return;
+            }
 
             const isPaste = insertedText.length > 15 || insertedText.includes('\n') || insertedText.includes('\r');
             const isContinuation = Date.now() - lastPasteTimeRef.current < 200 && lastPasteTokenIdRef.current !== 0;

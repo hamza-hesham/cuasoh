@@ -27,7 +27,7 @@ const LITE_CODE_LOGO = ` /$$       /$$   /$$                      /$$$$$$       
 
 
 export const ChatArea = React.memo(function ChatArea({ messages, streamingMessage, scrollRef, terminalHeight }: ChatAreaProps) {
-    const { isStreaming } = useUI();
+    const { isStreaming, isToolDetailsExpanded } = useUI();
     const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
     const displayMessages = allMessages.filter((m) => m.role !== 'system');
     const chatAreaHeight = terminalHeight - 7;
@@ -49,7 +49,7 @@ export const ChatArea = React.memo(function ChatArea({ messages, streamingMessag
                                         {msg.tool_calls.map((toolCall, toolIndex) => {
                                             const toolName = toolCall.function.name;
                                             const args = toolCall.function.arguments;
-                                            return <ToolMessage key={`${key}-${toolIndex}`} toolName={toolName!} args={args as Record<string, string>} />;
+                                            return <ToolMessage key={`${key}-${toolIndex}`} toolName={toolName!} args={args as Record<string, string>} isExpanded={isToolDetailsExpanded} />;
                                         })}
                                     </Box>
                                 );

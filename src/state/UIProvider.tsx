@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useRef, type ReactNode } from 'react';
 import type { ChatMessage } from '../providers/types.js';
+import type { ToolPreview } from '../tools/utils/getToolPreview.js';
 
 export interface AppStatus {
     isStreaming: boolean;
@@ -9,7 +10,7 @@ export interface AppStatus {
 export interface PendingConfirmation {
     toolName: string;
     args: Record<string, string>;
-    preview: Record<string, string>;
+    preview: ToolPreview;
 }
 
 export interface SubAgentState {
@@ -21,11 +22,13 @@ export interface SubAgentState {
 interface UIContextValue extends AppStatus {
     setStatus: (status: string) => void;
     setIsStreaming: (isStreaming: boolean) => void;
+    isToolDetailsExpanded: boolean;
+    setIsToolDetailsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
     pendingConfirmation: PendingConfirmation | null;
     requestToolConfirmation: (
         toolName: string,
         args: Record<string, string>,
-        preview: Record<string, string>
+        preview: ToolPreview
     ) => Promise<boolean>;
     resolveConfirmation: (approved: boolean) => void;
     subAgent: SubAgentState | null;
@@ -37,6 +40,7 @@ const UIContext = createContext<UIContextValue | undefined>(undefined);
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);
+    const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
     const [subAgent, setSubAgent] = useState<SubAgentState | null>(null)
     // Ref to store the resolve function from the Promise
@@ -45,7 +49,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
     const requestToolConfirmation = (
         toolName: string,
         args: Record<string, string>,
-        preview: Record<string, string>
+        preview: ToolPreview
     ): Promise<boolean> => {
         return new Promise((resolve) => {
             // Store resolve function so we can call it later
@@ -77,6 +81,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
                 isStreaming,
                 setStatus,
                 setIsStreaming,
+                isToolDetailsExpanded,
+                setIsToolDetailsExpanded,
                 pendingConfirmation,
                 requestToolConfirmation,
                 resolveConfirmation,
