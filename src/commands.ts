@@ -1,8 +1,5 @@
-import { loadConfig, saveConfig } from "./config.js";
-import type { AIProvider, ProviderConnectionConfig, ChatMessage } from "./providers/types.js";
-import type { Dispatch, SetStateAction } from "react";
+import type { ChatMessage, AIProvider, ProviderConnectionConfig } from "./providers/types.js";
 import { sessionStore } from "./state/SessionProvider.js";
-import { getDefaultSession } from "./state/appstate.js";
 import { getCompactPrompt } from "./constants/compactPromts.js";
 
 export interface CommandResult {
@@ -25,57 +22,11 @@ export async function handleCommand(
     provider: AIProvider,
     model: string,
     providerConfig: ProviderConnectionConfig | undefined,
-    setProvider: Dispatch<SetStateAction<AIProvider>>,
-    setModel: Dispatch<SetStateAction<string>>,
-    setProviderConnectionConfig: Dispatch<SetStateAction<ProviderConnectionConfig | undefined>>,
 ): Promise<CommandResult> {
     if (command === "/exit") {
         return { type: "exit", message: "Goodbye!" };
     }
 
-    if (command.startsWith("/model")) {
-        const modelName = command.slice(7).trim();
-        if (!modelName) {
-            return { type: "error", message: `Please use /model to open the selector or /model <name> to specify a model name.` };
-        }
-        try {
-            const models = await provider.listModels(providerConfig);
-            const found = models.find((m) => m.name === modelName);
-            if (!found) {
-                return { type: "error", message: `Model "${modelName}" not found. Use /models to see available models.` };
-            }
-            setModel(modelName);
-            const config = await loadConfig();
-            config.model = modelName;
-            await saveConfig(config);
-            return { type: "success", message: `Active model set to "${modelName}".` };
-        } catch (error: any) {
-            return { type: "error", message: `Failed to validate model: ${error.message}` };
-        }
-    }
-
-    if (command.startsWith("/provider")) {
-        const providerName = command.slice(10).trim();
-        if (!providerName) {
-            return { type: "error", message: `Please specify a provider name. Usage: /provider <name>` };
-        }
-        try {
-            const { getProvider, listProviders } = await import("./providers/registry.js");
-            const newProvider = getProvider(providerName);
-            setProvider(newProvider);
-            const config = await loadConfig();
-            config.activeProvider = providerName;
-
-            // set provider config from loaded AppConfig or clear it if not found
-            const newConnConfig = config.providers[providerName];
-            setProviderConnectionConfig(newConnConfig);
-
-            await saveConfig(config);
-            return { type: "success", message: `Active provider set to "${newProvider.displayName}".` };
-        } catch (error: any) {
-            return { type: "error", message: error.message };
-        }
-    }
 
     if (command === "/config") {
         return { type: "info", message: "Use the /config command from the main menu to re-run setup." };

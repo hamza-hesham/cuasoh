@@ -95,6 +95,7 @@ export function App({ initialConfig }: AppProps) {
         }, [updateSession])
     });
 
+
     const handleSubmit = useCallback(async (submittedValue: string) => {
         if (isStreaming || !submittedValue.trim()) return;
         if (showCommand) return;
@@ -143,7 +144,7 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
-            const result = await handleCommand(trimmed, provider, model, connConfig, setProvider, setModel, setConnConfig);
+            const result = await handleCommand(trimmed, provider, model, connConfig);
             if (result.type === 'exit') {
                 abortRef.current = true;
                 process.exit(0);
@@ -275,9 +276,19 @@ export function App({ initialConfig }: AppProps) {
                                 setConnConfig(newConnConfig);
                                 await saveConfig(config);
 
-                                updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Active provider set to "${newProvider.displayName}".`, metadata: { time: new Date().toISOString() } }] }));
+                                setStatus('Fetching models...');
+                                const models = await newProvider.listModels(newConnConfig);
+                                setAvailableModels(models);
+                                setShowModelSelector(true);
+
+                                updateSession(prev => ({
+                                    ...prev!,
+                                    messages: [...prev!.messages, { role: 'command', content: `Active provider set to "${newProvider.displayName}".`, metadata: { time: new Date().toISOString() } }]
+                                }));
                             } catch (error: any) {
                                 updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Error switching provider: ${error.message}`, metadata: { time: new Date().toISOString() } }] }));
+                            } finally {
+                                setStatus('Ready');
                             }
                         }}
                         onCancel={() => {
@@ -296,7 +307,22 @@ export function App({ initialConfig }: AppProps) {
                             const config = await loadConfig();
                             config.model = selected.name;
                             await saveConfig(config);
-                            updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".`, metadata: { time: new Date().toISOString() } }] }));
+
+                            let newCtxLength = session.contextLength;
+                            if (provider.getModelInfo) {
+                                try {
+                                    const modelInfo = await provider.getModelInfo(selected.name, connConfig);
+                                    if (modelInfo.contextLength !== undefined) {
+                                        newCtxLength = modelInfo.contextLength;
+                                    }
+                                } catch (e) {}
+                            }
+
+                            updateSession(prev => ({
+                                ...prev!,
+                                contextLength: newCtxLength,
+                                messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".`, metadata: { time: new Date().toISOString() } }]
+                            }));
                         }}
                         onCancel={() => {
                             setShowModelSelector(false);
