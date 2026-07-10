@@ -18,8 +18,8 @@ import { useChat } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
 import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
-import SubAgentPanel from './SubAgentPanel.js';
-
+import { TasksView } from './TasksView.js';
+import { SubAgentsView } from './SubAgentsView.js';
 
 interface AppProps {
     initialConfig: AppConfig;
@@ -29,7 +29,8 @@ export function App({ initialConfig }: AppProps) {
     const { stdout } = useStdout();
     const terminalHeight = stdout.rows ?? 24;
     const terminalWidth = stdout.columns ?? 80;
-    const scrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
+    const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
+    const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const abortRef = useRef(false);
     const { session, updateSession } = useSession();
 
@@ -63,17 +64,13 @@ export function App({ initialConfig }: AppProps) {
         latestValueRef.current = value;
     }, [value]);
 
-    const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, subAgent } = useUI();
+    const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, subAgent, activeView } = useUI();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
 
-    useEffect(() => {
-        if (!pendingConfirmation) {
-            setIsConfirmationExpanded(false);
-        }
-    }, [pendingConfirmation]);
+    const activeScrollRef = activeView === 'chat' ? chatScrollRef : secondaryScrollRef;
 
     useEffect(() => {
-        scrollRef.current?.scrollToBottom();
+        chatScrollRef.current?.scrollToBottom();
     }, [session.messages]);
 
     const { messages, streamingMessage, sendMessage, handleCommandResult, abort } = useChat({
@@ -172,7 +169,18 @@ export function App({ initialConfig }: AppProps) {
             while (start < oldLength && value[start] === newValue[start]) start++;
             const insertedText = newValue.slice(start, start + insertedLength);
 
+            // if (
             if (insertedText === 'o' && Date.now() - keyboardState.lastCtrlOTime < 50) {
+                // Synchronously ignore the update to prevent the text from ever rendering
+                return;
+            }
+
+            if (insertedText === 'a' && Date.now() - keyboardState.lastCtrlATime < 50) {
+                // Synchronously ignore the update to prevent the text from ever rendering
+                return;
+            }
+
+            if (insertedText === 't' && Date.now() - keyboardState.lastCtrlTTime < 50) {
                 // Synchronously ignore the update to prevent the text from ever rendering
                 return;
             }
@@ -194,7 +202,7 @@ export function App({ initialConfig }: AppProps) {
                 const token = `[Pasted Text #${tokenId}]`;
                 setPastedTexts(prev => [...prev, { id: tokenId, token, content: insertedText }]);
                 const correctedValue = latestValueRef.current.slice(0, start) + token + latestValueRef.current.slice(start);
-                
+
                 lastPasteTimeRef.current = Date.now();
                 lastPasteTokenIdRef.current = tokenId;
                 latestValueRef.current = correctedValue;
@@ -232,14 +240,14 @@ export function App({ initialConfig }: AppProps) {
     }, [value, pastedTexts]);
 
 
-    useKeyboard(scrollRef, !showModelSelector && !showProviderSelector && !pendingConfirmation && !showCommand, abort, isStreaming);
+    useKeyboard(activeScrollRef, !showModelSelector && !showProviderSelector && !pendingConfirmation && !showCommand, abort, isStreaming);
 
     if (pendingConfirmation) {
         return (
             <Box flexDirection="row">
                 <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
                     {!isConfirmationExpanded && (
-                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={scrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={chatScrollRef} terminalHeight={terminalHeight} />
                     )}
                     <ConfirmationModal
                         toolName={pendingConfirmation.toolName}
@@ -331,20 +339,28 @@ export function App({ initialConfig }: AppProps) {
                     />
                 ) : (
                     <>
-                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={scrollRef} terminalHeight={terminalHeight} />
-                        <SubAgentPanel subAgentState={subAgent} />
-                        <StatusBar />
-                        <InputBar
-                            value={value}
-                            onSubmit={handleSubmit}
-                            onChange={onInputChange}
-                            placeholder="Type a message or /help..."
-                        />
-                        <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />
-                        <Footer
-                            model={model}
-                            provider={provider.displayName}
-                        />
+                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={chatScrollRef} terminalHeight={terminalHeight} />
+
+                        {activeView === 'tasks' ? (
+                            <TasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
+                        ) : activeView === 'subagents' ? (
+                            <SubAgentsView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
+                        ) : (
+                            <>
+                                <StatusBar />
+                                <InputBar
+                                    value={value}
+                                    onSubmit={handleSubmit}
+                                    onChange={onInputChange}
+                                    placeholder="Type a message or /help..."
+                                />
+                                <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />
+                                <Footer
+                                    model={model}
+                                    provider={provider.displayName}
+                                />
+                            </>
+                        )}
                     </>
                 )}
             </Box>

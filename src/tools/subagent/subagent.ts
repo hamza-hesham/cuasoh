@@ -52,8 +52,9 @@ export async function runSubAgent(subAgentType: SubAgentType, prompt: string, op
     }
 
     if (options.subAgentState) {
+        const startTime = Date.now();
         for (const msg of newHistory) {
-            options.subAgentState({ isRunning: true, type: subAgentType, messages: msg });
+            options.subAgentState({ isRunning: true, type: subAgentType, messages: msg, startTime });
         }
     }
 
@@ -75,15 +76,14 @@ export async function runSubAgent(subAgentType: SubAgentType, prompt: string, op
 
             switch (event.type) {
                 case 'chunk':
-                    if (options.subAgentState) {
-                        options.subAgentState({ isRunning: true, type: subAgentType, messages: event.message });
-                    }
+                    options.subAgentState?.((prev: SubAgentState) => ({ ...prev, isRunning: true, messages: event.message }));
                     break;
                 case 'history_update':
-                    if (options.subAgentState) {
-                        options.subAgentState({ isRunning: true, type: subAgentType, messages: event.messages[event.messages.length - 1]! });
-                    }
+                    options.subAgentState?.((prev: SubAgentState) => ({ ...prev, isRunning: true, messages: event.messages[event.messages.length - 1]!, currentTool: null }));
                     newHistory = event.messages;
+                    break;
+                case 'tool_start':
+                    options.subAgentState?.((prev: SubAgentState) => ({ ...prev, currentTool: event.toolName }));
                     break;
                 case 'done':
                     newHistory = event.messages;
@@ -94,9 +94,7 @@ export async function runSubAgent(subAgentType: SubAgentType, prompt: string, op
                     break;
                 case 'error':
                     newHistory = event.messages;
-                    if (options.subAgentState) {
-                        options.subAgentState({ isRunning: false, type: subAgentType, messages: event.messages[event.messages.length - 1]! });
-                    }
+                    options.subAgentState?.((prev: SubAgentState) => ({ ...prev, isRunning: false, messages: event.messages[event.messages.length - 1]! }));
                     break;
             }
         }

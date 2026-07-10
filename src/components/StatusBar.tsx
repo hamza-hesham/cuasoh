@@ -1,11 +1,16 @@
 import { Box, Text } from "ink";
 import { useUI } from "../state/UIProvider.js";
+import { useSession } from "../state/SessionProvider.js";
 import { useEffect, useState } from "react";
 import Spinner from "ink-spinner";
 
 export default function StatusBar() {
-    const { isStreaming, status } = useUI();
-    const [duration, setDuration] = useState<number>(0)
+    const { isStreaming, status, subAgent } = useUI();
+    const { session } = useSession();
+    const [duration, setDuration] = useState<number>(0);
+
+    const activeTasksCount = session.tasks ? session.tasks.filter(t => t.status === "in-progress").length : 0;
+    const activeSubAgentsCount = subAgent?.isRunning ? 1 : 0;
 
     useEffect(() => {
         let intervalId: ReturnType<typeof setInterval>;
@@ -26,7 +31,7 @@ export default function StatusBar() {
     }, [isStreaming])
 
     return (
-        <Box width="100%" flexDirection="row">
+        <Box width="100%" flexDirection="row" justifyContent="space-between">
             <Box paddingX={1} gap={1}>
                 <Text color={isStreaming ? 'yellow' : 'green'} bold>
                     {isStreaming ? <Spinner type="dots" /> : ' READY '}
@@ -47,6 +52,11 @@ export default function StatusBar() {
                     )
                 }
 
+            </Box>
+            <Box paddingX={1}>
+                <Text color="gray">
+                    Tasks: {activeTasksCount} | Sub-Agents: {activeSubAgentsCount}
+                </Text>
             </Box>
         </Box>
     )

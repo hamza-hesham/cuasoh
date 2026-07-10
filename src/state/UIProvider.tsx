@@ -17,9 +17,13 @@ export interface SubAgentState {
     isRunning: boolean;
     type: string;
     messages: ChatMessage;
+    startTime?: number;
+    currentTool?: string | null;
 }
 
 interface UIContextValue extends AppStatus {
+    activeView: "chat" | "tasks" | "subagents";
+    setActiveView: React.Dispatch<React.SetStateAction<"chat" | "tasks" | "subagents">>;
     setStatus: (status: string) => void;
     setIsStreaming: (isStreaming: boolean) => void;
     isToolDetailsExpanded: boolean;
@@ -40,6 +44,7 @@ const UIContext = createContext<UIContextValue | undefined>(undefined);
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);
+    const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents">('chat');
     const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
     const [subAgent, setSubAgent] = useState<SubAgentState | null>(null)
@@ -77,6 +82,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
     return (
         <UIContext.Provider
             value={{
+                activeView,
+                setActiveView,
                 status,
                 isStreaming,
                 setStatus,
