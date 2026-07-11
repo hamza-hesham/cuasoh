@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import WaveText from "./ui/WaveText.js";
 import { DiffViewer } from "./ui/DiffViewer.js";
+import { useSession } from "../state/SessionProvider.js";
 
 export function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
     const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
@@ -65,8 +66,79 @@ export function CommandMessage({ content, metadata }: { content: string; metadat
 }
 
 
-export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: string, args: Record<string, string>, isExpanded?: boolean }) {
+export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: string, args: Record<string, any>, isExpanded?: boolean }) {
+    const { session } = useSession();
+
     switch (toolName) {
+        case 'sub_agent':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.type} <Text color="gray">- {args.prompt?.slice(0, 20)}...</Text>
+                    </Text>
+                </Box>
+            )
+        case 'update_task': {
+            const task = session.tasks.find((t: any) => t.id === args.id);
+            let updates: any = {};
+            try {
+                updates = typeof args.updates === 'string' ? JSON.parse(args.updates) : args.updates;
+            } catch (e) {}
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {task?.name || args.id} <Text color="gray">-&gt;</Text> {updates?.status || 'updated'}
+                    </Text>
+                </Box>
+            )
+        }
+        case 'create_task':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.name}
+                    </Text>
+                </Box>
+            )
+        case 'get_tasks':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                </Box>
+            )
+        case 'grep':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        "{args.pattern}"
+                    </Text>
+                </Box>
+            )
+        case 'switch_agent_mode':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.mode}
+                    </Text>
+                </Box>
+            )
         case 'write_file':
             return (
                 <Box gap={1} flexDirection="row">
