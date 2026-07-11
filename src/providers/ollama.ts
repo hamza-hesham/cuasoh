@@ -1,4 +1,5 @@
 import { Ollama } from "ollama";
+import type { Config as OllamaConfig } from "ollama";
 import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
 
 function mapTools(tools?: ToolDefinition[]) {
@@ -13,6 +14,23 @@ function mapTools(tools?: ToolDefinition[]) {
     }));
 }
 
+function createOllamaConfig(config?: ProviderConnectionConfig): Partial<OllamaConfig> {
+    const ollamaConfig: Partial<OllamaConfig> = {};
+
+    if (config?.baseUrl) {
+        ollamaConfig.host = config.baseUrl;
+    }
+
+    const apiKey = config?.apiKey || process.env.OLLAMA_API_KEY;
+    if (apiKey) {
+        ollamaConfig.headers = {
+            Authorization: `Bearer ${apiKey}`,
+        };
+    }
+
+    return ollamaConfig;
+}
+
 export class OllamaProvider implements AIProvider {
     name = "ollama";
     displayName = "Ollama";
@@ -22,7 +40,7 @@ export class OllamaProvider implements AIProvider {
     }
 
     async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
-        const ollama = new Ollama(config?.baseUrl ? { host: config.baseUrl } : undefined);
+        const ollama = new Ollama(createOllamaConfig(config));
         const res = await ollama.list();
         return res.models.map((m: any) => ({
             name: m.name,
@@ -31,7 +49,7 @@ export class OllamaProvider implements AIProvider {
     }
 
     async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
-        const ollama = new Ollama(config?.baseUrl ? { host: config.baseUrl } : undefined);
+        const ollama = new Ollama(createOllamaConfig(config));
         const res = await ollama.show({ model }) as any;
 
         let contextLength: number | undefined = undefined;
@@ -54,7 +72,7 @@ export class OllamaProvider implements AIProvider {
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
     }): AsyncIterable<ChatChunk> {
-        const ollama = new Ollama(options.config?.baseUrl ? { host: options.config.baseUrl } : undefined);
+        const ollama = new Ollama(createOllamaConfig(options.config));
         const mappedTools = mapTools(options.tools);
 
         let numCtx = 4096;
