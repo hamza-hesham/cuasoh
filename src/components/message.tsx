@@ -71,13 +71,43 @@ export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: 
 
     switch (toolName) {
         case 'sub_agent':
+        case 'dispatch_subagent':
             return (
                 <Box gap={1} flexDirection="row">
                     <Text color={"cyan"} bold>
                         {toolName}
                     </Text>
                     <Text>
-                        {args.type} <Text color="gray">- {args.prompt?.slice(0, 20)}...</Text>
+                        [{args.role || args.type || 'subagent'}]{args.permissions ? <Text color="gray"> ({args.permissions})</Text> : ''}
+                    </Text>
+                </Box>
+            )
+        case 'get_subagent_results': {
+            let idList: string[] = [];
+            try {
+                idList = typeof args.ids === 'string' ? JSON.parse(args.ids) : (Array.isArray(args.ids) ? args.ids : []);
+            } catch (e) {
+                if (args.ids) idList = [String(args.ids)];
+            }
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {idList.length > 0 ? idList.join(', ') : (typeof args.ids === 'string' ? args.ids : '')}
+                    </Text>
+                </Box>
+            )
+        }
+        case 'abort_subagent':
+            return (
+                <Box gap={1} flexDirection="row">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {args.id}
                     </Text>
                 </Box>
             )

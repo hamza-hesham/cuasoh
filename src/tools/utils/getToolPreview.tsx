@@ -80,6 +80,32 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                     title: `Deleting file: ${args.filePath}`,
                     render: renderDefault("", "")
                 };
+            case 'sub_agent':
+            case 'dispatch_subagent':
+                return {
+                    title: `Dispatching Subagent: ${args.role || args.type || 'subagent'}${args.permissions ? ` [${args.permissions}]` : ''}`,
+                    render: renderDefault(args.prompt || "", "md")
+                };
+
+            case 'get_subagent_results': {
+                let idList: string[] = [];
+                try {
+                    idList = typeof args.ids === 'string' ? JSON.parse(args.ids) : (Array.isArray(args.ids) ? args.ids : []);
+                } catch (e) {
+                    if (args.ids) idList = [String(args.ids)];
+                }
+                return {
+                    title: `Getting Subagent Results`,
+                    render: renderDefault(idList.length > 0 ? `Subagent IDs:\n${idList.map((id: string) => `- ${id}`).join('\n')}` : `Subagent IDs: ${args.ids || ''}`, "")
+                };
+            }
+
+            case 'abort_subagent':
+                return {
+                    title: `Aborting Subagent: ${args.id || ''}`,
+                    render: renderDefault(`Subagent ID: ${args.id || ''}`, "")
+                };
+
             case 'run_command':
                 return {
                     title: `Running command: ${args.command}`,
