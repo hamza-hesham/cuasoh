@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import type { ChatMessage, ToolDefinition, ToolCall } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
 import { getTools } from '../tools/registry.js';
-import { useUI, type SubAgentState } from '../state/UIProvider.js';
+import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
 
@@ -17,7 +17,7 @@ interface UseChatOptions {
 }
 
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, onTokenUsage }: UseChatOptions) {
-    const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation, setSubAgent } = useUI();
+    const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation } = useUI();
     const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null)
     const abort = useCallback(() => {
@@ -52,11 +52,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 tools,
                 signal: controller.signal,
                 agentMode,
-                dispatchContext: {
-                    subAgentState: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => {
-                        setSubAgent(state as any)
-                    }
-                },
+                dispatchContext: {},
                 requestToolConfirmation
             });
 

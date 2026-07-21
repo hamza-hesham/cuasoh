@@ -1,0 +1,133 @@
+import type { ChatMessage, ProviderConnectionConfig, ToolDefinition } from "../../providers/types.js";
+import type { SubAgentPermissions } from "./types.js";
+import { subAgentManager } from "./manager.js";
+import { buildSubAgentPrompt } from "./prompts.js";
+import { runAgentLoop } from "../../helpers/agentLoop.js";
+import { loadConfig } from "../../config.js";
+import { getProvider } from "../../providers/registry.js";
+import { sessionStore } from "../../state/SessionProvider.js";
+import * as fs from "fs/promises";
+import os from "os";
+
+const READ_ONLY_TOOLS = new Set([
+    'read_file', 'list_directory', 'grep', 'file_exists'
+]);
+
+const EXCLUDED_FROM_SUBAGENTS = new Set([
+    'dispatch_subagent', 'get_subagent_results', 'abort_subagent',
+    'switch_agent_mode',
+]);
+
+function filterTools(tools: ToolDefinition[], permissions: SubAgentPermissions): ToolDefinition[] {
+    const filtered = tools.filter(t => !EXCLUDED_FROM_SUBAGENTS.has(t.function.name));
+    if (permissions === 'read_only') {
+        return filtered.filter(t => READ_ONLY_TOOLS.has(t.function.name));
+    }
+    return filtered;
+}
+
+export async function executeSubAgent(
+    id: string,
+    role: string,
+    prompt: string,
+    permissions: SubAgentPermissions,
+    allTools: ToolDefinition[]
+): Promise<void> {
+    const config = await loadConfig();
+    const provider = getProvider(config.activeProvider);
+    const providerConfig = () => {
+        if (config.providers?.[config.activeProvider]) {
+                    return config.providers?.[config.activeProvider];
+                }
+                if ((config as any).apiKey || (config as any).baseUrl) {
+                    const cfg: ProviderConnectionConfig = {};
+                    if ((config as any).apiKey) cfg.apiKey = (config as any).apiKey;
+                    if ((config as any).baseUrl) cfg.baseUrl = (config as any).baseUrl;
+                    return cfg;
+                }
+                return undefined;
+    }
+    const session = sessionStore.getSnapshot();
+    const rootPath = session?.rootPath ?? process.cwd();
+
+    const systemPrompt = buildSubAgentPrompt(role, rootPath);
+    const tools = filterTools(allTools, permissions);
+
+    const controller = new AbortController();
+    subAgentManager.setAbortController(id, controller);
+
+    const messages: ChatMessage[] = [
+        { role: 'system', content: systemPrompt, metadata: { time: new Date().toISOString() } },
+        { role: 'user', content: prompt, metadata: { time: new Date().toISOString() } },
+    ];
+
+    let history = [...messages];
+
+    try {
+        const generator = runAgentLoop({
+            provider,
+            providerConfig: providerConfig(),
+            model: config.model,
+            messages: history,
+            tools,
+            signal: controller.signal,
+        });
+
+        for await (const event of generator) {
+            if (controller.signal.aborted) break;
+
+            switch (event.type) {
+                case 'chunk':
+                    if (event.message.content) {
+                        subAgentManager.update(id, {
+                            lastMessage: event.message.content.split('\n')[0]?.slice(0, 120) ?? ''
+                        });
+                    }
+                    break;
+                case 'tool_start':
+                    subAgentManager.update(id, { currentTool: event.toolName });
+                    break;
+                case 'history_update':
+                    history = event.messages;
+                    subAgentManager.update(id, { currentTool: null });
+                    break;
+                case 'done':
+                    history = event.messages;
+                    const lastAssistant = [...history].reverse().find(m => m.role === 'assistant');
+                    subAgentManager.update(id, {
+                        status: 'done',
+                        result: lastAssistant?.content ?? '',
+                        endTime: Date.now(),
+                        currentTool: null,
+                    });
+                    break;
+                case 'error':
+                    history = event.messages;
+                    subAgentManager.update(id, {
+                        status: 'error',
+                        error: event.error,
+                        endTime: Date.now(),
+                        currentTool: null,
+                    });
+                    break;
+            }
+        }
+    } catch (error: any) {
+        if (error.name !== 'AbortError' && !controller.signal.aborted) {
+            subAgentManager.update(id, {
+                status: 'error',
+                error: error.message,
+                endTime: Date.now(),
+            });
+        }
+    }
+
+    // Save conversation log
+    try {
+        const logDir = `${os.homedir()}/.lite-code/${session?.id}/subagents`;
+        await fs.mkdir(logDir, { recursive: true });
+        await fs.writeFile(`${logDir}/${id}.json`, JSON.stringify(history, null, 2));
+    } catch {
+        // Non-critical, ignore
+    }
+}

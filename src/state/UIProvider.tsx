@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useState, useRef, type ReactNode } from 'react';
-import type { ChatMessage } from '../providers/types.js';
 import type { ToolPreview } from '../tools/utils/getToolPreview.js';
 
 export interface AppStatus {
@@ -13,13 +12,7 @@ export interface PendingConfirmation {
     preview: ToolPreview;
 }
 
-export interface SubAgentState {
-    isRunning: boolean;
-    type: string;
-    messages: ChatMessage;
-    startTime?: number;
-    currentTool?: string | null;
-}
+
 
 interface UIContextValue extends AppStatus {
     activeView: "chat" | "tasks" | "subagents";
@@ -35,8 +28,7 @@ interface UIContextValue extends AppStatus {
         preview: ToolPreview
     ) => Promise<boolean>;
     resolveConfirmation: (approved: boolean) => void;
-    subAgent: SubAgentState | null;
-    setSubAgent: (state: SubAgentState) => void;
+
 }
 
 const UIContext = createContext<UIContextValue | undefined>(undefined);
@@ -47,7 +39,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
     const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents">('chat');
     const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
-    const [subAgent, setSubAgent] = useState<SubAgentState | null>(null)
+
     // Ref to store the resolve function from the Promise
     const resolveRef = useRef<((approved: boolean) => void) | null>(null);
 
@@ -93,8 +85,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
                 pendingConfirmation,
                 requestToolConfirmation,
                 resolveConfirmation,
-                subAgent,
-                setSubAgent
+
             }}
         >
             {children}

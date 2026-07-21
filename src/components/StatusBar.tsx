@@ -3,14 +3,16 @@ import { useUI } from "../state/UIProvider.js";
 import { useSession } from "../state/SessionProvider.js";
 import { useEffect, useState } from "react";
 import Spinner from "ink-spinner";
+import { useSubAgents } from "../hooks/useSubAgents.js";
 
 export default function StatusBar() {
-    const { isStreaming, status, subAgent } = useUI();
+    const { isStreaming, status } = useUI();
+    const agents = useSubAgents();
     const { session } = useSession();
     const [duration, setDuration] = useState<number>(0);
 
     const activeTasksCount = session.tasks ? session.tasks.filter(t => t.status === "in-progress").length : 0;
-    const activeSubAgentsCount = subAgent?.isRunning ? 1 : 0;
+    const activeSubAgentsCount = agents.filter(a => a.status === 'running').length;
 
     useEffect(() => {
         let intervalId: ReturnType<typeof setInterval>;

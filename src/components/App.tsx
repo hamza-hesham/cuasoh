@@ -64,7 +64,7 @@ export function App({ initialConfig }: AppProps) {
         latestValueRef.current = value;
     }, [value]);
 
-    const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, subAgent, activeView } = useUI();
+    const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, activeView } = useUI();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
 
     const activeScrollRef = activeView === 'chat' ? chatScrollRef : secondaryScrollRef;

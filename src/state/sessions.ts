@@ -35,7 +35,6 @@ export async function createSession(rootPath: string) {
     try {
         await fs.mkdir(path.join(os.homedir(), ".lite-code", sessionId), { recursive: true });
         await fs.mkdir(projectDirectory, { recursive: true });
-        await fs.mkdir(path.join(projectDirectory, "guidelines"), { recursive: true });
         const newSession = await getDefaultSession(sessionId, rootPath);
         await fs.writeFile(sessionFile, JSON.stringify(newSession, null, 2));
         return newSession;

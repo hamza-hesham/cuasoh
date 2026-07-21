@@ -3,14 +3,15 @@ import {
   fileToolHandlers,
   getAllFileToolDefinitions,
 } from "./file-tools/index.js";
+import {
+  getSubagentToolHandlers,
+  getAllSubagentToolDefinitions,
+} from "./subagent/index.js";
 import { createTask, updateTask, getTasks } from "./tasks-tools.js";
 import { switchAgentMode } from "./agent-tools.js";
 import { grep } from "./grep-tool.js";
-import { runSubAgent } from "./subagent/subagent.js";
 import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
 import { sessionStore } from "../state/SessionProvider.js";
-import type { ChatMessage } from "../providers/types.js";
-import type { SubAgentState } from "../state/UIProvider.js";
 
 export interface ToolDefinition {
   type: "function";
@@ -25,9 +26,7 @@ export interface ToolDefinition {
   };
 }
 
-export type ToolContext = {
-  subAgentState?: (state: SubAgentState | ((prev: SubAgentState) => SubAgentState)) => void;
-}
+export type ToolContext = {}
 
 
 export const tools: ToolDefinition[] = [
@@ -148,46 +147,6 @@ export const tools: ToolDefinition[] = [
       }
     }
   },
-  {
-    type: 'function',
-    function: {
-      name: 'sub_agent',
-      description: `Delegates a task to a specialized sub-agent. Use this instead of doing the work yourself.
-
-        AVAILABLE TYPES:
-
-          scout — Inspects the codebase and writes project conventions to the guidelines file.
-                  Invoke before writing any code that must follow project conventions.
-                  The scout reads files, infers patterns, and writes guidelines.
-                  You must not do this yourself.
-
-        WHEN TO INVOKE:
-          • Before writing any UI component, page, or layout → invoke a scout
-          • Before any database query, schema, or migration → invoke a scout
-          • Any time the guidelines file is missing or incomplete
-
-        WAIT for the sub-agent to finish and read its final message before proceeding.
-        If it reports an error or missing conventions, stop and surface the issue to the user.`,
-      parameters: {
-        type: 'object',
-        properties: {
-          type: {
-            type: 'string',
-            description: `The sub-agent type. Currently supported: "scout"`
-          },
-          prompt: {
-            type: 'string',
-            description: `A single, self-contained instruction for the sub-agent.
-            Include: what convention type to resolve (e.g. "forms", "modals", "data queries")
-            and any context it cannot infer from the codebase alone.
-            Do not include conversation history or your own reasoning.
-            Example: "Resolve conventions for form components in this Next.js project."`
-          }
-        },
-        required: ['type', 'prompt']
-      }
-    }
-  }
 ];
 
 const TOOL_RISK = {
@@ -204,7 +163,9 @@ const TOOL_RISK = {
   get_tasks: "none",
   switch_agent_mode: "high",
   grep: "none",
-  sub_agent: "none"
+  dispatch_subagent: "medium",
+  get_subagent_results: "none",
+  abort_subagent: "none",
 }
 
 
@@ -222,13 +183,13 @@ type ToolHandler = (args: Record<string, any>, ctx: ToolContext) => Promise<stri
 
 const handlers = new Map<string, ToolHandler>([
   ...Object.entries(fileToolHandlers),
+  ...Object.entries(getSubagentToolHandlers(getTools)),
   ["run_command", ({ command }) => runCommand(command!)],
   ["create_task", ({ name, description }) => createTask(name!, description!)],
   ["update_task", async ({ id, updates }) => (await updateTask(id!, typeof updates === 'string' ? JSON.parse(updates) : updates)) ?? "Task not found"],
   ["get_tasks", () => getTasks()!],
   ["switch_agent_mode", async ({ mode }) => switchAgentMode(mode as "plan" | "build")],
   ["grep", async ({ pattern, directory, recursive }) => grep(pattern!, directory as string, recursive as "true" | "false")],
-  ["sub_agent", async ({ type, prompt }, ctx) => (await runSubAgent(type as any, prompt || "", ctx)) || ""]
 ]);
 
 export async function dispatchTool(
@@ -255,5 +216,6 @@ export async function dispatchTool(
 
 export async function getTools(): Promise<ToolDefinition[]> {
   const fileTools = await getAllFileToolDefinitions();
-  return [...tools, ...fileTools];
+  const subagentTools = await getAllSubagentToolDefinitions();
+  return [...tools, ...fileTools, ...subagentTools];
 }
