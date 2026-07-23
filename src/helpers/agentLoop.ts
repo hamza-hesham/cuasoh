@@ -1,11 +1,13 @@
 import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig } from '../providers/types.js';
 import { dispatchTool, type ToolContext, type ConfirmationCallback } from '../tools/registry.js';
+import { isRetryableError } from './retryErrors.js';
 
 export type AgentEvent =
     | { type: 'chunk', message: ChatMessage }
     | { type: 'history_update', messages: ChatMessage[] }
     | { type: 'tool_start', toolName: string }
     | { type: 'usage', usage: any }
+    | { type: 'retry', attempt: number, maxRetries: number, error: string, delayMs: number }
     | { type: 'done', messages: ChatMessage[] }
     | { type: 'error', error: string, messages: ChatMessage[] };
 
@@ -23,6 +25,32 @@ export interface RunAgentLoopOptions {
     requestToolConfirmation?: ConfirmationCallback;
 }
 
+const MAX_RETRIES = 5;
+const INITIAL_DELAY_MS = 1000;
+const MAX_DELAY_MS = 60000;
+
+function computeDelay(attempt: number): number {
+    const delay = INITIAL_DELAY_MS * Math.pow(2, attempt - 1);
+    const capped = Math.min(delay, MAX_DELAY_MS);
+    // Add jitter (50-100%)
+    return Math.round(capped * (0.5 + Math.random() * 0.5));
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+            return;
+        }
+        const timer = setTimeout(resolve, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal!.reason ?? new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
 export async function* runAgentLoop({
     provider,
     providerConfig,
@@ -36,18 +64,19 @@ export async function* runAgentLoop({
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
     let newHistory = [...messages];
     let keepLooping = true;
+    let retryCount = 0;
 
-    try {
-        while (keepLooping && !signal.aborted) {
-            const startTime = Date.now();
-            const chatOptions: any = {
-                model,
-                messages: newHistory,
-                tools,
-                signal
-            };
-            if (providerConfig) chatOptions.config = providerConfig;
-            
+    while (keepLooping && !signal.aborted) {
+        const startTime = Date.now();
+        const chatOptions: any = {
+            model,
+            messages: newHistory,
+            tools,
+            signal
+        };
+        if (providerConfig) chatOptions.config = providerConfig;
+
+        try {
             const stream = provider.chat(chatOptions);
 
             let finalResponse = '';
@@ -134,19 +163,39 @@ export async function* runAgentLoop({
                 keepLooping = false;
                 yield { type: 'done', messages: [...newHistory] };
             }
+
+            // Successful iteration — reset retry count
+            retryCount = 0;
+
+        } catch (error: any) {
+            // Pop the speculative assistant message we pushed before streaming
+            if (newHistory.length > 0 && newHistory[newHistory.length - 1]!.role === 'assistant') {
+                newHistory.pop();
+            }
+
+            if (error.name === "AbortError" || signal.aborted) {
+                console.log("request aborted");
+                return;
+            }
+
+            if (isRetryableError(error) && retryCount < MAX_RETRIES) {
+                retryCount++;
+                const delayMs = computeDelay(retryCount);
+                console.warn(`Provider error, retrying (${retryCount}/${MAX_RETRIES}): ${error.message}`);
+                yield { type: 'retry', attempt: retryCount, maxRetries: MAX_RETRIES, error: error.message, delayMs };
+                await abortableDelay(delayMs, signal).catch(() => {});
+                continue;
+            }
+
+            // Non-retryable or retries exhausted
+            const errorMessage: ChatMessage = {
+                role: 'command',
+                content: `Error: ${error.message}`,
+                metadata: { time: new Date().toISOString() }
+            };
+            newHistory.push(errorMessage);
+            yield { type: 'error', error: error.message, messages: [...newHistory] };
+            return;
         }
-    } catch (error: any) {
-        if (error.name === "AbortError" || signal.aborted) {
-            console.log("request aborted");
-        } else {
-            console.error("Agent loop error:", error);
-        }
-        const errorMessage: ChatMessage = {
-            role: 'command',
-            content: `Error: ${error.message}`,
-            metadata: { time: new Date().toISOString() }
-        };
-        newHistory.push(errorMessage);
-        yield { type: 'error', error: error.message, messages: [...newHistory] };
     }
 }

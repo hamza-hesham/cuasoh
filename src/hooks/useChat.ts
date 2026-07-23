@@ -82,6 +82,10 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                     case 'tool_start':
                         setStatus(`Running: ${event.toolName}`);
                         break;
+                    case 'retry':
+                        setStreamingMessage(null);
+                        setStatus(`Retrying (${event.attempt}/${event.maxRetries})...`);
+                        break;
                     case 'done':
                         setStreamingMessage(null);
                         onMessagesChange(event.messages);
