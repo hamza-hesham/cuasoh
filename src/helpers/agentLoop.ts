@@ -1,6 +1,8 @@
 import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig } from '../providers/types.js';
+import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { dispatchTool, type ToolContext, type ConfirmationCallback } from '../tools/registry.js';
 import { isRetryableError } from './retryErrors.js';
+import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
 
 export type AgentEvent =
     | { type: 'chunk', message: ChatMessage }
@@ -9,16 +11,20 @@ export type AgentEvent =
     | { type: 'usage', usage: any }
     | { type: 'retry', attempt: number, maxRetries: number, error: string, delayMs: number }
     | { type: 'done', messages: ChatMessage[] }
-    | { type: 'error', error: string, messages: ChatMessage[] };
+    | { type: 'error', error: string, messages: ChatMessage[] }
+    | { type: 'flag', flag: SessionFlag };
 
 export interface RunAgentLoopOptions {
     provider: AIProvider;
     providerConfig?: any;
     model: string;
     messages: ChatMessage[];
+    flags?: SessionFlag[] | undefined;
     tools: ToolDefinition[];
     signal: AbortSignal;
     agentMode?: "plan" | "build" | undefined;
+    lastUsageTokens?: number | undefined;
+    contextLength?: number | undefined;
 
     // Tool Context
     dispatchContext?: ToolContext;
@@ -56,21 +62,47 @@ export async function* runAgentLoop({
     providerConfig,
     model,
     messages,
+    flags,
     tools,
     signal,
     agentMode,
+    lastUsageTokens,
+    contextLength,
     dispatchContext = {},
     requestToolConfirmation,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
     let newHistory = [...messages];
     let keepLooping = true;
     let retryCount = 0;
+    
+    let effectiveFlags = [...(flags || [])];
+    let currentUsageTokens = lastUsageTokens ?? 0;
+    const resolvedContextLength = contextLength ?? 100000;
+    
+    let highestContextTokens = getHighestContextTokens(effectiveFlags);
+
+    const usageRatio = currentUsageTokens / resolvedContextLength;
+
+    const prepResult = await prepareEffectiveMessages({
+        history: newHistory,
+        flags: effectiveFlags,
+        usageRatio,
+        provider,
+        model,
+        providerConfig
+    });
+
+    let effectiveMessages = prepResult.effectiveMessages;
+    if (prepResult.newCompactionFlag) {
+        effectiveFlags.push(prepResult.newCompactionFlag);
+        yield { type: 'flag', flag: prepResult.newCompactionFlag };
+    }
 
     while (keepLooping && !signal.aborted) {
         const startTime = Date.now();
         const chatOptions: any = {
             model,
-            messages: newHistory,
+            messages: effectiveMessages,
             tools,
             signal
         };
@@ -90,16 +122,27 @@ export async function* runAgentLoop({
             };
             
             newHistory.push(assistantMessage);
+            effectiveMessages.push(assistantMessage);
             yield { type: 'chunk', message: assistantMessage };
-
-            let currentUsage: any = null;
 
             for await (const chunk of stream) {
                 if (signal.aborted) break;
 
                 if (chunk.usage) {
-                    currentUsage = chunk.usage;
-                    yield { type: 'usage', usage: currentUsage };
+                    currentUsageTokens = chunk.usage.prompt_tokens + (chunk.usage.completion_tokens || 0);
+                    yield { type: 'usage', usage: chunk.usage };
+
+                    const contextResult = maybeCreateContextLevelFlag({
+                        currentUsageTokens,
+                        highestContextTokens,
+                        resolvedContextLength,
+                        messageCount: newHistory.length,
+                    });
+                    highestContextTokens = contextResult.highestContextTokens;
+                    if (contextResult.flag) {
+                        effectiveFlags.push(contextResult.flag);
+                        yield { type: 'flag', flag: contextResult.flag };
+                    }
                 }
 
                 let updated = false;
@@ -114,6 +157,7 @@ export async function* runAgentLoop({
                 if (updated) {
                     assistantMessage = { ...assistantMessage, content: finalResponse, thinking: finalThinking };
                     newHistory[newHistory.length - 1] = assistantMessage;
+                    effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
                     yield { type: 'chunk', message: assistantMessage };
                 }
                 
@@ -130,6 +174,7 @@ export async function* runAgentLoop({
                     metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime }
                 };
                 newHistory[newHistory.length - 1] = assistantMessage;
+                effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
                 yield { type: 'history_update', messages: [...newHistory] };
 
                 for (const toolCall of toolCalls) {
@@ -147,11 +192,13 @@ export async function* runAgentLoop({
                         metadata: { time: new Date().toISOString() }
                     };
                     newHistory.push(toolMessage);
+                    effectiveMessages.push(toolMessage);
                     yield { type: 'history_update', messages: [...newHistory] };
                 }
             } else {
                 if (!finalResponse.trim()) {
                     newHistory.pop();
+                    effectiveMessages.pop();
                 } else {
                     assistantMessage = {
                         ...assistantMessage,
@@ -159,6 +206,7 @@ export async function* runAgentLoop({
                         metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime }
                     };
                     newHistory[newHistory.length - 1] = assistantMessage;
+                    effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
                 }
                 keepLooping = false;
                 yield { type: 'done', messages: [...newHistory] };
@@ -171,6 +219,7 @@ export async function* runAgentLoop({
             // Pop the speculative assistant message we pushed before streaming
             if (newHistory.length > 0 && newHistory[newHistory.length - 1]!.role === 'assistant') {
                 newHistory.pop();
+                effectiveMessages.pop();
             }
 
             if (error.name === "AbortError" || signal.aborted) {
@@ -194,6 +243,7 @@ export async function* runAgentLoop({
                 metadata: { time: new Date().toISOString() }
             };
             newHistory.push(errorMessage);
+            effectiveMessages.push(errorMessage);
             yield { type: 'error', error: error.message, messages: [...newHistory] };
             return;
         }

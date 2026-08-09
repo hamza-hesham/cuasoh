@@ -12,6 +12,29 @@ type SessionSettings = {
     fullMode: boolean;
 }
 
+// --- Session Flag Types ---
+
+export type CompactionFlag = {
+    subtype: "compaction";
+    timestamp: string;
+    model?: string;
+    /** Derived from position in the JSONL file — number of messages before this flag */
+    messageIndex: number;
+    summary: string;
+    trigger?: "user" | "system";
+};
+
+export type ContextLevelFlag = {
+    subtype: "context_level";
+    timestamp: string;
+    tokens: number;         // true token count when crossing milestone (e.g. 10145)
+    contextLength: number;
+    /** Derived from position in the JSONL file — number of messages before this flag */
+    messageIndex: number;
+};
+
+export type SessionFlag = CompactionFlag | ContextLevelFlag;
+
 export type Session = {
     id: string;
     createdAt: string;
@@ -22,6 +45,7 @@ export type Session = {
     contextLength: number;
     messages: Array<ChatMessage>;
     tasks: Array<Task>;
+    flags: Array<SessionFlag>;
     agentMode: "plan" | "build";
     rootPath: string;
     settings: SessionSettings;
@@ -60,9 +84,28 @@ export function serializeSessionToJSONL(session: Session): string {
 
     const lines: string[] = [JSON.stringify(header)];
 
+    // Group flags by messageIndex for positional interleaving with messages
+    const flagsByIndex = new Map<number, SessionFlag[]>();
+    if (session.flags) {
+        for (const flag of session.flags) {
+            const idx = flag.messageIndex;
+            if (!flagsByIndex.has(idx)) flagsByIndex.set(idx, []);
+            flagsByIndex.get(idx)!.push(flag);
+        }
+    }
+
+    // Flags at position 0 (before any messages)
+    for (const flag of flagsByIndex.get(0) || []) {
+        lines.push(JSON.stringify({ type: "flag", ...flag }));
+    }
+
     if (session.messages) {
-        for (const msg of session.messages) {
-            lines.push(JSON.stringify({ type: "message", ...msg }));
+        for (let i = 0; i < session.messages.length; i++) {
+            lines.push(JSON.stringify({ type: "message", ...session.messages[i] }));
+            // Write flags positioned after this message (messageIndex === i + 1)
+            for (const flag of flagsByIndex.get(i + 1) || []) {
+                lines.push(JSON.stringify({ type: "flag", ...flag }));
+            }
         }
     }
 
@@ -96,8 +139,11 @@ export function parseSessionFromJSONL(jsonlContent: string): Session | null {
 
     let session: Partial<Session> = {
         messages: [],
-        tasks: []
+        tasks: [],
+        flags: []
     };
+
+    let messageCount = 0;
 
     for (const line of lines) {
         try {
@@ -110,9 +156,15 @@ export function parseSessionFromJSONL(jsonlContent: string): Session | null {
             } else if (item.type === "message") {
                 const { type, ...msgData } = item;
                 session.messages!.push(msgData as ChatMessage);
+                messageCount++;
             } else if (item.type === "task") {
                 const { type, ...taskData } = item;
                 session.tasks!.push(taskData as Task);
+            } else if (item.type === "flag") {
+                const { type, ...flagData } = item;
+                // messageIndex is derived from position — how many messages appeared before this flag
+                (flagData as SessionFlag).messageIndex = messageCount;
+                session.flags!.push(flagData as SessionFlag);
             } else if (!session.id && item.id && item.createdAt) {
                 // Handle raw single-line session object
                 return item as Session;
@@ -134,6 +186,7 @@ export function parseSessionFromJSONL(jsonlContent: string): Session | null {
         contextLength: session.contextLength ?? 4096,
         messages: session.messages || [],
         tasks: session.tasks || [],
+        flags: session.flags || [],
         agentMode: session.agentMode || "plan",
         rootPath: session.rootPath || "",
         settings: session.settings || {

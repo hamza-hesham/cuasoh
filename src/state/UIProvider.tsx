@@ -33,12 +33,20 @@ interface UIContextValue extends AppStatus {
 
 const UIContext = createContext<UIContextValue | undefined>(undefined);
 
+export let setGlobalStatus: (status: string) => void = () => {};
+export let setGlobalIsStreaming: (is: boolean) => void = () => {};
+
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);
     const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents">('chat');
     const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+
+    React.useEffect(() => {
+        setGlobalStatus = setStatus;
+        setGlobalIsStreaming = setIsStreaming;
+    }, []);
 
     // Ref to store the resolve function from the Promise
     const resolveRef = useRef<((approved: boolean) => void) | null>(null);

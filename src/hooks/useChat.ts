@@ -5,6 +5,7 @@ import { getTools } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
+import { isCompactingSession } from '../helpers/compaction.js';
 
 interface UseChatOptions {
     provider: AIProvider;
@@ -30,7 +31,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
     }, [])
 
     const sendMessage = useCallback(async (content: string) => {
-        if (isStreaming || !content.trim()) return;
+        if (isStreaming || !content.trim() || isCompactingSession()) return;
 
         setIsStreaming(true);
         setStatus('Thinking...');
@@ -44,11 +45,15 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
         try {
             const tools = await getTools();
+            const sessionSnapshot = sessionStore.getSnapshot();
             const generator = runAgentLoop({
                 provider,
                 providerConfig,
                 model,
                 messages: newHistory,
+                flags: sessionSnapshot?.flags,
+                lastUsageTokens: sessionSnapshot?.lastPromptTokens,
+                contextLength: sessionSnapshot?.contextLength,
                 tools,
                 signal: controller.signal,
                 agentMode,
@@ -93,6 +98,16 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                     case 'error':
                         setStreamingMessage(null);
                         onMessagesChange(event.messages);
+                        break;
+                    case 'flag':
+                        sessionStore.updateSession((prev) => {
+                            if (!prev) return prev!;
+                            return {
+                                ...prev,
+                                flags: [...(prev.flags || []), event.flag],
+                                updatedAt: new Date().toISOString()
+                            };
+                        });
                         break;
                 }
             }

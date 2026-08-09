@@ -1,0 +1,2 @@
+export const COMPACTION_BUDGET = 10_000;
+export const COMPACTION_THRESHOLD = 0.08;

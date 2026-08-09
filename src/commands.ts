@@ -1,6 +1,6 @@
-import type { ChatMessage, AIProvider, ProviderConnectionConfig } from "./providers/types.js";
+import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js";
 import { sessionStore } from "./state/SessionProvider.js";
-import { getCompactPrompt } from "./constants/compactPromts.js";
+import { compactSession } from "./helpers/compaction.js";
 
 export interface CommandResult {
     type: "success" | "error" | "info" | "exit";
@@ -21,7 +21,7 @@ export async function handleCommand(
     command: string,
     provider: AIProvider,
     model: string,
-    providerConfig: ProviderConnectionConfig | undefined,
+    providerConfig: ProviderConnectionConfig | undefined
 ): Promise<CommandResult> {
     if (command === "/exit") {
         return { type: "exit", message: "Goodbye!" };
@@ -51,81 +51,23 @@ export async function handleCommand(
     }
 
     if (command === "/compact") {
-        const session = sessionStore.getSnapshot();
-        if (!session?.messages.length || session.messages.length < 2) {
-            return { type: "error", message: "No messages to compact." };
+        const result = await compactSession({
+            provider,
+            model,
+            providerConfig,
+            keepRecentCount: 10
+        });
+
+        if (!result.success) {
+            return { type: "error", message: result.error || "Failed to compact conversation." };
         }
 
-        const messagesToCompact = session.messages.filter(
-            (m) => m.role !== "command"
-        );
-
-        if (messagesToCompact.length < 2) {
-            return { type: "error", message: "No conversation history to compact." };
-        }
-
-        const conversationText = messagesToCompact
-            .map((m) => `${m.role}: ${m.content}`)
-            .join("\n");
-
-        const prompt = await getCompactPrompt(conversationText);
-
-        try {
-            const stream = await provider.chat({
-                model: model,
-                messages: [
-                    {
-                        role: "user",
-                        content: prompt,
-                    },
-                ],
-                ...(providerConfig ? { config: providerConfig } : {}),
-            });
-
-            let fullResponse = "";
-            for await (const chunk of stream) {
-                if (chunk.content) {
-                    fullResponse += chunk.content;
-                }
-            }
-
-            if (!fullResponse.trim()) {
-                return { type: "error", message: "Failed to generate a compact summary: empty response from provider." };
-            }
-
-            // Find the original system message to keep it.
-            const systemMessage = session.messages.find((m) => m.role === "system") || session.messages[0];
-            if (!systemMessage) {
-                return { type: "error", message: "Failed to locate system message." };
-            }
-
-            // Create the new compacted summary system message.
-            const summaryMessage: ChatMessage = {
-                role: "tool",
-                content: `[CONVERSATION HISTORY COMPACTED]\nHere is a summary of the conversation history so far to help you continue:\n\n${fullResponse}`,
-                metadata: {
-                    time: new Date().toISOString(),
-                    model: model
-                }
-            };
-
-            const newMessages = [systemMessage, summaryMessage];
-
-            sessionStore.updateSession((prev) => ({
-                ...prev!,
-                messages: newMessages,
-                updatedAt: new Date().toISOString()
-            }));
-
-            return {
-                type: "success",
-                message: `Conversation history compacted successfully.`
-            };
-
-        } catch (error: any) {
-            return { type: "error", message: `Failed to compact conversation: ${error.message}` };
-        }
+        return {
+            type: "success",
+            message: result.message || `Conversation history compacted successfully.`
+        };
     }
 
     return { type: "error", message: `Unknown command: ${command}. Type /help for available commands.` };
 }
+

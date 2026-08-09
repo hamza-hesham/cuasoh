@@ -1,9 +1,62 @@
 import path from "path";
+import { useState } from "react";
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import WaveText from "./ui/WaveText.js";
 import { DiffViewer } from "./ui/DiffViewer.js";
 import { useSession } from "../state/SessionProvider.js";
+
+export function CompactionMessage({ summary, timestamp, model, compactedCount }: {
+    summary: string;
+    timestamp: string;
+    model?: string;
+    compactedCount: number;
+}) {
+    const [expanded, setExpanded] = useState(false);
+    const timeString = timestamp
+        ? new Date(timestamp).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" })
+        : "";
+
+    const summaryLines = summary.split("\n");
+    const previewLineCount = 5;
+    const needsTruncation = summaryLines.length > previewLineCount;
+    const displayedSummary = expanded
+        ? summary
+        : summaryLines.slice(0, previewLineCount).join("\n") + (needsTruncation ? "\n..." : "");
+
+    return (
+        <Box flexDirection="column" marginBottom={1}>
+            <Box flexDirection="row" gap={1} justifyContent="center">
+                <Text color="gray">{"─".repeat(3)}</Text>
+                <Text color="magenta" bold>⟐ Conversation Compacted</Text>
+                <Text color="gray">{"─".repeat(3)}</Text>
+            </Box>
+            <Box flexDirection="row" gap={1} justifyContent="center">
+                <Text color="blackBright">{compactedCount} messages summarized</Text>
+                {model && <Text color="blackBright">· {model}</Text>}
+                {timeString && <Text color="blackBright">· {timeString}</Text>}
+            </Box>
+            <Box
+                flexDirection="column"
+                paddingX={1}
+                marginTop={1}
+                borderLeft
+                borderTop={false}
+                borderBottom={false}
+                borderRight={false}
+                borderColor="magenta"
+                borderStyle="bold"
+            >
+                <Text color="gray" wrap="wrap">{displayedSummary}</Text>
+                {needsTruncation && (
+                    <Text color="blackBright" italic>
+                        {expanded ? "(collapse with /compact-info)" : `(${summaryLines.length - previewLineCount} more lines)`}
+                    </Text>
+                )}
+            </Box>
+        </Box>
+    );
+}
 
 export function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
     const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";

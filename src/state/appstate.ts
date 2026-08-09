@@ -27,6 +27,7 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         updatedAt: new Date().toISOString(),
         messages: [SystemMessage],
         tasks: [],
+        flags: [],
         agentMode: "plan",
         rootPath: sessionRootPath,
         tokensIn: 0,
