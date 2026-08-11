@@ -43,7 +43,7 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                 if (configured) {
                     fetchModels(provider.name, undefined, undefined);
                 } else if (provider.name === 'ollama') {
-                    fetchModels(provider.name, undefined, undefined);
+                    setStep('baseUrl');
                 } else if (provider.name === 'openai') {
                     setStep('providerName');
                 } else {
@@ -158,9 +158,12 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
     }, [customModelsInput]);
 
     const handleBaseUrlSubmit = useCallback(() => {
-        setBaseUrl(baseUrl.trim() || 'https://api.openai.com/v1');
-        if (apiKey.trim()) {
-            fetchModels(selectedProvider, apiKey.trim(), baseUrl.trim() || 'https://api.openai.com/v1');
+        const defaultUrl = selectedProvider === 'ollama' ? 'http://localhost:11434' : 'https://api.openai.com/v1';
+        setBaseUrl(baseUrl.trim() || defaultUrl);
+        if (selectedProvider === 'ollama') {
+            fetchModels(selectedProvider, undefined, baseUrl.trim() || defaultUrl);
+        } else if (apiKey.trim()) {
+            fetchModels(selectedProvider, apiKey.trim(), baseUrl.trim() || defaultUrl);
         } else {
             setStep('apiKey');
         }
@@ -205,11 +208,11 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                 {step === 'baseUrl' && (
                     <Box flexDirection="column">
                         <Text bold color="green">API Base URL (optional):</Text>
-                        <Text color="gray">For OpenAI compatible APIs (e.g., http://localhost:11434/v1)</Text>
+                        <Text color="gray">{selectedProvider === 'ollama' ? 'For custom Ollama host (e.g., http://localhost:11434)' : 'For OpenAI compatible APIs (e.g., http://localhost:11434/v1)'}</Text>
                         <Box>
                             <Text color="green" bold>{'> '}</Text>
                             <TextInput
-                                placeholder="https://api.openai.com/v1"
+                                placeholder={selectedProvider === 'ollama' ? "http://localhost:11434" : "https://api.openai.com/v1"}
                                 onChange={(value) => setBaseUrl(value)}
                                 onSubmit={handleBaseUrlSubmit}
                             />

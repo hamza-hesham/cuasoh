@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useRef, type ReactNode } from 'react';
-import type { ChatMessage } from '../providers/types.js';
+import type { ToolPreview } from '../tools/utils/getToolPreview.js';
 
 export interface AppStatus {
     isStreaming: boolean;
@@ -9,43 +9,52 @@ export interface AppStatus {
 export interface PendingConfirmation {
     toolName: string;
     args: Record<string, string>;
-    preview: Record<string, string>;
+    preview: ToolPreview;
 }
 
-export interface SubAgentState {
-    isRunning: boolean;
-    type: string;
-    messages: ChatMessage;
-}
+
 
 interface UIContextValue extends AppStatus {
+    activeView: "chat" | "tasks" | "subagents";
+    setActiveView: React.Dispatch<React.SetStateAction<"chat" | "tasks" | "subagents">>;
     setStatus: (status: string) => void;
     setIsStreaming: (isStreaming: boolean) => void;
+    isToolDetailsExpanded: boolean;
+    setIsToolDetailsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
     pendingConfirmation: PendingConfirmation | null;
     requestToolConfirmation: (
         toolName: string,
         args: Record<string, string>,
-        preview: Record<string, string>
+        preview: ToolPreview
     ) => Promise<boolean>;
     resolveConfirmation: (approved: boolean) => void;
-    subAgent: SubAgentState | null;
-    setSubAgent: (state: SubAgentState) => void;
+
 }
 
 const UIContext = createContext<UIContextValue | undefined>(undefined);
 
+export let setGlobalStatus: (status: string) => void = () => {};
+export let setGlobalIsStreaming: (is: boolean) => void = () => {};
+
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);
+    const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents">('chat');
+    const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
-    const [subAgent, setSubAgent] = useState<SubAgentState | null>(null)
+
+    React.useEffect(() => {
+        setGlobalStatus = setStatus;
+        setGlobalIsStreaming = setIsStreaming;
+    }, []);
+
     // Ref to store the resolve function from the Promise
     const resolveRef = useRef<((approved: boolean) => void) | null>(null);
 
     const requestToolConfirmation = (
         toolName: string,
         args: Record<string, string>,
-        preview: Record<string, string>
+        preview: ToolPreview
     ): Promise<boolean> => {
         return new Promise((resolve) => {
             // Store resolve function so we can call it later
@@ -73,15 +82,18 @@ export function UIProvider({ children }: { children: ReactNode }) {
     return (
         <UIContext.Provider
             value={{
+                activeView,
+                setActiveView,
                 status,
                 isStreaming,
                 setStatus,
                 setIsStreaming,
+                isToolDetailsExpanded,
+                setIsToolDetailsExpanded,
                 pendingConfirmation,
                 requestToolConfirmation,
                 resolveConfirmation,
-                subAgent,
-                setSubAgent
+
             }}
         >
             {children}

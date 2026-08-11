@@ -1,27 +1,38 @@
 import { Box, Text } from 'ink';
-import { TextInput } from '@inkjs/ui';
+import TextInput from 'ink-text-input';
 import { useSession } from '../state/SessionProvider.js';
 
 interface InputBarProps {
+    value: string;
     onSubmit: (value: string) => void;
     onChange: (value: string) => void;
-    resetKey: number;
-    defaultValue: string;
     placeholder?: string;
 }
 
-export function InputBar({ onSubmit, onChange, resetKey, placeholder, defaultValue }: InputBarProps) {
+export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarProps) {
     const { session } = useSession();
     return (
-        <Box borderStyle="round" borderColor={session?.agentMode === "plan" ? "yellow" : "cyan"} width="100%" padding={1}>
+        <Box
+            flexShrink={0}
+            flexDirection="row"
+            backgroundColor="#1e1e1e"
+            borderStyle="single"
+            borderLeft={false}
+            borderRight={false}
+            borderColor={session?.agentMode === "plan" ? "yellow" : "cyan"}
+            width="100%"
+            paddingX={1}
+            alignItems='center'
+        >
             <Text color="green" bold>{'> '}</Text>
-            <TextInput
-                key={resetKey}
-                onSubmit={onSubmit}
-                onChange={onChange}
-                defaultValue={defaultValue}
-                placeholder={placeholder || "Type a message or /help..."}
-            />
+            <Box flexGrow={1}>
+                <TextInput
+                    value={value}
+                    onChange={onChange}
+                    onSubmit={onSubmit}
+                    placeholder={placeholder ?? "Type a message or /help..."}
+                />
+            </Box>
         </Box>
     );
 }

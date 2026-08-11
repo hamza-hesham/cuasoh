@@ -1,4 +1,5 @@
 import { Ollama } from "ollama";
+import type { Config as OllamaConfig } from "ollama";
 import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
 
 function mapTools(tools?: ToolDefinition[]) {
@@ -13,6 +14,23 @@ function mapTools(tools?: ToolDefinition[]) {
     }));
 }
 
+function createOllamaConfig(config?: ProviderConnectionConfig): Partial<OllamaConfig> {
+    const ollamaConfig: Partial<OllamaConfig> = {};
+
+    if (config?.baseUrl) {
+        ollamaConfig.host = config.baseUrl;
+    }
+
+    const apiKey = config?.apiKey || process.env.OLLAMA_API_KEY;
+    if (apiKey) {
+        ollamaConfig.headers = {
+            Authorization: `Bearer ${apiKey}`,
+        };
+    }
+
+    return ollamaConfig;
+}
+
 export class OllamaProvider implements AIProvider {
     name = "ollama";
     displayName = "Ollama";
@@ -21,8 +39,8 @@ export class OllamaProvider implements AIProvider {
         return true;
     }
 
-    async listModels(_config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
-        const ollama = new Ollama();
+    async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+        const ollama = new Ollama(createOllamaConfig(config));
         const res = await ollama.list();
         return res.models.map((m: any) => ({
             name: m.name,
@@ -30,19 +48,55 @@ export class OllamaProvider implements AIProvider {
         }));
     }
 
+    async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
+        const ollama = new Ollama(createOllamaConfig(config));
+        const res = await ollama.show({ model }) as any;
+
+        let contextLength: number | undefined = undefined;
+        if (res.model_info) {
+            const ctxKey = Object.keys(res.model_info).find(k => k.endsWith('.context_length'));
+            if (ctxKey) {
+                contextLength = res.model_info[ctxKey];
+            }
+        }
+
+        return {
+            name: res.model_info?.name || model,
+            contextLength: contextLength,
+        };
+    }
+
     async *chat(options: {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
+        signal?: AbortSignal;
+        thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk> {
-        const ollama = new Ollama();
+        const ollama = new Ollama(createOllamaConfig(options.config));
         const mappedTools = mapTools(options.tools);
+
+        let numCtx = 4096;
+        try {
+            const info = await this.getModelInfo(options.model, options.config);
+            if (info.contextLength) {
+                numCtx = info.contextLength;
+            }
+        } catch (e) {
+            // Ignore
+        }
+
         const chatOptions: any = {
             model: options.model,
             messages: options.messages.filter(m => m.role !== "command").map(m => ({ role: m.role, content: m.content, tool_calls: m.tool_calls })),
             stream: true,
-
+            // thinking: true,
+            options: {
+                num_ctx: numCtx,
+                num_predict: options.maxTokens ?? 16384
+            }
         };
         if (mappedTools) {
             chatOptions.tools = mappedTools;
@@ -51,6 +105,9 @@ export class OllamaProvider implements AIProvider {
 
         for await (const part of response) {
             const chunk: ChatChunk = {};
+            if (part.message.thinking) {
+                chunk.thinking = part.message.thinking;
+            }
             if (part.message.content) {
                 chunk.content = part.message.content;
             }
@@ -64,7 +121,7 @@ export class OllamaProvider implements AIProvider {
                     total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
                 };
             }
-            if (chunk.content || chunk.tool_calls || chunk.usage) {
+            if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage) {
                 yield chunk;
             }
         }

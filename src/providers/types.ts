@@ -1,4 +1,6 @@
 export interface ToolCall {
+    id?: string;
+    type?: string;
     function: { name: string; arguments: any };
 }
 
@@ -6,6 +8,8 @@ export interface ChatMessage {
     role: "system" | "user" | "assistant" | "tool" | "command";
     content: string;
     tool_calls?: ToolCall[];
+    tool_call_id?: string;
+    thinking?: string
     metadata?: {
         time?: string;
         model?: string;
@@ -21,7 +25,7 @@ export interface ToolDefinition {
         description: string;
         parameters: {
             type: "object";
-            properties: Record<string, { type: string; description: string }>;
+            properties: Record<string, any>;
             required?: string[];
         };
     };
@@ -30,6 +34,7 @@ export interface ToolDefinition {
 export interface ChatChunk {
     content?: string;
     tool_calls?: ToolCall[];
+    thinking?: string;
     usage?: {
         prompt_tokens: number;
         completion_tokens: number;
@@ -44,6 +49,7 @@ export interface ChatStreamResponse {
 export interface ModelInfo {
     name: string;
     displayName?: string;
+    contextLength?: number | undefined;
 }
 
 export interface ProviderConnectionConfig {
@@ -57,11 +63,14 @@ export interface AIProvider {
     displayName: string;
     isConfigured(config?: ProviderConnectionConfig): boolean;
     listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]>;
+    getModelInfo?(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo>;
     chat(options: {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
+        thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk>;
 }
