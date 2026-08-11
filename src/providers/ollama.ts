@@ -71,6 +71,9 @@ export class OllamaProvider implements AIProvider {
         messages: ChatMessage[];
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
+        signal?: AbortSignal;
+        thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk> {
         const ollama = new Ollama(createOllamaConfig(options.config));
         const mappedTools = mapTools(options.tools);
@@ -92,7 +95,7 @@ export class OllamaProvider implements AIProvider {
             // thinking: true,
             options: {
                 num_ctx: numCtx,
-                num_predict: 16384
+                num_predict: options.maxTokens ?? 16384
             }
         };
         if (mappedTools) {

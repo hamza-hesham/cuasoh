@@ -123,19 +123,27 @@ export class OpenAIProvider implements AIProvider {
         messages: ChatMessage[];
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
+        signal?: AbortSignal;
+        thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk> {
         const apiKey = options.config?.apiKey || process.env.OPENAI_API_KEY || "";
         const baseUrl = options.config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
         const client = new OpenAI({ apiKey, baseURL: baseUrl });
 
-        const stream = await client.chat.completions.create({
+        const requestParams: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
             model: options.model,
             messages: mapMessages(options.messages),
             tools: mapTools(options.tools),
             stream: true,
             // @ts-ignore
             stream_options: { include_usage: true },
-        });
+        };
+        if (options.maxTokens !== undefined) {
+            requestParams.max_tokens = options.maxTokens;
+        }
+
+        const stream = await client.chat.completions.create(requestParams);
 
         let currentToolCallIndex = -1;
         let currentToolCallId = "";

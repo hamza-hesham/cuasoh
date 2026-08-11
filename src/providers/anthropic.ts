@@ -86,6 +86,9 @@ export class AnthropicProvider implements AIProvider {
         messages: ChatMessage[];
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
+        signal?: AbortSignal;
+        thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk> {
         const apiKey = options.config?.apiKey || process.env.ANTHROPIC_API_KEY || "";
         const client = new Anthropic({ apiKey });
@@ -96,7 +99,7 @@ export class AnthropicProvider implements AIProvider {
             model: options.model,
             messages: mapMessages(options.messages),
             tools: mapTools(options.tools),
-            max_tokens: 4096,
+            max_tokens: options.maxTokens ?? 4096,
             stream: true,
         };
         if (systemMessage?.content) {

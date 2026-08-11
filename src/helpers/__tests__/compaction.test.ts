@@ -11,7 +11,7 @@ const mockGetSnapshot = vi.fn<() => Session | null>();
 const mockUpdateSession = vi.fn();
 vi.mock('../../state/SessionProvider.js', () => ({
     sessionStore: {
-        getSnapshot: (...args: any[]) => mockGetSnapshot(...args),
+        getSnapshot: () => mockGetSnapshot(),
         updateSession: (...args: any[]) => mockUpdateSession(...args),
     },
 }));
@@ -671,7 +671,7 @@ describe('compactMessages', () => {
     });
 
     describe('provider error handling', () => {
-        it('returns error when provider throws', async () => {
+        it('falls back to heuristic summary when provider throws', async () => {
             const messages = buildConversation(20);
             mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
 
@@ -680,9 +680,8 @@ describe('compactMessages', () => {
                 model: 'test-model',
             });
 
-            expect(result.success).toBe(false);
-            expect(result.error).toContain('Provider error');
-            expect(result.error).toContain('Connection refused');
+            expect(result.success).toBe(true);
+            expect(result.summary).toContain('[SYSTEM NOTE: Older conversation history was truncated');
         });
 
         it('returns error when provider returns empty response', async () => {
@@ -1100,5 +1099,32 @@ describe('integration: full compaction pipeline', () => {
         // tokenCount = (28000 - 15000) + 200 = 13200
         expect(result.tokenCount).toBe(13200);
         expect(result.tokenCount!).toBeGreaterThanOrEqual(COMPACTION_BUDGET);
+    });
+
+    it('passes maxTokens to provider.chat if provided in options', async () => {
+        const messages = buildConversation(20);
+        mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
+
+        let receivedChatOptions: any = null;
+        const provider: AIProvider = {
+            name: 'test-provider',
+            displayName: 'Test',
+            isConfigured: () => true,
+            listModels: async () => [],
+            async *chat(options) {
+                receivedChatOptions = options;
+                yield { content: 'summary content', usage: { prompt_tokens: 0, completion_tokens: 50, total_tokens: 50 } };
+            },
+        };
+
+        const result = await compactMessages(messages, [], {
+            provider,
+            model: 'test-model',
+            maxTokens: 2048,
+        });
+
+        expect(result.success).toBe(true);
+        expect(receivedChatOptions).not.toBeNull();
+        expect(receivedChatOptions.maxTokens).toBe(2048);
     });
 });

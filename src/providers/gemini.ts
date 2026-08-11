@@ -88,6 +88,9 @@ export class GeminiProvider implements AIProvider {
         messages: ChatMessage[];
         tools?: ToolDefinition[];
         config?: ProviderConnectionConfig;
+        signal?: AbortSignal;
+        thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk> {
         const apiKey = options.config?.apiKey || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || "";
         const ai = new GoogleGenAI({ apiKey });
@@ -96,6 +99,9 @@ export class GeminiProvider implements AIProvider {
         const config: any = {};
         if (options.tools && options.tools.length > 0) {
             config.tools = mapTools(options.tools);
+        }
+        if (options.maxTokens !== undefined) {
+            config.maxOutputTokens = options.maxTokens;
         }
 
         const stream = await ai.models.generateContentStream({

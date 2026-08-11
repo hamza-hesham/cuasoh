@@ -1,5 +1,6 @@
 export interface ToolCall {
     id?: string;
+    type?: string;
     function: { name: string; arguments: any };
 }
 
@@ -70,5 +71,6 @@ export interface AIProvider {
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
+        maxTokens?: number;
     }): AsyncIterable<ChatChunk>;
 }
