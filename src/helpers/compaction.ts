@@ -476,7 +476,7 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
     } finally {
         isCompacting = false;
 
-        if (trigger === "user") { 
+        if (trigger !== "system") { 
             setGlobalIsStreaming(false);
             setGlobalStatus('Ready');
         }
