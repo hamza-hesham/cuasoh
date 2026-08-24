@@ -953,7 +953,7 @@ describe('prepareEffectiveMessages', () => {
         const result = await prepareEffectiveMessages({
             history: messages,
             flags: [],
-            usageRatio: 0.10, // above threshold
+            usageRatio: 0.85, // above threshold
             provider: fakeProvider('Auto summary'),
             model: 'test-model',
         });
@@ -984,7 +984,7 @@ describe('prepareEffectiveMessages', () => {
         const result = await prepareEffectiveMessages({
             history: messages,
             flags: [],
-            usageRatio: 0.10,
+            usageRatio: 0.85,
             provider: fakeProvider('Summary for effective'),
             model: 'test-model',
         });

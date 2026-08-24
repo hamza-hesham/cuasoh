@@ -6,7 +6,7 @@ export const COMPACTION_BUDGET = 10_000;
 /**
  * Context Usage Ratio Threshold to Trigger Compaction
  */
-export const COMPACTION_THRESHOLD = 0.08;
+export const COMPACTION_THRESHOLD = 0.8;
 
 /**
  * Maximum Length of the compaction summary
