@@ -10,7 +10,16 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         content: await getSystemPrompt(sessionId, sessionRootPath),
     }
     const config = await loadConfig()
-    const provider = getProvider(config.activeProvider!)
+    let providerName = config.activeProvider!
+    try {
+        getProvider(providerName)
+    } catch {
+        // Config points at an unknown/deleted provider — fall back instead of crashing.
+        providerName = Object.keys(config.providers ?? {}).find(n => {
+            try { getProvider(n); return true; } catch { return false; }
+        }) ?? 'ollama'
+    }
+    const provider = getProvider(providerName)
     let contextLength = 4096;
     if (provider.getModelInfo) {
         try {

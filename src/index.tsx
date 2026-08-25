@@ -10,7 +10,7 @@ import { App } from './components/App.js';
 import { SessionProvider } from "./state/SessionProvider.js"
 import { UIProvider } from "./state/UIProvider.js"
 import { OpenAIProvider } from './providers/openai.js';
-import { listProviders, registerProvider } from './providers/registry.js';
+import { listProviders, registerProvider, getProvider } from './providers/registry.js';
 
 const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
 
@@ -28,7 +28,7 @@ function Root() {
     const [loading, setLoading] = React.useState(true);
 
     React.useEffect(() => {
-        loadConfig().then((c) => {
+        loadConfig().then(async (c) => {
             if (c?.providers) {
                 const knownProviders = new Set(listProviders().map(p => p.name));
                 for (const providerName of Object.keys(c.providers)) {
@@ -38,6 +38,20 @@ function Root() {
                         newProvider.displayName = providerName;
                         registerProvider(providerName, newProvider);
                     }
+                }
+            }
+            // Self-heal: config pointing at an unknown/deleted provider would
+            // crash every consumer of getProvider() at startup.
+            if (c?.activeProvider) {
+                try {
+                    getProvider(c.activeProvider);
+                } catch {
+                    const candidates = Object.keys(c.providers ?? {}).filter(n => {
+                        try { getProvider(n); return true; } catch { return false; }
+                    });
+                    c.activeProvider = candidates[0] ?? 'ollama';
+                    c.model = '';
+                    await saveConfig(c);
                 }
             }
             setConfig(c);
