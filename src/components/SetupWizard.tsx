@@ -1,9 +1,11 @@
-import React, { useState, useCallback, useRef } from 'react';
-import { Box, Text, useInput } from 'ink';
+import React, { useState, useCallback } from 'react';
+import { Box, Text, useInput, useStdout } from 'ink';
 import { TextInput } from '@inkjs/ui';
 import { listProviders, isProviderConfigured, getProvider, registerProvider } from '../providers/registry.js';
 import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
+import { defaultBaseUrlFor, withProviderEntry } from '../helpers/providerSetup.js';
+
 interface SetupWizardProps {
     existingConfig?: AppConfig | null;
     onComplete: (config: AppConfig) => void;
@@ -18,16 +20,18 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
     const [apiKey, setApiKey] = useState('');
     const [baseUrl, setBaseUrl] = useState('');
     const [customModelsInput, setCustomModelsInput] = useState('');
-    const [selectedModel, setSelectedModel] = useState('');
     const [providers] = useState(listProviders());
     const [models, setModels] = useState<{ name: string; displayName?: string }[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [providerIndex, setProviderIndex] = useState(0);
     const [modelIndex, setModelIndex] = useState(0);
-    // removed scrollRef since we no longer use ScrollView
 
-    useInput((input, key) => {
+    const { stdout } = useStdout();
+    const termWidth = stdout.columns ?? 80;
+    const termHeight = stdout.rows ?? 24;
+
+    useInput((_input, key) => {
         if (step === 'provider') {
             if (key.upArrow && providerIndex > 0) {
                 setProviderIndex(providerIndex - 1);
@@ -62,27 +66,16 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
             if (key.return) {
                 const model = models[modelIndex];
                 if (!model) return;
-                setSelectedModel(model.name);
                 setStep('done');
-                const config: AppConfig = existingConfig ? { ...existingConfig } : {
-                    activeProvider: selectedProvider,
-                    model: model.name,
-                    providers: {}
-                };
+                const config = withProviderEntry(existingConfig, selectedProvider);
                 config.activeProvider = selectedProvider;
                 config.model = model.name;
-                if (!config.providers) config.providers = {};
-                config.providers[selectedProvider] = config.providers[selectedProvider] ?? {};
-
-                if (apiKey) {
-                    config.providers[selectedProvider].apiKey = apiKey;
-                }
-                if (baseUrl) {
-                    config.providers[selectedProvider].baseUrl = baseUrl;
-                }
-                if (customModelsInput) {
-                    config.providers[selectedProvider].customModels = customModelsInput;
-                }
+                config.providers[selectedProvider] = {
+                    ...config.providers[selectedProvider],
+                    ...(apiKey ? { apiKey } : {}),
+                    ...(baseUrl ? { baseUrl } : {}),
+                    ...(customModelsInput ? { customModels: customModelsInput } : {}),
+                };
                 onComplete(config);
             }
         }
@@ -132,7 +125,7 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
         newProvider.name = customName;
         newProvider.displayName = providerNameInput.trim();
         registerProvider(customName, newProvider);
-        
+
         setError('');
         setStep('baseUrl');
     }, [providerNameInput]);
@@ -158,7 +151,7 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
     }, [customModelsInput]);
 
     const handleBaseUrlSubmit = useCallback(() => {
-        const defaultUrl = selectedProvider === 'ollama' ? 'http://localhost:11434' : 'https://api.openai.com/v1';
+        const defaultUrl = defaultBaseUrlFor(selectedProvider);
         setBaseUrl(baseUrl.trim() || defaultUrl);
         if (selectedProvider === 'ollama') {
             fetchModels(selectedProvider, undefined, baseUrl.trim() || defaultUrl);
@@ -212,7 +205,7 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                         <Box>
                             <Text color="green" bold>{'> '}</Text>
                             <TextInput
-                                placeholder={selectedProvider === 'ollama' ? "http://localhost:11434" : "https://api.openai.com/v1"}
+                                placeholder={defaultBaseUrlFor(selectedProvider)}
                                 onChange={(value) => setBaseUrl(value)}
                                 onSubmit={handleBaseUrlSubmit}
                             />
@@ -259,7 +252,12 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                         <Text bold color="green">Select a model:</Text>
                         <Box flexDirection="column" paddingY={1}>
                             {models.length > 0 && (() => {
-                                const visibleCount = 12;
+                                const visibleCount = Math.max(5, termHeight - 12);
+                                const maxModelWidth = Math.max(16, termWidth - 14);
+                                const modelLabel = (m: { name: string; displayName?: string }) => {
+                                    const s = m.displayName || m.name;
+                                    return s.length > maxModelWidth ? s.slice(0, maxModelWidth - 1) + '…' : s;
+                                };
                                 let startIndex = 0;
                                 if (models.length > visibleCount) {
                                     startIndex = modelIndex - Math.floor(visibleCount / 2);
@@ -270,8 +268,8 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                                 return visibleModels.map((m, idx) => {
                                     const actualIndex = startIndex + idx;
                                     return (
-                                        <Text key={m.name} color={actualIndex === modelIndex ? 'green' : 'gray'} bold={actualIndex === modelIndex}>
-                                            {actualIndex === modelIndex ? '> ' : '  '}{m.displayName || m.name}
+                                        <Text key={`${actualIndex}-${m.name}`} color={actualIndex === modelIndex ? 'green' : 'gray'} bold={actualIndex === modelIndex}>
+                                            {actualIndex === modelIndex ? '> ' : '  '}{modelLabel(m)}
                                         </Text>
                                     );
                                 });
