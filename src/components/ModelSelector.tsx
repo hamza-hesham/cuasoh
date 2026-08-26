@@ -9,11 +9,12 @@ export interface Model {
 interface ModelSelectorProps {
     models: Model[];
     terminalHeight?: number;
+    terminalWidth?: number;
     onSelect: (model: Model) => void;
     onCancel: () => void;
 }
 
-export function ModelSelector({ models, terminalHeight, onSelect, onCancel }: ModelSelectorProps) {
+export function ModelSelector({ models, terminalHeight, terminalWidth, onSelect, onCancel }: ModelSelectorProps) {
     const [modelIndex, setModelIndex] = useState(0);
 
     useInput((_input, key) => {
@@ -53,9 +54,13 @@ export function ModelSelector({ models, terminalHeight, onSelect, onCancel }: Mo
                 ) : (
                     visibleModels.map((m, idx) => {
                         const actualIndex = startIndex + idx;
+                        // Box border (2) + paddingX (2) + "> " prefix (2)
+                        const maxNameWidth = Math.max(16, (terminalWidth || 80) - 8);
+                        const raw = m.displayName || m.name;
+                        const label = raw.length > maxNameWidth ? raw.slice(0, maxNameWidth - 1) + '…' : raw;
                         return (
-                            <Text key={m.name} color={actualIndex === modelIndex ? 'green' : 'gray'} bold={actualIndex === modelIndex}>
-                                {actualIndex === modelIndex ? '> ' : '  '}{m.displayName || m.name}
+                            <Text key={`${actualIndex}-${m.name}`} color={actualIndex === modelIndex ? 'green' : 'gray'} bold={actualIndex === modelIndex}>
+                                {actualIndex === modelIndex ? '> ' : '  '}{label}
                             </Text>
                         );
                     })
