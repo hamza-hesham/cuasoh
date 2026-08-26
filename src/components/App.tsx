@@ -12,6 +12,7 @@ import { CommandPanel } from './CommandPanel.js';
 import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { ProviderSelector } from './ProviderSelector.js';
+import { ProviderManager } from './ProviderManager.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
@@ -34,16 +35,18 @@ export function App({ initialConfig }: AppProps) {
     const abortRef = useRef(false);
     const { session, updateSession } = useSession();
 
-    const [provider, setProvider] = useState<AIProvider>(() => getProvider(initialConfig.activeProvider));
-    const [model, setModel] = useState(initialConfig.model);
+    const [config, setConfig] = useState<AppConfig>(initialConfig);
+
+    const [provider, setProvider] = useState<AIProvider>(() => getProvider(config.activeProvider));
+    const [model, setModel] = useState(config.model);
     const [connConfig, setConnConfig] = useState<ProviderConnectionConfig | undefined>(() => {
-        if (initialConfig.providers?.[initialConfig.activeProvider]) {
-            return initialConfig.providers?.[initialConfig.activeProvider];
+        if (config.providers?.[config.activeProvider]) {
+            return config.providers?.[config.activeProvider];
         }
-        if ((initialConfig as any).apiKey || (initialConfig as any).baseUrl) {
+        if ((config as any).apiKey || (config as any).baseUrl) {
             const cfg: ProviderConnectionConfig = {};
-            if ((initialConfig as any).apiKey) cfg.apiKey = (initialConfig as any).apiKey;
-            if ((initialConfig as any).baseUrl) cfg.baseUrl = (initialConfig as any).baseUrl;
+            if ((config as any).apiKey) cfg.apiKey = (config as any).apiKey;
+            if ((config as any).baseUrl) cfg.baseUrl = (config as any).baseUrl;
             return cfg;
         }
         return undefined;
@@ -52,6 +55,7 @@ export function App({ initialConfig }: AppProps) {
     const [showCommand, setShowCommand] = useState(false);
     const [showModelSelector, setShowModelSelector] = useState(false);
     const [showProviderSelector, setShowProviderSelector] = useState(false);
+    const [showProviderManager, setShowProviderManager] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
@@ -112,10 +116,13 @@ export function App({ initialConfig }: AppProps) {
                 setStatus('Fetching models...');
                 try {
                     const models = await provider.listModels(connConfig);
-                    if (models.length === 0) {
+                    // Duplicate ids break React keys and make rows vanish
+                    const seen = new Set<string>();
+                    const uniqueModels = models.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
+                    if (uniqueModels.length === 0) {
                         handleCommandResult("No models available.", 'command');
                     } else {
-                        setAvailableModels(models);
+                        setAvailableModels(uniqueModels);
                         setShowModelSelector(true);
                     }
                 } catch (error: any) {
@@ -130,6 +137,9 @@ export function App({ initialConfig }: AppProps) {
                 setStatus('Fetching providers...');
                 try {
                     const { listProviders } = await import('../providers/registry.js');
+                    // Filter out the generic `openai` entry: it's a placeholder used by the setup wizard to clone
+                    // into a named custom provider. Surfacing it here would be confusing — the real "add new" flow
+                    // lives inside the /providers manager (hotkey `n`).
                     const providers = listProviders().filter(p => p.name !== 'openai');
                     setAvailableProviders(providers);
                     setShowProviderSelector(true);
@@ -138,6 +148,11 @@ export function App({ initialConfig }: AppProps) {
                 } finally {
                     setStatus('Ready');
                 }
+                return;
+            }
+
+            if (trimmed === '/providers') {
+                setShowProviderManager(true);
                 return;
             }
 
@@ -304,10 +319,30 @@ export function App({ initialConfig }: AppProps) {
                             setValue('');
                         }}
                     />
+                ) : showProviderManager ? (
+                    <ProviderManager
+                        activeProvider={provider.name}
+                        activeModel={model}
+                        initialConfig={config}
+                        onConfigChange={(newConfig) => {
+                            setConfig(newConfig);
+                            try {
+                                setProvider(getProvider(newConfig.activeProvider));
+                            } catch {
+                                // Active provider unknown to the registry — keep the current one.
+                            }
+                            setModel(newConfig.model);
+                            setConnConfig(newConfig.providers?.[newConfig.activeProvider]);
+                        }}
+                        onClose={() => setShowProviderManager(false)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
                 ) : showModelSelector ? (
                     <ModelSelector
                         models={availableModels}
                         terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
                         onSelect={async (selected) => {
                             setModel(selected.name);
                             setShowModelSelector(false);

@@ -35,3 +35,11 @@ export function isProviderConfigured(name: string, config?: ProviderConnectionCo
     if (!provider) return false;
     return provider.isConfigured(config);
 }
+
+export function unregisterProvider(name: string): boolean {
+    if (providerRegistry[name]) {
+        delete providerRegistry[name];
+        return true;
+    }
+    return false;
+}

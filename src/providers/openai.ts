@@ -57,7 +57,7 @@ function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompl
 
 export class OpenAIProvider implements AIProvider {
     name = "openai";
-    displayName = "Add another provider (OpenAI compatible)";
+    displayName = "OpenAI";
 
     isConfigured(config?: ProviderConnectionConfig): boolean {
         return !!(config?.apiKey || process.env.OPENAI_API_KEY);

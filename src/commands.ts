@@ -11,7 +11,7 @@ export const commands = [
     { name: "/exit", description: "Exit the application" },
     { name: "/model", description: "Set the active model" },
     { name: "/provider", description: "Switch active provider" },
-    { name: "/config", description: "Re-run setup wizard" },
+    { name: "/providers", description: "Open provider manager (view/edit all providers)" },
     { name: "/auto", description: "Toggle auto accept edits" },
     { name: "/clear", description: "Clears the current session" },
     { name: "/compact", description: "Summarize and compress conversation history" },
@@ -23,14 +23,6 @@ export async function handleCommand(
     model: string,
     providerConfig: ProviderConnectionConfig | undefined
 ): Promise<CommandResult> {
-    if (command === "/exit") {
-        return { type: "exit", message: "Goodbye!" };
-    }
-
-
-    if (command === "/config") {
-        return { type: "info", message: "Use the /config command from the main menu to re-run setup." };
-    }
     if (command === "/auto") {
         const current = sessionStore.getSnapshot();
         sessionStore.updateSession(
@@ -70,4 +62,3 @@ export async function handleCommand(
 
     return { type: "error", message: `Unknown command: ${command}. Type /help for available commands.` };
 }
-
