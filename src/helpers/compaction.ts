@@ -73,7 +73,7 @@ export function formatMessagesForCompaction(messages: ChatMessage[]): string {
 
 export function buildEffectiveMessages(messages: ChatMessage[], flags: SessionFlag[]): ChatMessage[] {
     const latestCompaction = [...flags].reverse().find(f => f.subtype === "compaction") as CompactionFlag | undefined;
-    if (!latestCompaction) return messages;
+    if (!latestCompaction) return [...messages];
 
     const systemMessage = messages.find(m => m.role === "system");
 
