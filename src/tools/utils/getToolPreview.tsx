@@ -106,9 +106,24 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                     render: renderDefault(`Subagent ID: ${args.id || ''}`, "")
                 };
 
-            case 'run_command':
+            case 'execute_shell':
                 return {
-                    title: `Running command: ${args.command}`,
+                    title: `Running shell: ${args.command || ''}`,
+                    render: renderDefault("", "bash")
+                };
+            case 'check_shell':
+                return {
+                    title: `Checking shell task: ${args.task_id || ''}`,
+                    render: renderDefault("", "")
+                };
+            case 'kill_shell':
+                return {
+                    title: `Killing shell task: ${args.task_id || ''}`,
+                    render: renderDefault("", "")
+                };
+            case 'list_shell':
+                return {
+                    title: 'Listing shell tasks',
                     render: renderDefault("", "")
                 };
             default:

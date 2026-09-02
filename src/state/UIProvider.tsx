@@ -15,8 +15,8 @@ export interface PendingConfirmation {
 
 
 interface UIContextValue extends AppStatus {
-    activeView: "chat" | "tasks" | "subagents";
-    setActiveView: React.Dispatch<React.SetStateAction<"chat" | "tasks" | "subagents">>;
+    activeView: "chat" | "tasks" | "subagents" | "shell";
+    setActiveView: React.Dispatch<React.SetStateAction<"chat" | "tasks" | "subagents" | "shell">>;
     setStatus: (status: string) => void;
     setIsStreaming: (isStreaming: boolean) => void;
     isToolDetailsExpanded: boolean;
@@ -39,7 +39,7 @@ export let setGlobalIsStreaming: (is: boolean) => void = () => {};
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);
-    const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents">('chat');
+    const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents" | "shell">('chat');
     const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
 

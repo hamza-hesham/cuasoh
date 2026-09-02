@@ -1,4 +1,4 @@
-import { runCommand } from "./cmd-tools.js";
+import { getShellToolHandlers, getAllShellToolDefinitions } from "./shell/index.js";
 import {
   fileToolHandlers,
   getAllFileToolDefinitions,
@@ -30,23 +30,6 @@ export type ToolContext = {}
 
 
 export const tools: ToolDefinition[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'run_command',
-      description: "Runs a shell command on the user's machine and returns the standard output and standard error. Use this to execute terminal commands as requested. Do NOT use interactive commands or anything that requires user input.",
-      parameters: {
-        type: 'object',
-        properties: {
-          command: {
-            type: 'string',
-            description: 'The terminal command to execute'
-          }
-        },
-        required: ['command']
-      }
-    }
-  },
   {
     type: 'function',
     function: {
@@ -157,7 +140,10 @@ const TOOL_RISK = {
   create_directory: "medium",
   delete_file: "high",
   file_exists: "none",
-  run_command: "high",
+  execute_shell: "high",
+  check_shell: "none",
+  kill_shell: "high",
+  list_shell: "none",
   create_task: "none",
   update_task: "none",
   get_tasks: "none",
@@ -184,7 +170,7 @@ type ToolHandler = (args: Record<string, any>, ctx: ToolContext) => Promise<stri
 const handlers = new Map<string, ToolHandler>([
   ...Object.entries(fileToolHandlers),
   ...Object.entries(getSubagentToolHandlers(getTools)),
-  ["run_command", ({ command }) => runCommand(command!)],
+  ...Object.entries(getShellToolHandlers()),
   ["create_task", ({ name, description }) => createTask(name!, description!)],
   ["update_task", async ({ id, updates }) => (await updateTask(id!, typeof updates === 'string' ? JSON.parse(updates) : updates)) ?? "Task not found"],
   ["get_tasks", () => getTasks()!],
@@ -217,5 +203,6 @@ export async function dispatchTool(
 export async function getTools(): Promise<ToolDefinition[]> {
   const fileTools = await getAllFileToolDefinitions();
   const subagentTools = await getAllSubagentToolDefinitions();
-  return [...tools, ...fileTools, ...subagentTools];
+  const shellTools = await getAllShellToolDefinitions();
+  return [...tools, ...fileTools, ...subagentTools, ...shellTools];
 }

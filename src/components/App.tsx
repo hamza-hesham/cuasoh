@@ -20,6 +20,7 @@ import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
 import { TasksView } from './TasksView.js';
 import { SubAgentsView } from './SubAgentsView.js';
+import { ShellTasksView } from './ShellTasksView.js';
 
 interface AppProps {
     initialConfig: AppConfig;
@@ -185,6 +186,11 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
+            if (insertedText === 's' && Date.now() - keyboardState.lastCtrlSTime < 50) {
+                // Synchronously ignore the update to prevent the text from ever rendering
+                return;
+            }
+
             const isPaste = insertedText.length > 15 || insertedText.includes('\n') || insertedText.includes('\r');
             const isContinuation = Date.now() - lastPasteTimeRef.current < 200 && lastPasteTokenIdRef.current !== 0;
 
@@ -345,6 +351,8 @@ export function App({ initialConfig }: AppProps) {
                             <TasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
                         ) : activeView === 'subagents' ? (
                             <SubAgentsView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
+                        ) : activeView === 'shell' ? (
+                            <ShellTasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
                         ) : (
                             <>
                                 <StatusBar />

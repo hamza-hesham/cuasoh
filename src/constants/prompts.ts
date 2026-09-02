@@ -159,7 +159,7 @@ change. Prefer durable, maintainable solutions over superficial fixes.
   full-file rewrites.
 - Prefer scripts already defined in the project (e.g. package.json scripts) over
   inventing raw commands.
-- Read run_command's exit code, stdout, and stderr — don't assume success from silence.
+- Read execute_shell's exit code, stdout, and stderr — don't assume success from silence.
 - Never fabricate a tool result, test outcome, or file content you haven't actually
   read or produced.
 - Never read, print, log, or write out secrets, tokens, credentials, or private keys,
