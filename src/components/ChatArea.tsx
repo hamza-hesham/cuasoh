@@ -65,10 +65,10 @@ export const ChatArea = React.memo(function ChatArea({ messages, streamingMessag
             });
         }
 
-        // Add visible messages (from compaction point onward), skipping system messages
+        // Add visible messages (from compaction point onward), skipping non-displayable messages
         for (let i = startIndex; i < allMessages.length; i++) {
             const msg = allMessages[i]!;
-            if (msg.role === 'system') continue;
+            if (msg.role === 'system' || msg.role === 'tool') continue;
             items.push({ kind: 'message', msg, originalIndex: i });
         }
 
@@ -86,7 +86,7 @@ export const ChatArea = React.memo(function ChatArea({ messages, streamingMessag
                             if (item.kind === 'compaction') {
                                 return (
                                     <CompactionMessage
-                                        key={`compaction-${item.flag.timestamp}`}
+                                        key={`compaction-${item.flag.timestamp || item.flag.messageIndex}`}
                                         summary={item.flag.summary}
                                         timestamp={item.flag.timestamp}
                                         compactedCount={item.compactedCount}
@@ -96,28 +96,52 @@ export const ChatArea = React.memo(function ChatArea({ messages, streamingMessag
                             }
 
                             const msg = item.msg;
-                            const key = `${msg.role}-${item.originalIndex}-${msg.content.slice(0, 20)}`;
+                            const key = `${msg.role}-${item.originalIndex}`;
 
                             if (msg.role === 'user') {
-                                return <UserMessage key={key} content={msg.content} metadata={msg.metadata} />;
+                                return <UserMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
                             }
-                            if (msg.role === 'assistant' && msg.tool_calls) {
+                            if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
                                 return (
                                     <Box key={key} flexDirection="column">
-                                        {(msg.thinking || msg.content) ? <AssistantMessage content={msg.content} metadata={msg.metadata} thinking={msg.thinking} isStreaming={isStreaming && i === displayItems.length - 1} /> : null}
+                                        {(msg.thinking || msg.content) ? (
+                                            <AssistantMessage
+                                                key={`${key}-content`}
+                                                content={msg.content || ''}
+                                                metadata={msg.metadata}
+                                                thinking={msg.thinking}
+                                                isStreaming={isStreaming && i === displayItems.length - 1}
+                                            />
+                                        ) : null}
                                         {msg.tool_calls.map((toolCall, toolIndex) => {
-                                            const toolName = toolCall.function.name;
-                                            const args = toolCall.function.arguments;
-                                            return <ToolMessage key={`${key}-${toolIndex}`} toolName={toolName!} args={args as Record<string, string>} isExpanded={isToolDetailsExpanded} />;
+                                            const toolName = toolCall.function?.name || '';
+                                            const args = toolCall.function?.arguments;
+                                            const toolKey = toolCall.id ? `${key}-tool-${toolCall.id}` : `${key}-tool-${toolIndex}`;
+                                            return (
+                                                <ToolMessage
+                                                    key={toolKey}
+                                                    toolName={toolName}
+                                                    args={args as Record<string, string>}
+                                                    isExpanded={isToolDetailsExpanded}
+                                                />
+                                            );
                                         })}
                                     </Box>
                                 );
                             }
                             if (msg.role === 'assistant') {
-                                return <AssistantMessage key={key} content={msg.content} metadata={msg.metadata} thinking={msg.thinking} isStreaming={isStreaming && i === displayItems.length - 1} />;
+                                return (
+                                    <AssistantMessage
+                                        key={key}
+                                        content={msg.content || ''}
+                                        metadata={msg.metadata}
+                                        thinking={msg.thinking}
+                                        isStreaming={isStreaming && i === displayItems.length - 1}
+                                    />
+                                );
                             }
                             if (msg.role === 'command') {
-                                return <CommandMessage key={key} content={msg.content} metadata={msg.metadata} />;
+                                return <CommandMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
                             }
                             return null;
                         })}

@@ -9,7 +9,7 @@ interface DiffViewerProps {
     isExpanded?: boolean; // Whether to expand all lines or truncate at 50
 }
 
-export function DiffViewer({ diffs, ext, isExpanded = false }: DiffViewerProps) {
+export const DiffViewer = React.memo(function DiffViewer({ diffs, ext, isExpanded = false }: DiffViewerProps) {
     let parsedDiffs: any[] = [];
     try {
         parsedDiffs = typeof diffs === 'string' ? JSON.parse(diffs) : diffs;
@@ -157,4 +157,4 @@ export function DiffViewer({ diffs, ext, isExpanded = false }: DiffViewerProps) 
             )}
         </Box>
     );
-}
+});

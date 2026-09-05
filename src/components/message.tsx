@@ -1,12 +1,12 @@
 import path from "path";
-import { useState } from "react";
+import React, { useState } from "react";
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import WaveText from "./ui/WaveText.js";
 import { DiffViewer } from "./ui/DiffViewer.js";
 import { useSession } from "../state/SessionProvider.js";
 
-export function CompactionMessage({ summary, timestamp, model, compactedCount }: {
+export const CompactionMessage = React.memo(function CompactionMessage({ summary, timestamp, model, compactedCount }: {
     summary: string;
     timestamp: string;
     model?: string;
@@ -56,71 +56,123 @@ export function CompactionMessage({ summary, timestamp, model, compactedCount }:
             </Box>
         </Box>
     );
-}
+});
 
-export function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
-    const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
-    return (
-        <Box flexDirection="column" marginBottom={1}>
-            <Box flexDirection="row" gap={1}>
-                <Text color="blue" bold>You:</Text>
-                {timeString && <Text color="blackBright">{timeString}</Text>}
-            </Box>
-            <Text wrap="wrap">{content}</Text>
-        </Box>
-    );
-}
-
-export function AssistantMessage({ content, metadata, provider, thinking, isStreaming }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string; thinking?: string | undefined; isStreaming?: boolean }) {
-    const labelItems = [provider, metadata?.model].filter(Boolean);
-    if (metadata?.duration) {
-        labelItems.push(`${(metadata.duration / 1000).toFixed(1)}s`);
-    }
-    const label = labelItems.join(" · ");
-    const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
-
-    return (
-        <Box flexDirection="column" marginBottom={1}>
-            {thinking && (
-                <Box flexDirection="column" paddingX={1} borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" >
-                    <Text color="grey">{thinking}</Text>
+export const UserMessage = React.memo(
+    function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
+        const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
+        return (
+            <Box flexDirection="column" marginBottom={1}>
+                <Box flexDirection="row" gap={1}>
+                    <Text color="blue" bold>You:</Text>
+                    {timeString && <Text color="blackBright">{timeString}</Text>}
                 </Box>
-            )}
-
-            <Box paddingX={1} paddingY={1}>
-                <Markdown md={content} />
+                <Text wrap="wrap">{content}</Text>
             </Box>
+        );
+    },
+    (prevProps, nextProps) => {
+        return (
+            prevProps.content === nextProps.content &&
+            prevProps.metadata?.time === nextProps.metadata?.time &&
+            prevProps.metadata?.model === nextProps.metadata?.model &&
+            prevProps.metadata?.duration === nextProps.metadata?.duration
+        );
+    }
+);
 
-            <Box flexDirection="row" gap={1}>
-                <Text color="blackBright">{label}</Text>
-                <Text color="blackBright">{timeString}</Text>
+export const AssistantMessage = React.memo(
+    function AssistantMessage({ content, metadata, provider, thinking, isStreaming }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string; thinking?: string | undefined; isStreaming?: boolean }) {
+        const labelItems = [provider, metadata?.model].filter(Boolean);
+        if (metadata?.duration) {
+            labelItems.push(`${(metadata.duration / 1000).toFixed(1)}s`);
+        }
+        const label = labelItems.join(" · ");
+        const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
+
+        return (
+            <Box flexDirection="column" marginBottom={1}>
+                {thinking && (
+                    <Box flexDirection="column" paddingX={1} borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" >
+                        <Text color="grey">{thinking}</Text>
+                    </Box>
+                )}
+
+                <Box paddingX={1} paddingY={1}>
+                    <Markdown md={content} />
+                </Box>
+
+                <Box flexDirection="row" gap={1}>
+                    <Text color="blackBright">{label}</Text>
+                    <Text color="blackBright">{timeString}</Text>
+                </Box>
             </Box>
-        </Box>
-    );
-}
+        );
+    },
+    (prevProps, nextProps) => {
+        return (
+            prevProps.content === nextProps.content &&
+            prevProps.thinking === nextProps.thinking &&
+            prevProps.isStreaming === nextProps.isStreaming &&
+            prevProps.provider === nextProps.provider &&
+            prevProps.metadata?.time === nextProps.metadata?.time &&
+            prevProps.metadata?.model === nextProps.metadata?.model &&
+            prevProps.metadata?.duration === nextProps.metadata?.duration
+        );
+    }
+);
 
-export function CommandMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
-    const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
-    return (
-        <Box flexDirection="column" marginBottom={1}>
-            <Box
-                borderLeft borderBottom={false} borderRight={false} borderTop={false}
-                borderStyle={"bold"}
-                borderColor={"green"}
-                paddingX={1} paddingY={0}>
-                <Text color="green" wrap="wrap">{content}</Text>
+export const CommandMessage = React.memo(
+    function CommandMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
+        const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
+        return (
+            <Box flexDirection="column" marginBottom={1}>
+                <Box
+                    borderLeft borderBottom={false} borderRight={false} borderTop={false}
+                    borderStyle={"bold"}
+                    borderColor={"green"}
+                    paddingX={1} paddingY={0}>
+                    <Text color="green" wrap="wrap">{content}</Text>
+                </Box>
+                <Box flexDirection="row" gap={1}>
+                    <Text color="blackBright">System</Text>
+                    <Text color="blackBright">{timeString}</Text>
+                </Box>
             </Box>
-            <Box flexDirection="row" gap={1}>
-                <Text color="blackBright">System</Text>
-                <Text color="blackBright">{timeString}</Text>
-            </Box>
-        </Box>
-    );
-}
+        );
+    },
+    (prevProps, nextProps) => {
+        return (
+            prevProps.content === nextProps.content &&
+            prevProps.metadata?.time === nextProps.metadata?.time &&
+            prevProps.metadata?.model === nextProps.metadata?.model &&
+            prevProps.metadata?.duration === nextProps.metadata?.duration
+        );
+    }
+);
 
-
-export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: string, args: Record<string, any>, isExpanded?: boolean }) {
+function UpdateTaskToolMessage({ id, updates, toolName }: { id?: string; updates?: any; toolName: string }) {
     const { session } = useSession();
+    const task = session.tasks.find((t: any) => t.id === id);
+    let parsedUpdates: any = {};
+    try {
+        parsedUpdates = typeof updates === 'string' ? JSON.parse(updates) : updates;
+    } catch (e) {}
+    return (
+        <Box gap={1} flexDirection="row">
+            <Text color={"cyan"} bold>
+                {toolName}
+            </Text>
+            <Text>
+                {task?.name || id} <Text color="gray">-&gt;</Text> {parsedUpdates?.status || 'updated'}
+            </Text>
+        </Box>
+    );
+}
+
+export const ToolMessage = React.memo(
+    function ToolMessage({ toolName, args, isExpanded = false }: { toolName: string; args: Record<string, any>; isExpanded?: boolean }) {
+
 
     switch (toolName) {
         case 'sub_agent':
@@ -164,23 +216,8 @@ export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: 
                     </Text>
                 </Box>
             )
-        case 'update_task': {
-            const task = session.tasks.find((t: any) => t.id === args.id);
-            let updates: any = {};
-            try {
-                updates = typeof args.updates === 'string' ? JSON.parse(args.updates) : args.updates;
-            } catch (e) {}
-            return (
-                <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
-                        {toolName}
-                    </Text>
-                    <Text>
-                        {task?.name || args.id} <Text color="gray">-&gt;</Text> {updates?.status || 'updated'}
-                    </Text>
-                </Box>
-            )
-        }
+        case 'update_task':
+            return <UpdateTaskToolMessage id={args.id} updates={args.updates} toolName={toolName} />;
         case 'create_task':
             return (
                 <Box gap={1} flexDirection="row">
@@ -365,4 +402,13 @@ export function ToolMessage({ toolName, args, isExpanded = false }: { toolName: 
                 </Box>
             )
     }
-}
+}, (prevProps, nextProps) => {
+    if (prevProps.toolName !== nextProps.toolName || prevProps.isExpanded !== nextProps.isExpanded) {
+        return false;
+    }
+    if (prevProps.args === nextProps.args) return true;
+    const prevKeys = Object.keys(prevProps.args || {});
+    const nextKeys = Object.keys(nextProps.args || {});
+    if (prevKeys.length !== nextKeys.length) return false;
+    return prevKeys.every(k => prevProps.args[k] === nextProps.args[k]);
+});
