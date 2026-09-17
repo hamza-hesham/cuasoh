@@ -309,12 +309,12 @@ export const AssistantMessage = React.memo(
         return (
             <Box flexDirection="column" marginBottom={1}>
                 {thinking && (
-                    <Box flexDirection="column" paddingX={1} borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" >
+                    <Box flexDirection="column" borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" marginBottom={content ? 1 : 0}>
                         <Text color="grey">{thinking}</Text>
                     </Box>
                 )}
 
-                <Box paddingX={1} paddingY={1}>
+                <Box>
                     <Markdown md={content} />
                 </Box>
 
