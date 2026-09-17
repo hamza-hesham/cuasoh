@@ -2,7 +2,7 @@ import { Box, Text } from "ink";
 import { useUI } from "../state/UIProvider.js";
 import { useSession } from "../state/SessionProvider.js";
 import { useEffect, useState } from "react";
-import Spinner from "ink-spinner";
+import Spinner from "./ui/Spinner.js";
 import { useSubAgents } from "../hooks/useSubAgents.js";
 
 export default function StatusBar() {
@@ -32,12 +32,22 @@ export default function StatusBar() {
 
     }, [isStreaming])
 
+    const isTool = status.startsWith('Running:');
+    const isRetry = status.startsWith('Retrying');
+    const spinnerGlyph = isRetry ? '☆' : isTool ? 'ƒ' : '★';
+    const spinnerColor = isRetry ? 'yellow' : isTool ? 'cyan' : 'green';
+    const spinnerInterval = isTool ? 120 : 150;
+
     return (
-        <Box width="100%" flexDirection="row" justifyContent="space-between">
+        <Box width="100%" flexDirection="row" justifyContent="space-between" flexShrink={0}>
             <Box paddingX={1} gap={1}>
-                <Text color={isStreaming ? 'yellow' : 'green'} bold>
-                    {isStreaming ? <Spinner type="dots" /> : ' READY '}
-                </Text>
+                {isStreaming ? (
+                    <Spinner glyph={spinnerGlyph} color={spinnerColor} interval={spinnerInterval} />
+                ) : (
+                    <Text color="green" bold>
+                        {' READY '}
+                    </Text>
+                )}
                 <Text color="gray">  {status}</Text>
                 {
                     isStreaming && (

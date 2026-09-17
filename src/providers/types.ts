@@ -15,6 +15,7 @@ export interface ChatMessage {
         model?: string;
         duration?: number;
         agentMode?: "plan" | "build";
+        isAsciiArt?: boolean;
     };
 }
 

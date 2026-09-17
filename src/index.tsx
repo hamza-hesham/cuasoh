@@ -11,6 +11,7 @@ import { SessionProvider } from "./state/SessionProvider.js"
 import { UIProvider } from "./state/UIProvider.js"
 import { OpenAIProvider } from './providers/openai.js';
 import { listProviders, registerProvider, getProvider } from './providers/registry.js';
+import { captureStartupEnv } from './helpers/startupEnv.js';
 
 const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
 
@@ -54,6 +55,8 @@ function Root() {
                     await saveConfig(c);
                 }
             }
+            // Capture startup env asynchronously before rendering the app.
+            await captureStartupEnv();
             setConfig(c);
             setLoading(false);
         });

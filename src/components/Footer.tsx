@@ -12,7 +12,7 @@ export function Footer({ model, provider }: StatusBarProps) {
     const tokensIn = session.tokensIn > 1000 ? `${(session.tokensIn / 1000).toFixed(1)} k` : `${session.tokensIn}`
     const tokensOut = session.tokensOut > 1000 ? `${(session.tokensOut / 1000).toFixed(1)} k` : `${session.tokensOut}`
     return (
-        <Box width="100%">
+        <Box width="100%" flexShrink={0}>
             <Box paddingX={1} flexGrow={1}>
                 <Text color={session.agentMode === "plan" ? "yellow" : "cyan"}>{session.agentMode}</Text>
                 <Text color="gray"> · {process.cwd()}</Text>

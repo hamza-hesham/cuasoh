@@ -2,9 +2,225 @@ import path from "path";
 import React, { useState } from "react";
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
-import WaveText from "./ui/WaveText.js";
+import os from "os";
 import { DiffViewer } from "./ui/DiffViewer.js";
-import { useSession } from "../state/SessionProvider.js";
+import { useSession, sessionStore } from "../state/SessionProvider.js";
+import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
+import { ASCII_ART } from "../constants/asciiArt.js";
+import { getStartupEnv } from "../helpers/startupEnv.js";
+
+function getShadedCharStyle(char: string): { color?: string; bold?: boolean; dimColor?: boolean } {
+    switch (char) {
+        case '█':
+            return { color: 'white', bold: true };
+        case '▓':
+            return { color: 'cyan', bold: true };
+        case '▒':
+            return { color: 'cyan' };
+        case '░':
+            return { color: 'cyan', dimColor: true };
+        default:
+            return {};
+    }
+}
+
+function formatPath(fullPath: string): string {
+    const home = os.homedir();
+    if (fullPath.startsWith(home)) {
+        return '~' + fullPath.slice(home.length);
+    }
+    return fullPath;
+}
+
+function truncateMiddle(str: string, maxLength: number): string {
+    if (str.length <= maxLength) return str;
+    const half = Math.floor((maxLength - 3) / 2);
+    return str.slice(0, half) + '...' + str.slice(str.length - half);
+}
+
+export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({ content }: { content: string }) {
+    const lines = React.useMemo(() => content.split('\n'), [content]);
+
+    return (
+        <Box flexDirection="column">
+            {lines.map((line, lineIdx) => {
+                const chunks: Array<{ text: string; char: string }> = [];
+                for (const ch of line) {
+                    const last = chunks[chunks.length - 1];
+                    if (last && last.char === ch) {
+                        last.text += ch;
+                    } else {
+                        chunks.push({ text: ch, char: ch });
+                    }
+                }
+                return (
+                    <Text key={lineIdx}>
+                        {chunks.map((chunk, i) => (
+                            <Text key={i} {...getShadedCharStyle(chunk.char)}>
+                                {chunk.text}
+                            </Text>
+                        ))}
+                    </Text>
+                );
+            })}
+        </Box>
+    );
+});
+
+let frozenWelcome: React.ReactElement | null = null;
+
+export const WelcomeMessage = React.memo(
+    function WelcomeMessage({
+        content = ASCII_ART,
+        model,
+        provider,
+        terminalWidth: propWidth,
+    }: {
+        content?: string | undefined;
+        model?: string | undefined;
+        provider?: string | undefined;
+        terminalWidth?: number | undefined;
+    }) {
+        if (frozenWelcome) return frozenWelcome;
+
+        const terminalWidth = propWidth ?? process.stdout.columns ?? 80;
+        const isWide = terminalWidth >= 80;
+
+        const env = getStartupEnv();
+        const gitBranch = env?.gitBranch ?? null;
+
+        const rootDir = process.cwd();
+        const maxPathLen = isWide ? Math.min(36, Math.max(20, terminalWidth - 52)) : 30;
+        const displayPath = truncateMiddle(formatPath(rootDir), maxPathLen);
+
+        const isFreshSession = !(sessionStore.getSnapshot()?.messages || []).some((m) => m.role === "user");
+
+        const suggestedPrompts = [
+            'Explain the architecture of this project',
+            'Find and fix failing unit tests',
+            'Review unstaged git diff',
+        ];
+
+        const quickKeysRow = (
+            <Box flexDirection="row" gap={1} flexWrap="wrap">
+                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+T</Text><Text color="gray"> Tasks</Text></Box>
+                <Text color="gray">·</Text>
+                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+A</Text><Text color="gray"> Agents</Text></Box>
+                <Text color="gray">·</Text>
+                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+O</Text><Text color="gray"> Details</Text></Box>
+                <Text color="gray">·</Text>
+                <Box flexDirection="row"><Text color="cyan" bold>/</Text><Text color="gray"> Commands</Text></Box>
+            </Box>
+        );
+
+        if (!isWide) {
+            frozenWelcome = (
+                <Box flexDirection="column" gap={1} marginBottom={1}>
+                    <Box flexDirection="row" gap={2} alignItems="flex-start">
+                        <ShadedAsciiArt content={ASCII_ART} />
+                        <Box flexDirection="column">
+                            <Box flexDirection="row" gap={1} alignItems="center">
+                                <Text bold color="cyan">{APP_NAME}</Text>
+                                <Text color="gray">v{APP_VERSION}</Text>
+                            </Box>
+                            <Text color="white">
+                                {displayPath}
+                                {gitBranch ? <Text color="magenta"> ({gitBranch})</Text> : null}
+                            </Text>
+                            {model && (
+                                <Text color="gray">
+                                    <Text color="cyan">{model}</Text>
+                                    {provider ? ` · ${provider}` : ''}
+                                </Text>
+                            )}
+                        </Box>
+                    </Box>
+                    <Box
+                        flexDirection="column"
+                        borderStyle="round"
+                        borderColor="gray"
+                        paddingX={1}
+                        paddingY={0}
+                    >
+                        <Text color="gray" dimColor>QUICK KEYS</Text>
+                        {quickKeysRow}
+                        {isFreshSession && (
+                            <>
+                                <Box height={1} />
+                                <Text color="gray" dimColor>SUGGESTED PROMPTS</Text>
+                                {suggestedPrompts.slice(0, 2).map((prompt, idx) => (
+                                    <Box key={idx} flexDirection="row">
+                                        <Text color="cyan" bold>› </Text>
+                                        <Text color="gray">"{prompt}"</Text>
+                                    </Box>
+                                ))}
+                            </>
+                        )}
+                    </Box>
+                </Box>
+            );
+            return frozenWelcome;
+        }
+
+        const card = (
+            <Box
+                flexDirection="column"
+                borderStyle="round"
+                borderColor="gray"
+                paddingX={1}
+                paddingY={0}
+            >
+                <Box flexDirection="row" gap={1} alignItems="center">
+                    <Text bold color="cyan">{APP_NAME}</Text>
+                    <Text color="gray">v{APP_VERSION} · AI Pair Programmer</Text>
+                </Box>
+                <Box height={1} />
+                <Box flexDirection="row">
+                    <Box width={12}><Text color="gray">Workspace:</Text></Box>
+                    <Text color="white">{displayPath}</Text>
+                    {gitBranch && <Text color="magenta"> ({gitBranch})</Text>}
+                </Box>
+                {model && (
+                    <Box flexDirection="row">
+                        <Box width={12}><Text color="gray">Model:</Text></Box>
+                        <Text color="cyan">{model}</Text>
+                        {provider && <Text color="gray"> · {provider}</Text>}
+                    </Box>
+                )}
+                <Box height={1} />
+                <Text color="gray" dimColor>QUICK KEYS</Text>
+                {quickKeysRow}
+                {isFreshSession && (
+                    <>
+                        <Box height={1} />
+                        <Text color="gray" dimColor>SUGGESTED PROMPTS</Text>
+                        {suggestedPrompts.map((prompt, idx) => (
+                            <Box key={idx} flexDirection="row">
+                                <Text color="cyan" bold>› </Text>
+                                <Text color="gray">"{prompt}"</Text>
+                            </Box>
+                        ))}
+                    </>
+                )}
+                <Box height={1} />
+                <Text color="gray" italic>Type your message or / for commands</Text>
+            </Box>
+        );
+
+        frozenWelcome = (
+            <Box flexDirection="row" gap={2} marginBottom={1} alignItems="flex-start">
+                <ShadedAsciiArt content={content} />
+                {card}
+            </Box>
+        );
+        return frozenWelcome;
+    },
+    // Already frozen once mounted: ignore every later prop change.
+    (prevProps, nextProps) => prevProps.content === nextProps.content
+);
+
+export const AsciiArtMessage = WelcomeMessage;
+
 
 export const CompactionMessage = React.memo(function CompactionMessage({ summary, timestamp, model, compactedCount }: {
     summary: string;

@@ -262,7 +262,15 @@ export function App({ initialConfig }: AppProps) {
             <Box flexDirection="row">
                 <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
                     {!isConfirmationExpanded && (
-                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={chatScrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea
+                            messages={session.messages}
+                            streamingMessage={streamingMessage}
+                            scrollRef={chatScrollRef}
+                            terminalHeight={terminalHeight}
+                            terminalWidth={terminalWidth}
+                            model={model}
+                            provider={provider?.displayName || provider?.name}
+                        />
                     )}
                     <ConfirmationModal
                         toolName={pendingConfirmation.toolName}
@@ -374,7 +382,15 @@ export function App({ initialConfig }: AppProps) {
                     />
                 ) : (
                     <>
-                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={chatScrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea
+                            messages={session.messages}
+                            streamingMessage={streamingMessage}
+                            scrollRef={chatScrollRef}
+                            terminalHeight={terminalHeight}
+                            terminalWidth={terminalWidth}
+                            model={model}
+                            provider={provider?.displayName || provider?.name}
+                        />
 
                         {activeView === 'tasks' ? (
                             <TasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
@@ -387,9 +403,20 @@ export function App({ initialConfig }: AppProps) {
                                     value={value}
                                     onSubmit={handleSubmit}
                                     onChange={onInputChange}
-                                    placeholder="Type a message or /help..."
+                                    placeholder="Type a message or / for commands..."
                                 />
-                                <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />
+                                <CommandPanel
+                                    visible={showCommand}
+                                    commands={commands}
+                                    input={value}
+                                    onInput={onCommandSelect}
+                                    onClose={() => {
+                                        setShowCommand(false);
+                                        setValue('');
+                                    }}
+                                    terminalHeight={terminalHeight}
+                                    terminalWidth={terminalWidth}
+                                />
                                 <Footer
                                     model={model}
                                     provider={provider.displayName}

@@ -30,7 +30,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarPro
                     value={value}
                     onChange={onChange}
                     onSubmit={onSubmit}
-                    placeholder={placeholder ?? "Type a message or /help..."}
+                    placeholder={placeholder ?? "Type a message or / for commands..."}
                 />
             </Box>
         </Box>
