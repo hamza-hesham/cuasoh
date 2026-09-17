@@ -57,7 +57,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 tools,
                 signal: controller.signal,
                 agentMode,
-                dispatchContext: {},
+                dispatchContext: { agentId: 'main', agentRole: 'main' },
                 requestToolConfirmation
             });
 

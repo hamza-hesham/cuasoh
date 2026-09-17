@@ -1,4 +1,5 @@
 import type { SubAgentInfo, SubAgentStatus } from "./types.js";
+import { taskManager } from "../shell/ShellTaskManager.js";
 
 class SubAgentManager {
     private agents = new Map<string, SubAgentInfo>();
@@ -68,6 +69,7 @@ class SubAgentManager {
             controller.abort();
             this.abortControllers.delete(id);
         }
+        taskManager.killTasksByOwner(id);
         this.update(id, { status: 'aborted', endTime: Date.now(), currentTool: null });
         return true;
     }

@@ -26,7 +26,10 @@ export interface ToolDefinition {
   };
 }
 
-export type ToolContext = {}
+export interface ToolContext {
+  agentId?: string;
+  agentRole?: string;
+}
 
 
 export const tools: ToolDefinition[] = [
@@ -140,9 +143,8 @@ const TOOL_RISK = {
   create_directory: "medium",
   delete_file: "high",
   file_exists: "none",
-  execute_shell: "high",
-  check_shell: "none",
-  kill_shell: "high",
+  run_shell: "high",
+  manage_shell: "none",
   list_shell: "none",
   create_task: "none",
   update_task: "none",

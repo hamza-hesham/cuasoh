@@ -1,5 +1,7 @@
-import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
 import { platform } from 'os';
+import path from 'path';
+import { existsSync, statSync } from 'fs';
 
 /** Maximum output stored per task (1 MB). Older output is truncated. */
 export const MAX_OUTPUT_BYTES = 1024 * 1024;
@@ -29,6 +31,8 @@ export interface ShellTask {
     id: string;
     command: string;
     shell: string;
+    cwd?: string | undefined;
+    owner?: string | undefined;
     output: string;
     status: 'running' | 'completed' | 'failed' | 'killed' | 'timed_out';
     exitCode?: number | null | undefined;
@@ -42,8 +46,16 @@ interface InternalTask extends ShellTask {
     backgroundTimer?: NodeJS.Timeout | undefined;
 }
 
+interface ActiveExecution {
+    process: ChildProcess;
+    owner?: string | undefined;
+    timeoutTimer?: NodeJS.Timeout | undefined;
+    backgroundTimer?: NodeJS.Timeout | undefined;
+}
+
 export class ShellTaskManager {
     private tasks: Map<string, InternalTask> = new Map();
+    private activeExecutions: Set<ActiveExecution> = new Set();
     private nextId = 1;
     private shellConfig: ShellConfig | null = null;
     private listeners: Set<() => void> = new Set();
@@ -182,7 +194,7 @@ export class ShellTaskManager {
         }
     }
 
-    /** Terminate all running tasks immediately. */
+    /** Terminate all running tasks and executions immediately. */
     public cleanup(): void {
         for (const task of this.tasks.values()) {
             if (task.status === 'running') {
@@ -194,128 +206,225 @@ export class ShellTaskManager {
                 task.completedAt = Date.now();
             }
         }
+        for (const exec of this.activeExecutions) {
+            if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
+            if (exec.backgroundTimer) clearTimeout(exec.backgroundTimer);
+            this.killProcess(exec.process, true);
+        }
+        this.activeExecutions.clear();
     }
 
-    public execute(command: string, timeoutMs: number = BACKGROUND_TIMEOUT_MS, maxTimeoutMs: number = ONE_HOUR_MS): Promise<string> {
+    public execute(
+        command: string,
+        timeoutMs: number = BACKGROUND_TIMEOUT_MS,
+        maxTimeoutMs: number = ONE_HOUR_MS,
+        background?: boolean,
+        cwd?: string,
+        owner: string = 'main'
+    ): Promise<string> {
         this.evictStale();
 
-        const runningCount = Array.from(this.tasks.values()).filter(t => t.status === 'running').length;
-        if (runningCount >= this.maxConcurrentTasks) {
+        if (this.activeExecutions.size >= this.maxConcurrentTasks) {
             return Promise.resolve(`Error: Maximum concurrent tasks (${this.maxConcurrentTasks}) reached. Please wait for running tasks to complete or kill them.`);
+        }
+
+        const resolvedCwd = cwd ? (path.isAbsolute(cwd) ? cwd : path.resolve(process.cwd(), cwd)) : undefined;
+
+        if (resolvedCwd) {
+            try {
+                if (!existsSync(resolvedCwd) || !statSync(resolvedCwd).isDirectory()) {
+                    return Promise.resolve(`Error: Working directory '${cwd}' does not exist or is not a directory.`);
+                }
+            } catch (err: any) {
+                return Promise.resolve(`Error: Cannot access working directory '${cwd}': ${err.message}`);
+            }
         }
 
         const shell = this.resolveShell();
 
         return new Promise((resolve) => {
-            const id = this.generateId();
-
             let proc: ChildProcess;
             try {
-                proc = spawn(shell.command, shell.buildArgs(command), {
+                const spawnOptions: SpawnOptions = {
                     detached: platform() !== 'win32',
-                    stdio: ['ignore', 'pipe', 'pipe'],
-                });
+                    stdio: ['pipe', 'pipe', 'pipe'],
+                };
+                if (resolvedCwd) {
+                    spawnOptions.cwd = resolvedCwd;
+                }
+                proc = spawn(shell.command, shell.buildArgs(command), spawnOptions);
+                proc.stdin?.on('error', () => {});
             } catch (err: any) {
                 resolve(`Error: Failed to start ${shell.name} process: ${err.message}`);
                 return;
             }
 
-            const task: InternalTask = {
-                id,
-                command,
-                shell: shell.name,
+            const startTime = Date.now();
+            let output = '';
+            let isResolved = false;
+            let backgroundTask: InternalTask | null = null;
+
+            const execution: ActiveExecution = {
                 process: proc,
-                output: '',
-                status: 'running',
-                startTime: Date.now(),
+                owner,
+                timeoutTimer: undefined,
+                backgroundTimer: undefined,
+            };
+            this.activeExecutions.add(execution);
+
+            const appendChunk = (chunk: string) => {
+                output += chunk;
+                if (Buffer.byteLength(output, 'utf8') > MAX_OUTPUT_BYTES) {
+                    output = '[...truncated...]\n' + output.slice(-MAX_OUTPUT_BYTES);
+                }
+                if (backgroundTask) {
+                    backgroundTask.output = output;
+                    this.notify();
+                }
             };
 
-            this.tasks.set(id, task);
-            this.notify();
-
-            proc.stdout?.on('data', (data) => { this.appendOutput(task, data.toString()); this.notify(); });
-            proc.stderr?.on('data', (data) => { this.appendOutput(task, data.toString()); this.notify(); });
-
-            let isResolved = false;
+            proc.stdout?.on('data', (data) => appendChunk(data.toString()));
+            proc.stderr?.on('data', (data) => appendChunk(data.toString()));
 
             // Hard timeout
             const timeoutTimer = setTimeout(() => {
-                if (task.status === 'running') {
-                    task.status = 'timed_out';
-                    task.exitCode = null;
-                    task.completedAt = Date.now();
-                    this.appendOutput(task, `\nCommand timed out after ${maxTimeoutMs}ms.`);
+                if (!isResolved) {
+                    isResolved = true;
+                    this.activeExecutions.delete(execution);
+
+                    const id = this.generateId();
+                    output += `\nCommand timed out after ${maxTimeoutMs}ms.`;
+                    const task: InternalTask = {
+                        id,
+                        command,
+                        shell: shell.name,
+                        cwd: resolvedCwd,
+                        owner,
+                        process: proc,
+                        output,
+                        status: 'timed_out',
+                        exitCode: null,
+                        startTime,
+                        completedAt: Date.now(),
+                    };
+                    this.tasks.set(id, task);
                     this.killProcess(proc, true);
                     this.notify();
-                    if (!isResolved) {
-                        isResolved = true;
-                        resolve(`Command timed out after ${maxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(task.output)}`);
-                    }
+                    resolve(`Command timed out after ${maxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(output)}`);
+                } else if (backgroundTask && backgroundTask.status === 'running') {
+                    backgroundTask.status = 'timed_out';
+                    backgroundTask.exitCode = null;
+                    backgroundTask.completedAt = Date.now();
+                    this.appendOutput(backgroundTask, `\nCommand timed out after ${maxTimeoutMs}ms.`);
+                    this.killProcess(proc, true);
+                    this.notify();
                 }
             }, maxTimeoutMs);
 
-            task.timeoutTimer = timeoutTimer;
+            execution.timeoutTimer = timeoutTimer;
 
             // Backgrounding timeout
-            const backgroundTimer = setTimeout(() => {
-                if (!isResolved && task.status === 'running') {
-                    isResolved = true;
-                    resolve(`Command is taking longer than ${timeoutMs}ms and was sent to the background.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(task.output)}`);
-                }
-            }, timeoutMs);
+            const shouldAutoBackground = background === true || (background === undefined && timeoutMs > 0);
+            const effectiveBgTimeout = background === true
+                ? (timeoutMs > 0 && timeoutMs !== BACKGROUND_TIMEOUT_MS ? timeoutMs : 500)
+                : timeoutMs;
 
-            task.backgroundTimer = backgroundTimer;
+            let backgroundTimer: NodeJS.Timeout | undefined;
+            if (shouldAutoBackground) {
+                backgroundTimer = setTimeout(() => {
+                    if (!isResolved) {
+                        isResolved = true;
+                        const id = this.generateId();
+                        backgroundTask = {
+                            id,
+                            command,
+                            shell: shell.name,
+                            cwd: resolvedCwd,
+                            owner,
+                            process: proc,
+                            output,
+                            status: 'running',
+                            startTime,
+                            timeoutTimer,
+                        };
+                        this.tasks.set(id, backgroundTask);
+                        this.notify();
+                        const msg = background === true
+                            ? `Command running in background.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(output)}`
+                            : `Command is taking longer than ${timeoutMs}ms and was sent to the background.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(output)}`;
+                        resolve(msg);
+                    }
+                }, effectiveBgTimeout);
+
+                execution.backgroundTimer = backgroundTimer;
+            }
 
             proc.on('close', (code) => {
-                clearTimeout(backgroundTimer);
+                if (backgroundTimer) clearTimeout(backgroundTimer);
                 clearTimeout(timeoutTimer);
-
-                if (task.status !== 'killed' && task.status !== 'timed_out') {
-                    task.status = code === 0 ? 'completed' : 'failed';
-                    task.exitCode = code;
-                    task.completedAt = Date.now();
-                }
-
-                this.notify();
+                this.activeExecutions.delete(execution);
 
                 if (!isResolved) {
                     isResolved = true;
-                    resolve(`Exit Code: ${code}\nOutput:\n${this.truncateForReturn(task.output) || '(No output)'}`);
+                    resolve(`Exit Code: ${code}\nOutput:\n${this.truncateForReturn(output) || '(No output)'}`);
+                } else if (backgroundTask) {
+                    if (backgroundTask.status !== 'killed' && backgroundTask.status !== 'timed_out') {
+                        backgroundTask.status = code === 0 ? 'completed' : 'failed';
+                        backgroundTask.exitCode = code;
+                        backgroundTask.completedAt = Date.now();
+                    }
+                    this.notify();
                 }
             });
 
             proc.on('error', (err) => {
-                clearTimeout(backgroundTimer);
+                if (backgroundTimer) clearTimeout(backgroundTimer);
                 clearTimeout(timeoutTimer);
+                this.activeExecutions.delete(execution);
 
-                if (task.status !== 'killed' && task.status !== 'timed_out') {
-                    task.status = 'failed';
-                    task.completedAt = Date.now();
-                }
-                this.appendOutput(task, `\nProcess error: ${err.message}`);
-                this.notify();
                 if (!isResolved) {
                     isResolved = true;
-                    resolve(`Error: ${err.message}\nOutput:\n${this.truncateForReturn(task.output)}`);
+                    resolve(`Error: ${err.message}\nOutput:\n${this.truncateForReturn(output)}`);
+                } else if (backgroundTask) {
+                    if (backgroundTask.status !== 'killed' && backgroundTask.status !== 'timed_out') {
+                        backgroundTask.status = 'failed';
+                        backgroundTask.completedAt = Date.now();
+                    }
+                    this.appendOutput(backgroundTask, `\nProcess error: ${err.message}`);
+                    this.notify();
                 }
             });
         });
     }
 
-    public checkTask(id: string): string {
+    public checkTask(id: string, callerOwner?: string): string {
         this.evictStale();
         const task = this.tasks.get(id);
         if (!task) {
             return `Error: No task found with ID '${id}'.`;
         }
-        return `Status: ${task.status}\nShell: ${task.shell}\nExit Code: ${task.exitCode ?? 'N/A'}\nOutput:\n${this.truncateForReturn(task.output)}`;
+        if (callerOwner && callerOwner !== 'main' && task.owner && task.owner !== callerOwner) {
+            return `Error: Permission denied: Task '${id}' belongs to '${task.owner}', not '${callerOwner}'.`;
+        }
+        let result = `Status: ${task.status}\nShell: ${task.shell}\n`;
+        if (task.owner) {
+            result += `Owner: ${task.owner}\n`;
+        }
+        if (task.cwd) {
+            result += `Cwd: ${task.cwd}\n`;
+        }
+        result += `Exit Code: ${task.exitCode ?? 'N/A'}\nOutput:\n${this.truncateForReturn(task.output)}`;
+        return result;
     }
 
-    public killTask(id: string): string {
+    public killTask(id: string, callerOwner?: string): string {
         this.evictStale();
         const task = this.tasks.get(id);
         if (!task) {
             return `Error: No task found with ID '${id}'.`;
+        }
+        if (callerOwner && callerOwner !== 'main' && task.owner && task.owner !== callerOwner) {
+            return `Error: Permission denied: Cannot kill task '${id}' belonging to '${task.owner}'.`;
         }
         if (task.status !== 'running') {
             return `Task '${id}' is already ${task.status}.`;
@@ -331,29 +440,72 @@ export class ShellTaskManager {
         return `Successfully killed task '${id}'.`;
     }
 
-    public listTasks(): string {
+    public sendInput(id: string, input: string, callerOwner?: string): string {
         this.evictStale();
-        if (this.tasks.size === 0) {
-            return "No shell tasks have been created.";
+        const task = this.tasks.get(id);
+        if (!task) {
+            return `Error: No task found with ID '${id}'.`;
+        }
+        if (callerOwner && callerOwner !== 'main' && task.owner && task.owner !== callerOwner) {
+            return `Error: Permission denied: Cannot send input to task '${id}' belonging to '${task.owner}'.`;
+        }
+        if (task.status !== 'running') {
+            return `Task '${id}' is not running (current status: ${task.status}). Cannot send input.`;
+        }
+        if (!task.process.stdin || !task.process.stdin.writable) {
+            return `Error: Stdin is not available or not writable for task '${id}'.`;
         }
 
-        let result = "Current Shell Tasks:\n";
-        for (const [id, task] of this.tasks.entries()) {
-            result += `- ID: ${id} | Command: '${task.command}' | Shell: ${task.shell} | Status: ${task.status}\n`;
+        try {
+            const text = input.endsWith('\n') ? input : `${input}\n`;
+            task.process.stdin.write(text);
+            return `Successfully sent input to task '${id}'.`;
+        } catch (err: any) {
+            return `Error sending input to task '${id}': ${err.message}`;
+        }
+    }
+
+    public listTasks(ownerFilter?: string): string {
+        this.evictStale();
+        const tasksToList = ownerFilter
+            ? Array.from(this.tasks.values()).filter(t => (t.owner || 'main') === ownerFilter)
+            : Array.from(this.tasks.values());
+
+        if (tasksToList.length === 0) {
+            return ownerFilter
+                ? `No shell tasks found for owner '${ownerFilter}'.`
+                : "No shell tasks have been created.";
+        }
+
+        let result = ownerFilter
+            ? `Current Shell Tasks for '${ownerFilter}':\n`
+            : "Current Shell Tasks:\n";
+        for (const task of tasksToList) {
+            const ownerInfo = ` | Owner: ${task.owner || 'main'}`;
+            const cwdInfo = task.cwd ? ` | Cwd: ${task.cwd}` : '';
+            result += `- ID: ${task.id} | Command: '${task.command}' | Shell: ${task.shell}${ownerInfo}${cwdInfo} | Status: ${task.status}\n`;
         }
         return result;
     }
 
-    public getAllTasks(): ShellTask[] {
+    public getAllTasks(ownerFilter?: string): ShellTask[] {
         this.evictStale();
-        return Array.from(this.tasks.values()).map(task => {
+        const tasks = ownerFilter
+            ? Array.from(this.tasks.values()).filter(t => (t.owner || 'main') === ownerFilter)
+            : Array.from(this.tasks.values());
+
+        return tasks.map(task => {
             const stripped: ShellTask = {
                 id: task.id,
                 command: task.command,
                 shell: task.shell,
+                owner: task.owner || 'main',
                 output: task.output,
                 status: task.status,
             };
+            if (task.cwd !== undefined) {
+                stripped.cwd = task.cwd;
+            }
             if (task.exitCode !== undefined) {
                 stripped.exitCode = task.exitCode;
             }
@@ -365,6 +517,37 @@ export class ShellTaskManager {
             }
             return stripped;
         });
+    }
+
+    public killTasksByOwner(owner: string): number {
+        this.evictStale();
+        let killedCount = 0;
+        for (const task of this.tasks.values()) {
+            if ((task.owner || 'main') === owner && task.status === 'running') {
+                if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
+                if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
+                this.killProcess(task.process, true);
+                task.status = 'killed';
+                task.exitCode = null;
+                task.completedAt = Date.now();
+                killedCount++;
+            }
+        }
+        for (const exec of this.activeExecutions) {
+            if ((exec.owner || 'main') === owner) {
+                if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
+                if (exec.backgroundTimer) clearTimeout(exec.backgroundTimer);
+                this.killProcess(exec.process, true);
+            }
+        }
+        if (killedCount > 0) {
+            this.notify();
+        }
+        return killedCount;
+    }
+
+    public getTasksByOwner(owner: string): ShellTask[] {
+        return this.getAllTasks(owner);
     }
 
     public subscribe(listener: () => void): () => void {

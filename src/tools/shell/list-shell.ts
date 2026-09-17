@@ -1,8 +1,10 @@
 import { taskManager } from './ShellTaskManager.js';
-import type { ToolDefinition } from '../registry.js';
+import type { ToolDefinition, ToolContext } from '../registry.js';
 
-export const listShellHandler = async () => {
-    return taskManager.listTasks();
+export const listShellHandler = async (_args: Record<string, any> = {}, ctx?: ToolContext) => {
+    const callerOwner = ctx?.agentId;
+    const ownerFilter = callerOwner && callerOwner !== 'main' ? callerOwner : undefined;
+    return taskManager.listTasks(ownerFilter);
 };
 
 export function getListShellDefinition(): ToolDefinition {

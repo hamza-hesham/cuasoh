@@ -159,7 +159,10 @@ change. Prefer durable, maintainable solutions over superficial fixes.
   full-file rewrites.
 - Prefer scripts already defined in the project (e.g. package.json scripts) over
   inventing raw commands.
-- Read execute_shell's exit code, stdout, and stderr — don't assume success from silence.
+- Use run_shell to execute shell commands. Specify background: true for long-running processes (e.g. servers, watchers) to run them in the background, and background: false (or omit) when you need to read the command output directly. Use cwd to execute commands in a specific working directory when needed.
+- Read run_shell's exit code, stdout, and stderr — don't assume success from silence.
+- Use manage_shell to check status (action: 'status'), terminate (action: 'kill'), or send stdin input (action: 'send_input') for background shell tasks.
+- Use list_shell to list all background shell tasks.
 - Never fabricate a tool result, test outcome, or file content you haven't actually
   read or produced.
 - Never read, print, log, or write out secrets, tokens, credentials, or private keys,

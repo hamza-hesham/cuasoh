@@ -41,13 +41,17 @@ function ShellTaskRow({ task }: { task: ShellTask }) {
     const lines = task.output ? task.output.trim().split('\n') : [];
     const lastLine = lines.length > 0 ? lines[lines.length - 1] : null;
 
+    const isMainOwner = !task.owner || task.owner === 'main';
+
     return (
         <Box flexDirection="column" marginBottom={1}>
             <Box gap={1}>
                 <StatusIcon status={task.status} />
                 <Text bold color="white">{task.id}</Text>
+                <Text color={isMainOwner ? "blue" : "magenta"}>[{task.owner || 'main'}]</Text>
                 <Text color="cyan">[{task.shell}]</Text>
                 <Text color="yellow" wrap="truncate">"{task.command}"</Text>
+                {task.cwd && <Text color="gray" wrap="truncate">in {task.cwd}</Text>}
                 <Text color="gray">({task.status})</Text>
                 <Text color="gray">{formatDuration(elapsed)}</Text>
                 {task.exitCode !== undefined && task.exitCode !== null && (

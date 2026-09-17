@@ -71,6 +71,7 @@ export async function executeSubAgent(
             messages: history,
             tools,
             signal: controller.signal,
+            dispatchContext: { agentId: id, agentRole: role },
         });
 
         for await (const event of generator) {

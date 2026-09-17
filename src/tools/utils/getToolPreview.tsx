@@ -106,21 +106,28 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                     render: renderDefault(`Subagent ID: ${args.id || ''}`, "")
                 };
 
-            case 'execute_shell':
+            case 'run_shell': {
+                const cwdInfo = args.cwd ? ` [cwd: ${args.cwd}]` : '';
                 return {
-                    title: `Running shell: ${args.command || ''}`,
+                    title: `Running shell${args.background ? ' (background)' : ''}${cwdInfo}: ${args.command || ''}`,
                     render: renderDefault("", "bash")
                 };
-            case 'check_shell':
+            }
+            case 'manage_shell': {
+                const action = args.action || 'status';
+                let title = `Managing shell task: ${args.task_id || ''}`;
+                if (action === 'kill') {
+                    title = `Killing shell task: ${args.task_id || ''}`;
+                } else if (action === 'send_input' || action === 'sendinput') {
+                    title = `Sending input to shell task: ${args.task_id || ''}`;
+                } else if (action === 'status' || action === 'check') {
+                    title = `Checking shell task: ${args.task_id || ''}`;
+                }
                 return {
-                    title: `Checking shell task: ${args.task_id || ''}`,
-                    render: renderDefault("", "")
+                    title,
+                    render: renderDefault(args.input ? `Input: ${args.input}` : "", "")
                 };
-            case 'kill_shell':
-                return {
-                    title: `Killing shell task: ${args.task_id || ''}`,
-                    render: renderDefault("", "")
-                };
+            }
             case 'list_shell':
                 return {
                     title: 'Listing shell tasks',
