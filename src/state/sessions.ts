@@ -183,7 +183,7 @@ export function parseSessionFromJSONL(jsonlContent: string): Session | null {
         tokensIn: session.tokensIn ?? 0,
         tokensOut: session.tokensOut ?? 0,
         lastPromptTokens: session.lastPromptTokens ?? 0,
-        contextLength: session.contextLength ?? 4096,
+        contextLength: session.contextLength ?? 131_072,
         messages: session.messages || [],
         tasks: session.tasks || [],
         flags: session.flags || [],

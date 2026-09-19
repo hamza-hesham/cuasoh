@@ -77,7 +77,7 @@ export async function* runAgentLoop({
     
     let effectiveFlags = [...(flags || [])];
     let currentUsageTokens = lastUsageTokens ?? 0;
-    const resolvedContextLength = contextLength ?? 100000;
+    const resolvedContextLength = contextLength ?? 131_072;
     
     let highestContextTokens = getHighestContextTokens(effectiveFlags);
 

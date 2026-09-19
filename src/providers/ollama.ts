@@ -78,7 +78,7 @@ export class OllamaProvider implements AIProvider {
         const ollama = new Ollama(createOllamaConfig(options.config));
         const mappedTools = mapTools(options.tools);
 
-        let numCtx = 4096;
+        let numCtx = 131_072;
         try {
             const info = await this.getModelInfo(options.model, options.config);
             if (info.contextLength) {
