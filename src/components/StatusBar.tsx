@@ -34,21 +34,29 @@ export default function StatusBar() {
 
     const isTool = status.startsWith('Running:');
     const isRetry = status.startsWith('Retrying');
+    const isAborted = status.toLowerCase() === 'aborted';
+    const isFetching = status.toLowerCase().startsWith('fetching');
+    const isReady = status.toLowerCase() === 'ready';
+
     const spinnerGlyph = isRetry ? '☆' : isTool ? 'ƒ' : '★';
     const spinnerColor = isRetry ? 'yellow' : isTool ? 'cyan' : 'green';
     const spinnerInterval = isTool ? 120 : 150;
+
+    const displayStatus = isReady ? 'Ready' : status;
 
     return (
         <Box width="100%" flexDirection="row" justifyContent="space-between" flexShrink={0}>
             <Box paddingX={1} gap={1}>
                 {isStreaming ? (
                     <Spinner glyph={spinnerGlyph} color={spinnerColor} interval={spinnerInterval} />
+                ) : isAborted ? (
+                    <Text color="yellow" bold>⊘</Text>
+                ) : isFetching ? (
+                    <Text color="cyan" bold>●</Text>
                 ) : (
-                    <Text color="green" bold>
-                        {' READY '}
-                    </Text>
+                    <Text color="green" bold>●</Text>
                 )}
-                <Text color="gray">  {status}</Text>
+                <Text color={isAborted ? "yellow" : "gray"}>{displayStatus}</Text>
                 {
                     isStreaming && (
                         <>

@@ -15,7 +15,6 @@ export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarPro
         <Box
             flexShrink={0}
             flexDirection="row"
-            backgroundColor="#1e1e1e"
             borderStyle="single"
             borderLeft={false}
             borderRight={false}
