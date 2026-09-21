@@ -11,6 +11,7 @@ import { SessionProvider } from "./state/SessionProvider.js"
 import { UIProvider } from "./state/UIProvider.js"
 import { OpenAIProvider } from './providers/openai.js';
 import { listProviders, registerProvider, getProvider } from './providers/registry.js';
+import { initializeModelCache, syncModelsInBackground } from './helpers/modelsSync.js';
 
 const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
 
@@ -28,6 +29,12 @@ function Root() {
     const [loading, setLoading] = React.useState(true);
 
     React.useEffect(() => {
+        // 1. Instant local disk cache load
+        initializeModelCache().then(() => {
+            // 2. Fire-and-forget background sync (never blocks rendering)
+            syncModelsInBackground();
+        });
+
         loadConfig().then(async (c) => {
             if (c?.providers) {
                 const knownProviders = new Set(listProviders().map(p => p.name));

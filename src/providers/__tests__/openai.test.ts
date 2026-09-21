@@ -1,0 +1,641 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+    OpenAIProvider,
+    ToolCallAccumulator,
+    buildChatParams,
+} from '../openai.js';
+import {
+    isOpenRouter,
+    isOpenAIEndpoint,
+    supportsReasoningEffort,
+    supportsNoneReasoningEffort,
+    supportsThinking,
+    resolveModelReasoning,
+    resolveModel,
+    getModelContextLength,
+    getEffortOption,
+    isModernTokenModel,
+    clearDynamicModelCatalog,
+    resolveModelContextLength,
+    resolveDefaultEffort,
+} from '../../helpers/models.js';
+import type { ChatMessage } from '../types.js';
+
+const mockModelsRetrieve = vi.fn();
+const mockModelsList = vi.fn();
+const mockChatCompletionsCreate = vi.fn();
+
+// Mock the OpenAI client
+vi.mock('openai', () => {
+    class MockOpenAI {
+        models = {
+            retrieve: mockModelsRetrieve,
+            list: mockModelsList,
+        };
+        chat = {
+            completions: {
+                create: mockChatCompletionsCreate,
+            },
+        };
+    }
+    return {
+        default: MockOpenAI,
+        OpenAI: MockOpenAI,
+    };
+});
+
+describe('ToolCallAccumulator', () => {
+    it('accumulates streamed tool call deltas and safely parses JSON arguments', () => {
+        const accumulator = new ToolCallAccumulator();
+
+        accumulator.processDeltas([
+            { index: 0, id: 'call_1', function: { name: 'view_file', arguments: '{"Path":' } },
+        ]);
+        accumulator.processDeltas([
+            { index: 0, function: { arguments: '"src/index.ts"}' } },
+        ]);
+
+        const toolCalls = accumulator.finalize();
+        expect(toolCalls).toHaveLength(1);
+        expect(toolCalls![0]).toEqual({
+            id: 'call_1',
+            type: 'function',
+            function: {
+                name: 'view_file',
+                arguments: { Path: 'src/index.ts' },
+            },
+        });
+
+        // Calling finalize again returns undefined (already emitted)
+        expect(accumulator.finalize()).toBeUndefined();
+    });
+
+    it('handles multiple separate tool calls in stream', () => {
+        const accumulator = new ToolCallAccumulator();
+
+        accumulator.processDeltas([
+            { index: 0, id: 'call_a', function: { name: 'read', arguments: '{"id":1}' } },
+            { index: 1, id: 'call_b', function: { name: 'write', arguments: '{"id":2}' } },
+        ]);
+
+        const toolCalls = accumulator.finalize();
+        expect(toolCalls).toHaveLength(2);
+        expect(toolCalls![0].id).toBe('call_a');
+        expect(toolCalls![1].id).toBe('call_b');
+    });
+
+    it('handles interleaved parallel tool call deltas across chunks', () => {
+        const accumulator = new ToolCallAccumulator();
+
+        // Chunk 1: introduces both index 0 and 1 with partial arguments
+        accumulator.processDeltas([
+            { index: 0, id: 'call_1', function: { name: 'read_file', arguments: '{"path":' } },
+            { index: 1, id: 'call_2', function: { name: 'list_dir', arguments: '{"dir":' } },
+        ]);
+
+        // Chunk 2: continues both index 0 and 1
+        accumulator.processDeltas([
+            { index: 0, function: { arguments: '"src/index.ts"}' } },
+            { index: 1, function: { arguments: '"src"}' } },
+        ]);
+
+        const toolCalls = accumulator.finalize();
+        expect(toolCalls).toHaveLength(2);
+        expect(toolCalls![0]).toEqual({
+            id: 'call_1',
+            type: 'function',
+            function: {
+                name: 'read_file',
+                arguments: { path: 'src/index.ts' },
+            },
+        });
+        expect(toolCalls![1]).toEqual({
+            id: 'call_2',
+            type: 'function',
+            function: {
+                name: 'list_dir',
+                arguments: { dir: 'src' },
+            },
+        });
+    });
+
+    it('handles out-of-order delta indices and reconstructs sorted tool calls', () => {
+        const accumulator = new ToolCallAccumulator();
+
+        // Delta for index 1 arrives before index 0
+        accumulator.processDeltas([
+            { index: 1, id: 'call_second', function: { name: 'second', arguments: '{"step":2}' } },
+        ]);
+        accumulator.processDeltas([
+            { index: 0, id: 'call_first', function: { name: 'first', arguments: '{"step":1}' } },
+        ]);
+
+        const toolCalls = accumulator.finalize();
+        expect(toolCalls).toHaveLength(2);
+        expect(toolCalls![0].id).toBe('call_first');
+        expect(toolCalls![0].function.name).toBe('first');
+        expect(toolCalls![1].id).toBe('call_second');
+        expect(toolCalls![1].function.name).toBe('second');
+    });
+
+    it('accumulates function names streamed in multiple delta fragments', () => {
+        const accumulator = new ToolCallAccumulator();
+
+        accumulator.processDeltas([
+            { index: 0, id: 'call_split', function: { name: 'view_' } },
+        ]);
+        accumulator.processDeltas([
+            { index: 0, function: { name: 'file', arguments: '{"file":"a.txt"}' } },
+        ]);
+
+        const toolCalls = accumulator.finalize();
+        expect(toolCalls).toHaveLength(1);
+        expect(toolCalls![0].function.name).toBe('view_file');
+        expect(toolCalls![0].function.arguments).toEqual({ file: 'a.txt' });
+    });
+});
+
+describe('models.dev Capability Resolution', () => {
+    beforeEach(() => {
+        clearDynamicModelCatalog();
+    });
+
+    describe('isOpenRouter and isOpenAIEndpoint', () => {
+        it('detects OpenRouter by baseUrl or providerName', () => {
+            expect(isOpenRouter('https://openrouter.ai/api/v1')).toBe(true);
+            expect(isOpenRouter('https://api.openai.com/v1', 'openrouter')).toBe(true);
+            expect(isOpenRouter('https://api.openai.com/v1', 'OpenRouter-Custom')).toBe(true);
+            expect(isOpenRouter('https://api.openai.com/v1', 'openai')).toBe(false);
+            expect(isOpenRouter('https://api.deepseek.com/v1', 'deepseek')).toBe(false);
+        });
+
+        it('detects official OpenAI and Azure endpoints', () => {
+            expect(isOpenAIEndpoint('https://api.openai.com/v1')).toBe(true);
+            expect(isOpenAIEndpoint('https://my-resource.openai.azure.com/')).toBe(true);
+            expect(isOpenAIEndpoint(undefined)).toBe(true);
+            expect(isOpenAIEndpoint('https://api.deepseek.com/v1')).toBe(false);
+            expect(isOpenAIEndpoint('http://localhost:11434/v1')).toBe(false);
+        });
+    });
+
+    describe('resolveModelReasoning', () => {
+        it('resolves exact models.dev reasoning specifications', () => {
+            const gpt5Pro = resolveModelReasoning('gpt-5-pro');
+            expect(gpt5Pro.reasoning).toBe(true);
+            expect(getEffortOption(gpt5Pro)?.values).toEqual(['high']);
+            expect(gpt5Pro.modernTokenParam).toBe(true);
+
+            const gpt52 = resolveModelReasoning('gpt-5.2');
+            expect(gpt52.reasoning).toBe(true);
+            expect(getEffortOption(gpt52)?.values).toEqual(['none', 'low', 'medium', 'high', 'xhigh']);
+
+            const gpt51 = resolveModelReasoning('gpt-5.1');
+            expect(gpt51.reasoning).toBe(true);
+            expect(getEffortOption(gpt51)?.values).toEqual(['none', 'low', 'medium', 'high']);
+
+            const o4Mini = resolveModelReasoning('o4-mini');
+            expect(o4Mini.reasoning).toBe(true);
+            expect(getEffortOption(o4Mini)?.values).toEqual(['low', 'medium', 'high']);
+
+            const deepseekR1 = resolveModelReasoning('deepseek-reasoner');
+            expect(deepseekR1.reasoning).toBe(true);
+            // Intrinsic reasoning: no effort options!
+            expect(getEffortOption(deepseekR1)).toBeUndefined();
+            expect(deepseekR1.interleaved?.field).toBe('reasoning_content');
+
+            const gpt4o = resolveModelReasoning('gpt-4o');
+            expect(gpt4o.reasoning).toBe(false);
+            expect(gpt4o.modernTokenParam).toBe(true);
+        });
+    });
+
+    describe('supportsThinking and supportsReasoningEffort', () => {
+        it('distinguishes between models that think vs models that accept reasoning_effort parameter', () => {
+            // Models that accept reasoning_effort
+            expect(supportsReasoningEffort('gpt-5.1')).toBe(true);
+            expect(supportsReasoningEffort('o4-mini')).toBe(true);
+            expect(supportsReasoningEffort('gpt-5-pro')).toBe(true);
+
+            // Intrinsic models: they think, but do NOT accept reasoning_effort parameter!
+            expect(supportsThinking('deepseek-reasoner')).toBe(true);
+            expect(supportsReasoningEffort('deepseek-reasoner')).toBe(false);
+
+            expect(supportsThinking('qwen3-next-80b-a3b-thinking')).toBe(true);
+            expect(supportsReasoningEffort('qwen3-next-80b-a3b-thinking')).toBe(false);
+
+            // Non-thinking models
+            expect(supportsThinking('gpt-4o')).toBe(false);
+            expect(supportsReasoningEffort('gpt-4o')).toBe(false);
+        });
+    });
+
+    describe('supportsNoneReasoningEffort', () => {
+        it('identifies models whose reasoning_options include "none"', () => {
+            expect(supportsNoneReasoningEffort('gpt-5.1')).toBe(true);
+            expect(supportsNoneReasoningEffort('gpt-5.2')).toBe(true);
+            expect(supportsNoneReasoningEffort('gpt-5.4')).toBe(true);
+            expect(supportsNoneReasoningEffort('o4-mini')).toBe(false);
+            expect(supportsNoneReasoningEffort('gpt-5-pro')).toBe(false);
+            expect(supportsNoneReasoningEffort('deepseek-reasoner')).toBe(false);
+        });
+    });
+
+    describe('resolveDefaultEffort', () => {
+        it('prefers medium when available in active effort values', () => {
+            expect(resolveDefaultEffort({ values: ['none', 'low', 'medium', 'high'] })).toBe('medium');
+        });
+
+        it('returns single or first active effort when medium is absent', () => {
+            expect(resolveDefaultEffort({ values: ['high'] })).toBe('high');
+            expect(resolveDefaultEffort({ values: ['none', 'minimal', 'max'] })).toBe('minimal');
+        });
+
+        it('returns undefined if no active effort values exist', () => {
+            expect(resolveDefaultEffort({ values: ['none'] })).toBeUndefined();
+            expect(resolveDefaultEffort({ values: [] })).toBeUndefined();
+            expect(resolveDefaultEffort(undefined)).toBeUndefined();
+        });
+    });
+
+    describe('isModernTokenModel', () => {
+        it('identifies models that require max_completion_tokens', () => {
+            expect(isModernTokenModel('gpt-5.1')).toBe(true);
+            expect(isModernTokenModel('gpt-4o')).toBe(true);
+            expect(isModernTokenModel('o4-mini')).toBe(true);
+            expect(isModernTokenModel('gpt-3.5-turbo')).toBe(false);
+        });
+    });
+
+    describe('resolveModel and context length resolution', () => {
+        it('resolves unified model info for reasoning models with context length', () => {
+            const resolved = resolveModel('o3-mini');
+            expect(resolved.name).toBe('o3-mini');
+            expect(resolved.reasoning).toBe(true);
+            expect(resolved.supportsEffort).toBe(true);
+            expect(resolved.supportedEfforts).toEqual(['low', 'medium', 'high']);
+            expect(resolved.supportsNoneEffort).toBe(false);
+            expect(resolved.modernTokenParam).toBe(true);
+            expect(resolved.contextLength).toBe(200000);
+        });
+
+        it('resolves context length from CONTEXT_LENGTH fallback table for non-reasoning models', () => {
+            expect(getModelContextLength('alibaba/qwen-plus')).toBe(1000000);
+            expect(getModelContextLength('claude-3-5-sonnet-20241022')).toBe(200000);
+            expect(getModelContextLength('gpt-4o')).toBe(128000);
+        });
+
+        it('resolves context length via substring fallback matching', () => {
+            // "openai/gpt-4o" contains "gpt-4o"
+            expect(resolveModelContextLength('openai/gpt-4o')).toBe(128000);
+        });
+
+        it('returns undefined for completely unknown models without matching rules', () => {
+            expect(resolveModelContextLength('some-random-unknown-model-xyz')).toBeUndefined();
+        });
+    });
+});
+
+describe('buildChatParams', () => {
+    const messages: ChatMessage[] = [{ role: 'user', content: 'Hello' }];
+
+    it('defaults thinking to enabled on reasoning models when thinking is undefined', () => {
+        const params = buildChatParams({ model: 'gpt-5.1', messages }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBe('medium');
+    });
+
+    it('disables thinking with reasoning_effort: "none" when thinking is false on gpt-5.1', () => {
+        const params = buildChatParams({ model: 'gpt-5.1', messages, thinking: false }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBe('none');
+    });
+
+    it('omits reasoning_effort when thinking is false on o4-mini (does not support none)', () => {
+        const params = buildChatParams({ model: 'o4-mini', messages, thinking: false }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBeUndefined();
+    });
+
+    it('enforces reasoning_effort: "high" on gpt-5-pro', () => {
+        const params = buildChatParams({ model: 'gpt-5-pro', messages }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBe('high');
+    });
+
+    it('never attaches reasoning_effort to intrinsic models (e.g. deepseek-reasoner)', () => {
+        const params = buildChatParams({ model: 'deepseek-reasoner', messages }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBeUndefined();
+    });
+
+    it('omits reasoning_effort on o1-mini and o1-preview (models do not support effort parameter)', () => {
+        const mini = buildChatParams({ model: 'o1-mini', messages }, 'https://api.openai.com/v1');
+        expect(mini.reasoning_effort).toBeUndefined();
+
+        const preview = buildChatParams({ model: 'o1-preview', messages }, 'https://api.openai.com/v1');
+        expect(preview.reasoning_effort).toBeUndefined();
+    });
+
+    it('never attaches reasoning_effort when baseUrl is a third-party non-OpenAI endpoint', () => {
+        const params = buildChatParams(
+            { model: 'my-custom-model', messages },
+            'https://api.deepseek.com/v1'
+        );
+        expect(params.reasoning_effort).toBeUndefined();
+    });
+
+    it('uses explicitly provided reasoningEffort if supported by model values', () => {
+        const params = buildChatParams({ model: 'gpt-5.2', messages, reasoningEffort: 'xhigh' }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBe('xhigh');
+    });
+
+    it('supports max reasoning effort on models that define it (e.g. gpt-5.6-sol)', () => {
+        const params = buildChatParams({ model: 'gpt-5.6-sol', messages, reasoningEffort: 'max' }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBe('max');
+    });
+
+    it('falls back to model-specific default effort if unsupported effort is requested', () => {
+        const params = buildChatParams({ model: 'gpt-5-pro', messages, reasoningEffort: 'minimal' }, 'https://api.openai.com/v1');
+        expect(params.reasoning_effort).toBe('high');
+    });
+
+    it('sets max_completion_tokens for modern models and max_tokens for legacy', () => {
+        const modern = buildChatParams({ model: 'gpt-4o', messages, maxTokens: 2048 }, 'https://api.openai.com/v1');
+        expect(modern.max_completion_tokens).toBe(2048);
+        expect(modern.max_tokens).toBeUndefined();
+
+        const legacy = buildChatParams({ model: 'gpt-3.5-turbo', messages, maxTokens: 1024 }, 'https://api.openai.com/v1');
+        expect(legacy.max_tokens).toBe(1024);
+        expect(legacy.max_completion_tokens).toBeUndefined();
+    });
+});
+
+describe('OpenAIProvider', () => {
+    let provider: OpenAIProvider;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        provider = new OpenAIProvider();
+    });
+
+    describe('getModelInfo', () => {
+        it('dynamically discovers reasoning metadata from API response when available (e.g. OpenRouter)', async () => {
+            mockModelsRetrieve.mockResolvedValueOnce({
+                id: 'deepseek/deepseek-r1',
+                context_length: 64000,
+                reasoning: {
+                    supported_efforts: ['low', 'medium', 'high'],
+                    default_effort: 'medium',
+                },
+            });
+
+            const info = await provider.getModelInfo('deepseek/deepseek-r1');
+            expect(info.contextLength).toBe(64000);
+            expect(info.supportedReasoningEfforts).toEqual(['low', 'medium', 'high']);
+            expect(info.defaultReasoningEffort).toBe('medium');
+            expect(info.thinkingSupported).toBe(true);
+        });
+
+        it('falls back to local models.dev specifications when API returns bare metadata', async () => {
+            mockModelsRetrieve.mockResolvedValueOnce({
+                id: 'gpt-5.1',
+                created: 1780000000,
+                object: 'model',
+                owned_by: 'openai',
+            });
+
+            const info = await provider.getModelInfo('gpt-5.1');
+            expect(info.supportedReasoningEfforts).toEqual(['none', 'low', 'medium', 'high']);
+            expect(info.defaultReasoningEffort).toBe('medium');
+            expect(info.thinkingSupported).toBe(true);
+            expect(info.contextLength).toBe(400000);
+        });
+
+        it('identifies gpt-5-pro as only supporting high reasoning effort', async () => {
+            mockModelsRetrieve.mockResolvedValueOnce({
+                id: 'gpt-5-pro',
+                created: 1780000000,
+                object: 'model',
+                owned_by: 'openai',
+            });
+
+            const info = await provider.getModelInfo('gpt-5-pro');
+            expect(info.supportedReasoningEfforts).toEqual(['high']);
+            expect(info.defaultReasoningEffort).toBe('high');
+            expect(info.thinkingSupported).toBe(true);
+        });
+
+        it('passes timeout of 3000ms to client.models.retrieve to prevent hanging', async () => {
+            mockModelsRetrieve.mockResolvedValueOnce({ id: 'gpt-4o' });
+
+            await provider.getModelInfo('gpt-4o');
+            expect(mockModelsRetrieve).toHaveBeenCalledWith('gpt-4o', { timeout: 3000 });
+        });
+
+        it('falls back gracefully to local catalog when models.retrieve times out or throws', async () => {
+            mockModelsRetrieve.mockRejectedValueOnce(new Error('Request timed out.'));
+
+            const info = await provider.getModelInfo('gpt-4o');
+            expect(info.name).toBe('gpt-4o');
+            expect(info.contextLength).toBe(128000);
+        });
+    });
+
+    describe('chat - streaming and reasoning deltas', () => {
+        async function collectChunks(iterable: AsyncIterable<any>) {
+            const chunks: any[] = [];
+            for await (const chunk of iterable) {
+                chunks.push(chunk);
+            }
+            return chunks;
+        }
+
+        it('yields reasoning_content as chunk.thinking (DeepSeek / vLLM format)', async () => {
+            const mockStream = (async function* () {
+                yield {
+                    choices: [{ delta: { reasoning_content: 'Let me think about this step by step. ' } }],
+                };
+                yield {
+                    choices: [{ delta: { reasoning_content: 'The answer should be 42.' } }],
+                };
+                yield {
+                    choices: [{ delta: { content: 'The final answer is 42.' }, finish_reason: 'stop' }],
+                };
+            })();
+
+            mockChatCompletionsCreate.mockResolvedValueOnce(mockStream);
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'What is 6 * 7?' }];
+            const chunks = await collectChunks(provider.chat({ model: 'deepseek-reasoner', messages }));
+
+            expect(chunks).toHaveLength(3);
+            expect(chunks[0].thinking).toBe('Let me think about this step by step. ');
+            expect(chunks[0].content).toBeUndefined();
+            expect(chunks[1].thinking).toBe('The answer should be 42.');
+            expect(chunks[2].content).toBe('The final answer is 42.');
+        });
+
+        it('yields delta.reasoning as chunk.thinking (OpenRouter format)', async () => {
+            const mockStream = (async function* () {
+                yield {
+                    choices: [{ delta: { reasoning: 'Reflecting on problem...' } }],
+                };
+                yield {
+                    choices: [{ delta: { content: 'Solved!' }, finish_reason: 'stop' }],
+                };
+            })();
+
+            mockChatCompletionsCreate.mockResolvedValueOnce(mockStream);
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Test prompt' }];
+            const chunks = await collectChunks(provider.chat({ model: 'anthropic/claude-3.7-sonnet', messages }));
+
+            expect(chunks[0].thinking).toBe('Reflecting on problem...');
+            expect(chunks[1].content).toBe('Solved!');
+        });
+
+        it('yields delta.thought as chunk.thinking (Gemini compat format)', async () => {
+            const mockStream = (async function* () {
+                yield {
+                    choices: [{ delta: { thought: 'Pondering...' } }],
+                };
+                yield {
+                    choices: [{ delta: { content: 'Here is the output.' }, finish_reason: 'stop' }],
+                };
+            })();
+
+            mockChatCompletionsCreate.mockResolvedValueOnce(mockStream);
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Test prompt' }];
+            const chunks = await collectChunks(provider.chat({ model: 'gemini-2.5-flash', messages }));
+
+            expect(chunks[0].thinking).toBe('Pondering...');
+            expect(chunks[1].content).toBe('Here is the output.');
+        });
+
+        it('extracts in-band <think>...</think> tags streamed in delta.content', async () => {
+            const mockStream = (async function* () {
+                yield {
+                    choices: [{ delta: { content: '<think>I need to multiply' } }],
+                };
+                yield {
+                    choices: [{ delta: { content: ' 6 and 7.</think>42' }, finish_reason: 'stop' }],
+                };
+            })();
+
+            mockChatCompletionsCreate.mockResolvedValueOnce(mockStream);
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Calculate 6*7' }];
+            const chunks = await collectChunks(provider.chat({ model: 'qwen3-thinking', messages }));
+
+            expect(chunks[0].thinking).toBe('I need to multiply');
+            expect(chunks[0].content).toBeUndefined();
+
+            expect(chunks[1].thinking).toBe(' 6 and 7.');
+            expect(chunks[1].content).toBe('42');
+        });
+
+        it('defaults to thinking enabled on reasoning models when thinking option is omitted', async () => {
+            const mockStream = (async function* () {
+                yield { choices: [{ delta: { content: 'Default thinking' }, finish_reason: 'stop' }] };
+            })();
+
+            let capturedParams: any = null;
+            mockChatCompletionsCreate.mockImplementationOnce((params) => {
+                capturedParams = params;
+                return mockStream;
+            });
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Solve problem' }];
+            await collectChunks(provider.chat({ model: 'gpt-5.1', messages }));
+
+            expect(capturedParams.reasoning_effort).toBe('medium');
+        });
+
+        it('attaches include_reasoning: true when targeting OpenRouter', async () => {
+            const mockStream = (async function* () {
+                yield { choices: [{ delta: { content: 'OR response' }, finish_reason: 'stop' }] };
+            })();
+
+            let capturedParams: any = null;
+            mockChatCompletionsCreate.mockImplementationOnce((params) => {
+                capturedParams = params;
+                return mockStream;
+            });
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Test' }];
+            await collectChunks(
+                provider.chat({
+                    model: 'deepseek/deepseek-r1',
+                    messages,
+                    config: { baseUrl: 'https://openrouter.ai/api/v1' },
+                })
+            );
+
+            expect(capturedParams.include_reasoning).toBe(true);
+        });
+
+        it('omits include_reasoning when thinking is false on OpenRouter', async () => {
+            const mockStream = (async function* () {
+                yield { choices: [{ delta: { content: 'OR response' }, finish_reason: 'stop' }] };
+            })();
+
+            let capturedParams: any = null;
+            mockChatCompletionsCreate.mockImplementationOnce((params) => {
+                capturedParams = params;
+                return mockStream;
+            });
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Test' }];
+            await collectChunks(
+                provider.chat({
+                    model: 'deepseek/deepseek-r1',
+                    messages,
+                    thinking: false,
+                    config: { baseUrl: 'https://openrouter.ai/api/v1' },
+                })
+            );
+
+            expect(capturedParams.include_reasoning).toBeUndefined();
+        });
+
+        it('assembles and yields tool calls accumulated across deltas', async () => {
+            const mockStream = (async function* () {
+                yield {
+                    choices: [{
+                        delta: {
+                            tool_calls: [{
+                                index: 0,
+                                id: 'call_123',
+                                function: { name: 'get_weather', arguments: '{"city":' }
+                            }]
+                        }
+                    }]
+                };
+                yield {
+                    choices: [{
+                        delta: {
+                            tool_calls: [{
+                                index: 0,
+                                function: { arguments: '"Paris"}' }
+                            }]
+                        },
+                        finish_reason: 'tool_calls'
+                    }]
+                };
+            })();
+
+            mockChatCompletionsCreate.mockResolvedValueOnce(mockStream);
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Weather in Paris?' }];
+            const chunks = await collectChunks(provider.chat({ model: 'gpt-4o', messages }));
+
+            const toolCallChunk = chunks.find(c => c.tool_calls);
+            expect(toolCallChunk).toBeDefined();
+            expect(toolCallChunk?.tool_calls).toHaveLength(1);
+            expect(toolCallChunk?.tool_calls?.[0]).toEqual({
+                id: 'call_123',
+                type: 'function',
+                function: {
+                    name: 'get_weather',
+                    arguments: { city: 'Paris' },
+                },
+            });
+        });
+    });
+});

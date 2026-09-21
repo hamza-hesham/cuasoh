@@ -1,6 +1,18 @@
 import OpenAI from "openai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
-import { CONTEXT_LENGTH } from "../constants/modelContextLength.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ToolCall } from "./types.js";
+import {
+    DEFAULT_OPENAI_BASE_URL,
+    type ReasoningEffortLevel,
+} from "../constants/models.js";
+import {
+    resolveModel,
+    resolveModelReasoning,
+    resolveDefaultEffort,
+    getEffortOption,
+    isOpenAIEndpoint,
+    isOpenRouter,
+} from "../helpers/models.js";
+import { ThinkTagParser } from "./thinkTagParser.js";
 
 function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatCompletionTool[] {
     if (!tools || tools.length === 0) return [];
@@ -46,13 +58,142 @@ function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompl
                     return {
                         id: id,
                         type: "function" as const,
-                        function: { name: tc.function.name, arguments: typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments) },
+                        function: {
+                            name: tc.function.name,
+                            arguments: typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments)
+                        },
                     };
                 }),
             };
         }
         return { role: m.role as any, content: m.content };
     });
+}
+
+export class ToolCallAccumulator {
+    private toolCalls = new Map<number, { id: string; name: string; args: string }>();
+    private emitted = false;
+
+    processDeltas(deltas?: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[]) {
+        if (!deltas) return;
+        for (const tc of deltas) {
+            let entry = this.toolCalls.get(tc.index);
+            if (!entry) {
+                entry = {
+                    id: tc.id || `call_${tc.index}`,
+                    name: tc.function?.name || "",
+                    args: "",
+                };
+                this.toolCalls.set(tc.index, entry);
+            } else {
+                if (tc.id) {
+                    entry.id = tc.id;
+                }
+                if (tc.function?.name) {
+                    entry.name += tc.function.name;
+                }
+            }
+            if (tc.function?.arguments) {
+                entry.args += tc.function.arguments;
+            }
+        }
+    }
+
+    finalize(): ToolCall[] | undefined {
+        if (this.emitted || this.toolCalls.size === 0) return undefined;
+        this.emitted = true;
+        return Array.from(this.toolCalls.entries())
+            .sort(([a], [b]) => a - b)
+            .map(([index, tc]) => ({
+                id: tc.id || `call_${index}`,
+                type: "function" as const,
+                function: {
+                    name: tc.name,
+                    arguments: safelyParseJSON(tc.args),
+                },
+            }));
+    }
+}
+
+export function buildChatParams(
+    options: {
+        model: string;
+        messages: ChatMessage[];
+        tools?: ToolDefinition[];
+        thinking?: boolean;
+        reasoningEffort?: ReasoningEffortLevel;
+        maxTokens?: number;
+    },
+    baseUrl: string,
+    providerName?: string
+): OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming {
+    const spec = resolveModelReasoning(options.model);
+    const isOpenRouterEndpoint = isOpenRouter(baseUrl, providerName);
+    const isOpenAI = isOpenAIEndpoint(baseUrl);
+
+    const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
+        model: options.model,
+        messages: mapMessages(options.messages),
+        tools: mapTools(options.tools),
+        stream: true,
+        // @ts-ignore
+        stream_options: { include_usage: true },
+    };
+
+    if (options.maxTokens !== undefined) {
+        if (spec.modernTokenParam) {
+            params.max_completion_tokens = options.maxTokens;
+        } else {
+            params.max_tokens = options.maxTokens;
+        }
+    }
+
+    const effortOption = getEffortOption(spec);
+
+    // Only configure reasoning_effort if the model actually supports effort levels
+    // AND the endpoint is official OpenAI / Azure (or OpenRouter)
+    if (effortOption && (isOpenAI || isOpenRouterEndpoint)) {
+        const thinkingEnabled = options.thinking !== false;
+        if (!thinkingEnabled) {
+            if (effortOption.values.includes("none")) {
+                params.reasoning_effort = "none";
+            }
+            // If "none" is not supported (e.g. o1, o3, o4-mini), omit the parameter
+        } else {
+            const requested = options.reasoningEffort;
+            if (requested) {
+                if (effortOption.values.includes(requested)) {
+                    params.reasoning_effort = requested as any;
+                } else {
+                    const fallback = resolveDefaultEffort(effortOption);
+                    if (fallback) {
+                        params.reasoning_effort = fallback as any;
+                    }
+                }
+            } else {
+                const defaultEffort = resolveDefaultEffort(effortOption);
+                if (defaultEffort) {
+                    params.reasoning_effort = defaultEffort as any;
+                }
+            }
+        }
+    }
+
+    if (isOpenRouterEndpoint) {
+        if (options.thinking !== false) {
+            (params as any).include_reasoning = true;
+            const routerEffort = options.reasoningEffort || params.reasoning_effort;
+            if (routerEffort) {
+                (params as any).reasoning = { effort: routerEffort };
+            }
+        } else {
+            if (params.reasoning_effort === "none") {
+                (params as any).reasoning = { effort: "none" };
+            }
+        }
+    }
+
+    return params;
 }
 
 export class OpenAIProvider implements AIProvider {
@@ -63,11 +204,15 @@ export class OpenAIProvider implements AIProvider {
         return !!(config?.apiKey || process.env.OPENAI_API_KEY);
     }
 
-    async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+    private createClient(config?: ProviderConnectionConfig): OpenAI {
         const apiKey = config?.apiKey || process.env.OPENAI_API_KEY || "";
-        const baseUrl = config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+        const baseUrl = config?.baseUrl || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
+        return new OpenAI({ apiKey, baseURL: baseUrl });
+    }
+
+    async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+        const client = this.createClient(config);
         const customModelsStr = config?.customModels || process.env.OPENAI_CUSTOM_MODELS || "";
-        const client = new OpenAI({ apiKey, baseURL: baseUrl });
         
         try {
             const res = await client.models.list();
@@ -87,14 +232,15 @@ export class OpenAIProvider implements AIProvider {
     }
 
     async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
-        const apiKey = config?.apiKey || process.env.OPENAI_API_KEY || "";
-        const baseUrl = config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-        const client = new OpenAI({ apiKey, baseURL: baseUrl });
+        const client = this.createClient(config);
 
         let contextLength: number | undefined = undefined;
+        let supportedReasoningEfforts: string[] | undefined = undefined;
+        let defaultReasoningEffort: string | undefined = undefined;
+        let thinkingSupported: boolean | undefined = undefined;
 
         try {
-            const res = await client.models.retrieve(model) as any;
+            const res = await client.models.retrieve(model, { timeout: 3000 }) as any;
             if (res) {
                 const possibleKeys = ["context_length", "context_window", "max_context_length", "max_position_embeddings", "max_tokens"];
                 for (const key of possibleKeys) {
@@ -103,18 +249,48 @@ export class OpenAIProvider implements AIProvider {
                         break;
                     }
                 }
+
+                // Dynamic API discovery of reasoning capabilities (e.g. OpenRouter or extended proxies)
+                if (res.reasoning) {
+                    thinkingSupported = true;
+                    if (Array.isArray(res.reasoning.supported_efforts)) {
+                        supportedReasoningEfforts = res.reasoning.supported_efforts;
+                    }
+                    if (typeof res.reasoning.default_effort === 'string') {
+                        defaultReasoningEffort = res.reasoning.default_effort;
+                    }
+                } else if (Array.isArray(res.supported_parameters) && res.supported_parameters.includes("reasoning")) {
+                    thinkingSupported = true;
+                }
             }
-        } catch (error) {
-            // Ignore API retrieve errors and fall back to local model match
+        } catch {
+            // Ignore API retrieve errors and fall back to local models.dev metadata
         }
 
+        const resolved = resolveModel(model);
+
         if (contextLength === undefined) {
-            contextLength = getClosestModelMatch(model);
+            contextLength = resolved.contextLength;
+        }
+
+        if (thinkingSupported === undefined) {
+            thinkingSupported = resolved.reasoning;
+        }
+
+        if (!supportedReasoningEfforts && resolved.supportedEfforts.length > 0) {
+            supportedReasoningEfforts = [...resolved.supportedEfforts];
+        }
+
+        if (!defaultReasoningEffort) {
+            defaultReasoningEffort = resolved.defaultEffort;
         }
 
         return {
             name: model,
             contextLength,
+            supportedReasoningEfforts,
+            defaultReasoningEffort,
+            thinkingSupported,
         };
     }
 
@@ -125,156 +301,81 @@ export class OpenAIProvider implements AIProvider {
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
+        reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
     }): AsyncIterable<ChatChunk> {
-        const apiKey = options.config?.apiKey || process.env.OPENAI_API_KEY || "";
-        const baseUrl = options.config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-        const client = new OpenAI({ apiKey, baseURL: baseUrl });
-
-        const requestParams: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
-            model: options.model,
-            messages: mapMessages(options.messages),
-            tools: mapTools(options.tools),
-            stream: true,
-            // @ts-ignore
-            stream_options: { include_usage: true },
-        };
-        if (options.maxTokens !== undefined) {
-            requestParams.max_tokens = options.maxTokens;
-        }
+        const client = this.createClient(options.config);
+        const baseUrl = options.config?.baseUrl || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
+        const requestParams = buildChatParams(options, baseUrl, this.name);
+        const spec = resolveModelReasoning(options.model);
 
         const stream = await client.chat.completions.create(requestParams);
 
-        let currentToolCallIndex = -1;
-        let currentToolCallId = "";
-        let currentToolCallName = "";
-        let currentToolCallArgs = "";
-        let toolCallsAccumulated: any[] = [];
-        let yieldedToolCalls = false;
+        const accumulator = new ToolCallAccumulator();
+        const thinkTagParser = new ThinkTagParser();
+        let hasDeltaReasoning = false;
 
         for await (const chunk of stream) {
-            const delta = chunk.choices[0]?.delta;
+            const delta = chunk.choices[0]?.delta as any;
             const result: ChatChunk = {};
 
             if ((chunk as any).usage) {
                 result.usage = (chunk as any).usage;
             }
 
-            if (delta?.content) {
-                result.content = delta.content;
+            // Check out-of-band reasoning fields (DeepSeek, OpenRouter, Groq, Gemini compat, interleaved)
+            const interleavedKey = spec.interleaved?.field;
+            const thinkingDelta = (interleavedKey ? delta?.[interleavedKey] : undefined) ??
+                delta?.reasoning_content ??
+                delta?.reasoning ??
+                delta?.thought;
+
+            if (thinkingDelta) {
+                hasDeltaReasoning = true;
+                result.thinking = thinkingDelta;
             }
 
-            if (delta?.tool_calls) {
-                for (const tc of delta.tool_calls) {
-                    if (tc.index !== currentToolCallIndex) {
-                        if (currentToolCallIndex >= 0) {
-                            toolCallsAccumulated.push({
-                                id: currentToolCallId || `call_${currentToolCallIndex}`,
-                                function: {
-                                    name: currentToolCallName,
-                                    arguments: safelyParseJSON(currentToolCallArgs),
-                                },
-                            });
-                        }
-                        currentToolCallIndex = tc.index;
-                        currentToolCallId = tc.id || "";
-                        currentToolCallName = tc.function?.name || "";
-                        currentToolCallArgs = "";
+            if (delta?.content) {
+                if (hasDeltaReasoning) {
+                    result.content = delta.content;
+                } else {
+                    const parsed = thinkTagParser.feed(delta.content);
+                    if (parsed.thinking) {
+                        result.thinking = (result.thinking || "") + parsed.thinking;
                     }
-                    if (tc.function?.arguments) {
-                        currentToolCallArgs += tc.function.arguments;
+                    if (parsed.content) {
+                        result.content = parsed.content;
                     }
                 }
             }
+
+            accumulator.processDeltas(delta?.tool_calls);
 
             if (chunk.choices[0]?.finish_reason) {
-                if (currentToolCallIndex >= 0) {
-                    toolCallsAccumulated.push({
-                        id: currentToolCallId || `call_${currentToolCallIndex}`,
-                        function: {
-                            name: currentToolCallName,
-                            arguments: safelyParseJSON(currentToolCallArgs),
-                        },
-                    });
-                    currentToolCallIndex = -1;
-                }
-                if (toolCallsAccumulated.length > 0 && !yieldedToolCalls) {
-                    result.tool_calls = toolCallsAccumulated;
-                    yieldedToolCalls = true;
+                const toolCalls = accumulator.finalize();
+                if (toolCalls) {
+                    result.tool_calls = toolCalls;
                 }
             }
 
-            if (result.content || result.tool_calls || result.usage) {
+            if (result.content || result.thinking || result.tool_calls || result.usage) {
                 yield result;
             }
         }
 
-        if (currentToolCallIndex >= 0 && !yieldedToolCalls) {
-            toolCallsAccumulated.push({
-                id: currentToolCallId || `call_${currentToolCallIndex}`,
-                function: {
-                    name: currentToolCallName,
-                    arguments: safelyParseJSON(currentToolCallArgs),
-                },
-            });
-            currentToolCallIndex = -1;
-        }
-        if (toolCallsAccumulated.length > 0 && !yieldedToolCalls) {
-            yield { tool_calls: toolCallsAccumulated };
-        }
-    }
-}
-
-function normalizeModelName(modelName: string): string {
-    if (!modelName) return "";
-    return modelName
-        .toLowerCase()
-        .replace(/[-\/_\s:]/g, "");
-}
-
-function getClosestModelMatch(modelName: string): number | undefined {
-    if (!modelName) return undefined;
-    const normalizedModel = normalizeModelName(modelName);
-    if (!normalizedModel) return undefined;
-
-    const keys = Object.keys(CONTEXT_LENGTH) as Array<keyof typeof CONTEXT_LENGTH>;
-
-    // 1. Exact match
-    for (const key of keys) {
-        if (normalizedModel === normalizeModelName(key)) {
-            return CONTEXT_LENGTH[key];
-        }
-    }
-
-    // 2. Fallback key is a substring of modelName
-    let bestKey: keyof typeof CONTEXT_LENGTH | null = null;
-    let bestKeyLength = 0;
-    for (const key of keys) {
-        const normalizedKey = normalizeModelName(key);
-        if (normalizedKey && normalizedModel.includes(normalizedKey)) {
-            if (normalizedKey.length > bestKeyLength) {
-                bestKey = key;
-                bestKeyLength = normalizedKey.length;
+        if (!hasDeltaReasoning) {
+            const flushed = thinkTagParser.flush();
+            const flushChunk: ChatChunk = {};
+            if (flushed.thinking) flushChunk.thinking = flushed.thinking;
+            if (flushed.content) flushChunk.content = flushed.content;
+            if (flushChunk.thinking || flushChunk.content) {
+                yield flushChunk;
             }
         }
-    }
-    if (bestKey) {
-        return CONTEXT_LENGTH[bestKey];
-    }
 
-    // 3. modelName is a substring of fallback key
-    for (const key of keys) {
-        const normalizedKey = normalizeModelName(key);
-        if (normalizedKey && normalizedKey.includes(normalizedModel)) {
-            if (bestKey === null || normalizedKey.length < bestKeyLength) {
-                bestKey = key;
-                bestKeyLength = normalizedKey.length;
-            }
+        const remainingTools = accumulator.finalize();
+        if (remainingTools) {
+            yield { tool_calls: remainingTools };
         }
     }
-    if (bestKey) {
-        return CONTEXT_LENGTH[bestKey];
-    }
-
-    return undefined;
 }

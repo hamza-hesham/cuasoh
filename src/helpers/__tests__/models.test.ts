@@ -1,0 +1,230 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+    normalizeModelName,
+    resolveModelReasoning,
+    resolveModelContextLength,
+    getModelContextLength,
+    resolveModel,
+    supportsThinking,
+    supportsReasoningEffort,
+    supportsNoneReasoningEffort,
+    isModernTokenModel,
+    isModernTokenModelName,
+    isOpenAIEndpoint,
+    isOpenRouter,
+    updateDynamicModelCatalog,
+    clearDynamicModelCatalog,
+    getDynamicModelCatalogSize,
+} from '../models.js';
+
+describe('helpers/models', () => {
+    beforeEach(() => {
+        clearDynamicModelCatalog();
+    });
+
+    describe('normalizeModelName', () => {
+        it('normalizes casing and delimiters', () => {
+            expect(normalizeModelName('GPT-4o-Mini')).toBe('gpt4omini');
+            expect(normalizeModelName('openai/gpt-4.1')).toBe('openaigpt4.1');
+            expect(normalizeModelName('deepseek:r1_14b')).toBe('deepseekr114b');
+            expect(normalizeModelName('')).toBe('');
+        });
+    });
+
+    describe('dynamic catalog management', () => {
+        it('updates, counts, and clears dynamic catalog', () => {
+            expect(getDynamicModelCatalogSize()).toBe(0);
+
+            updateDynamicModelCatalog({
+                myprovider: {
+                    models: {
+                        'custom-model': {
+                            reasoning: true,
+                            reasoning_options: [{ type: 'effort', values: ['low', 'high'] }],
+                            limit: { context: 65536 },
+                        },
+                    },
+                },
+            });
+
+            // Stores both 'custom-model' and 'myprovider/custom-model'
+            expect(getDynamicModelCatalogSize()).toBe(2);
+
+            const resolved = resolveModel('custom-model');
+            expect(resolved.reasoning).toBe(true);
+            expect(resolved.contextLength).toBe(65536);
+            expect(resolved.supportsEffort).toBe(true);
+            expect(resolved.defaultEffort).toBe('low');
+
+            clearDynamicModelCatalog();
+            expect(getDynamicModelCatalogSize()).toBe(0);
+        });
+    });
+
+    describe('resolveModelContextLength', () => {
+        it('resolves bundled context lengths', () => {
+            expect(resolveModelContextLength('gpt-4o')).toBe(128000);
+            expect(getModelContextLength('gpt-4o')).toBe(128000);
+        });
+
+        it('resolves context length via pre-normalized fuzzy match', () => {
+            expect(resolveModelContextLength('GPT_4O')).toBe(128000);
+            expect(resolveModelContextLength('openai:gpt-4o')).toBe(128000);
+            expect(resolveModelContextLength('DEEPSEEK_CHAT')).toBe(1000000);
+            expect(resolveModelContextLength('Claude-3-5-Sonnet-20241022')).toBe(200000);
+        });
+
+        it('resolves dynamic catalog context length via pre-normalized match', () => {
+            updateDynamicModelCatalog({
+                provider_x: {
+                    models: {
+                        'my-custom-model': {
+                            limit: { context: 32768 },
+                        },
+                    },
+                },
+            });
+
+            expect(resolveModelContextLength('MY_CUSTOM_MODEL')).toBe(32768);
+            expect(resolveModelContextLength('provider-x/my-custom-model')).toBe(32768);
+        });
+
+        it('returns undefined for unknown models with no match', () => {
+            expect(resolveModelContextLength('completely-unknown-model-xyz')).toBeUndefined();
+        });
+    });
+
+    describe('resolveModelReasoning & heuristics', () => {
+        it('detects o-series reasoning models', () => {
+            const res = resolveModelReasoning('o3-mini');
+            expect(res.reasoning).toBe(true);
+            expect(supportsThinking('o3-mini')).toBe(true);
+            expect(supportsReasoningEffort('o3-mini')).toBe(true);
+        });
+
+        it('detects deepseek-r1 intrinsic reasoning without effort parameter', () => {
+            const res = resolveModelReasoning('deepseek-r1');
+            expect(res.reasoning).toBe(true);
+            expect(supportsReasoningEffort('deepseek-r1')).toBe(false);
+            expect(res.interleaved?.field).toBe('reasoning_content');
+        });
+
+        it('detects dual-mode reasoning effort support (supports "none")', () => {
+            const res = resolveModelReasoning('gpt-5.2');
+            expect(res.reasoning).toBe(true);
+            expect(supportsNoneReasoningEffort('gpt-5.2')).toBe(true);
+        });
+
+        it('detects o1-mini and o1-preview as reasoning models without effort parameter support', () => {
+            const resMini = resolveModelReasoning('o1-mini');
+            expect(resMini.reasoning).toBe(true);
+            expect(supportsThinking('o1-mini')).toBe(true);
+            expect(supportsReasoningEffort('o1-mini')).toBe(false);
+            expect(isModernTokenModel('o1-mini')).toBe(true);
+
+            const resPreview = resolveModelReasoning('o1-preview');
+            expect(resPreview.reasoning).toBe(true);
+            expect(supportsReasoningEffort('o1-preview')).toBe(false);
+            expect(isModernTokenModel('o1-preview')).toBe(true);
+        });
+
+        it('does not assign modernTokenParam to legacy openai models in dynamic catalog', () => {
+            updateDynamicModelCatalog({
+                openai: {
+                    models: {
+                        'gpt-3.5-turbo': {
+                            limit: { context: 16385 },
+                        },
+                        'gpt-4': {
+                            limit: { context: 8192 },
+                        },
+                        'gpt-4o': {
+                            limit: { context: 128000 },
+                        },
+                    },
+                },
+                proxy_provider: {
+                    models: {
+                        'gpt-4o': {
+                            limit: { context: 128000 },
+                        },
+                    },
+                },
+            });
+
+            expect(isModernTokenModel('gpt-3.5-turbo')).toBe(false);
+            expect(isModernTokenModel('gpt-4')).toBe(false);
+            // gpt-4o preserves modernTokenParam despite proxy_provider iterating after openai
+            expect(isModernTokenModel('gpt-4o')).toBe(true);
+        });
+
+        it('identifies modern token models', () => {
+            expect(isModernTokenModel('gpt-4o')).toBe(true);
+            expect(isModernTokenModel('gpt-4.1')).toBe(true);
+            expect(isModernTokenModel('gpt-3.5-turbo')).toBe(false);
+        });
+
+        it('handles delimiter boundaries correctly for tagged and prefixed model names', () => {
+            // Colon delimiters (Ollama, tagged providers)
+            expect(isModernTokenModelName('openai:o3-mini')).toBe(true);
+            expect(isModernTokenModelName('ollama:gpt-4o')).toBe(true);
+            expect(isModernTokenModelName('azure:o1')).toBe(true);
+            expect(isModernTokenModelName('openai:o1-mini')).toBe(true);
+            expect(isModernTokenModelName('openai:gpt-3.5-turbo')).toBe(false);
+            expect(isModernTokenModelName('openai:gpt-4')).toBe(false);
+            expect(isModernTokenModelName('openai:deepseek-r1')).toBe(false);
+
+            // Underscore delimiters
+            expect(isModernTokenModelName('custom_o3-mini')).toBe(true);
+            expect(isModernTokenModelName('provider_gpt-4o')).toBe(true);
+
+            // Whitespace delimiters
+            expect(isModernTokenModelName('provider o1')).toBe(true);
+
+            // Slash delimiters (OpenRouter style)
+            expect(isModernTokenModelName('openai/o3-mini')).toBe(true);
+            expect(isModernTokenModelName('openai/gpt-4o')).toBe(true);
+
+            // Heuristic reasoning resolution with delimiters
+            const o3Tagged = resolveModelReasoning('openai:o3-mini');
+            expect(o3Tagged.reasoning).toBe(true);
+            expect(supportsThinking('openai:o3-mini')).toBe(true);
+            expect(supportsReasoningEffort('openai:o3-mini')).toBe(true);
+            expect(isModernTokenModel('openai:o3-mini')).toBe(true);
+
+            const o1MiniTagged = resolveModelReasoning('openai:o1-mini');
+            expect(o1MiniTagged.reasoning).toBe(true);
+            expect(supportsThinking('openai:o1-mini')).toBe(true);
+            expect(supportsReasoningEffort('openai:o1-mini')).toBe(false);
+            expect(isModernTokenModel('openai:o1-mini')).toBe(true);
+
+            const o1PreviewTagged = resolveModelReasoning('ollama:o1-preview');
+            expect(o1PreviewTagged.reasoning).toBe(true);
+            expect(supportsReasoningEffort('ollama:o1-preview')).toBe(false);
+            expect(isModernTokenModel('ollama:o1-preview')).toBe(true);
+
+            const azureO1 = resolveModelReasoning('azure:o1');
+            expect(azureO1.reasoning).toBe(true);
+            expect(supportsReasoningEffort('azure:o1')).toBe(true);
+
+            const customO3 = resolveModelReasoning('custom_o3-mini');
+            expect(customO3.reasoning).toBe(true);
+            expect(supportsReasoningEffort('custom_o3-mini')).toBe(true);
+        });
+    });
+
+    describe('endpoint helpers', () => {
+        it('identifies OpenAI endpoints', () => {
+            expect(isOpenAIEndpoint(undefined)).toBe(true);
+            expect(isOpenAIEndpoint('https://api.openai.com/v1')).toBe(true);
+            expect(isOpenAIEndpoint('https://myresource.openai.azure.com')).toBe(true);
+            expect(isOpenAIEndpoint('http://localhost:11434/v1')).toBe(false);
+        });
+
+        it('identifies OpenRouter endpoints', () => {
+            expect(isOpenRouter('https://openrouter.ai/api/v1')).toBe(true);
+            expect(isOpenRouter(undefined, 'openrouter')).toBe(true);
+            expect(isOpenRouter('https://api.openai.com/v1', 'openai')).toBe(false);
+        });
+    });
+});

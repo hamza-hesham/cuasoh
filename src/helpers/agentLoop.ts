@@ -1,4 +1,4 @@
-import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig } from '../providers/types.js';
+import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel } from '../providers/types.js';
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { dispatchTool, type ToolContext, type ConfirmationCallback } from '../tools/registry.js';
 import { isRetryableError } from './retryErrors.js';
@@ -23,6 +23,8 @@ export interface RunAgentLoopOptions {
     tools: ToolDefinition[];
     signal: AbortSignal;
     agentMode?: "plan" | "build" | undefined;
+    thinking?: boolean | undefined;
+    reasoningEffort?: ReasoningEffortLevel | undefined;
     lastUsageTokens?: number | undefined;
     contextLength?: number | undefined;
 
@@ -66,6 +68,8 @@ export async function* runAgentLoop({
     tools,
     signal,
     agentMode,
+    thinking,
+    reasoningEffort,
     lastUsageTokens,
     contextLength,
     dispatchContext = {},
@@ -107,6 +111,8 @@ export async function* runAgentLoop({
             signal
         };
         if (providerConfig) chatOptions.config = providerConfig;
+        if (thinking !== undefined) chatOptions.thinking = thinking;
+        if (reasoningEffort !== undefined) chatOptions.reasoningEffort = reasoningEffort;
 
         try {
             const stream = provider.chat(chatOptions);

@@ -1,5 +1,5 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
-import type { ChatMessage, ToolDefinition, ToolCall } from '../providers/types.js';
+import { useState, useCallback, useRef } from 'react';
+import type { ChatMessage, ProviderConnectionConfig, ReasoningEffortLevel } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
 import { getTools } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
@@ -9,15 +9,17 @@ import { isCompactingSession } from '../helpers/compaction.js';
 
 interface UseChatOptions {
     provider: AIProvider;
-    providerConfig?: { apiKey?: string; baseUrl?: string };
+    providerConfig?: ProviderConnectionConfig;
     model: string;
     messages: ChatMessage[];
     onMessagesChange: (messages: ChatMessage[]) => void;
     agentMode?: "plan" | "build";
+    thinking?: boolean;
+    reasoningEffort?: ReasoningEffortLevel;
     onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }) => void;
 }
 
-export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, onTokenUsage }: UseChatOptions) {
+export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, onTokenUsage }: UseChatOptions) {
     const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation } = useUI();
     const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null)
@@ -57,6 +59,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 tools,
                 signal: controller.signal,
                 agentMode,
+                thinking,
+                reasoningEffort,
                 dispatchContext: {},
                 requestToolConfirmation
             });

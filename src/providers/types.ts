@@ -42,6 +42,10 @@ export interface ChatChunk {
     };
 }
 
+import type { ReasoningEffortLevel } from "../constants/models.js";
+
+export type { ReasoningEffortLevel };
+
 export interface ChatStreamResponse {
     stream: AsyncIterable<ChatChunk>;
 }
@@ -50,6 +54,9 @@ export interface ModelInfo {
     name: string;
     displayName?: string;
     contextLength?: number | undefined;
+    supportedReasoningEfforts?: string[] | undefined;
+    defaultReasoningEffort?: string | undefined;
+    thinkingSupported?: boolean | undefined;
 }
 
 export interface ProviderConnectionConfig {
@@ -71,6 +78,7 @@ export interface AIProvider {
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
+        reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
     }): AsyncIterable<ChatChunk>;
 }
