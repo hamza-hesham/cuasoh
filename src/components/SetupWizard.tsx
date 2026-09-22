@@ -1,10 +1,11 @@
 import React, { useState, useCallback } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { TextInput } from '@inkjs/ui';
 import { listProviders, isProviderConfigured, getProvider, registerProvider } from '../providers/registry.js';
 import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
 import { defaultBaseUrlFor, withProviderEntry } from '../helpers/providerSetup.js';
+import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
 interface SetupWizardProps {
     existingConfig?: AppConfig | null;
@@ -27,9 +28,7 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
     const [providerIndex, setProviderIndex] = useState(0);
     const [modelIndex, setModelIndex] = useState(0);
 
-    const { stdout } = useStdout();
-    const termWidth = stdout.columns ?? 80;
-    const termHeight = stdout.rows ?? 24;
+    const { columns: termWidth, rows: termHeight } = useTerminalSize();
 
     useInput((_input, key) => {
         if (step === 'provider') {

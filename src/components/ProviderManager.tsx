@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { AddProviderWizard } from './AddProviderWizard.js';
 import { useProviderManager, type ManagedProvider } from '../hooks/useProviderManager.js';
@@ -61,9 +61,8 @@ export function ProviderManager({
         onConfigChange,
     });
 
-    const { stdout } = useStdout();
-    const termHeight = stdout.rows ?? terminalHeight;
-    const termWidth = stdout.columns ?? terminalWidth;
+    const termHeight = terminalHeight;
+    const termWidth = terminalWidth;
     const scrollRef = useRef<ScrollViewRef>(null);
     const [scrollOffset, setScrollOffset] = useState(0);
     const [contentHeight, setContentHeight] = useState(0);
@@ -72,12 +71,10 @@ export function ProviderManager({
     const [activationLoading, setActivationLoading] = useState<string | null>(null);
     const [activationError, setActivationError] = useState<ActivationErrorState | null>(null);
 
-    // Re-measure on terminal resize (Ink doesn't propagate resize to ScrollView automatically)
+    // Re-measure on terminal resize
     useEffect(() => {
-        const onResize = () => scrollRef.current?.remeasure();
-        process.stdout.on('resize', onResize);
-        return () => { process.stdout.off('resize', onResize); };
-    }, []);
+        scrollRef.current?.remeasure();
+    }, [terminalHeight, terminalWidth]);
 
     // Keep the selected provider in view when selection changes
     useEffect(() => {

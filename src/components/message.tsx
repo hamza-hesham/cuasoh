@@ -67,7 +67,21 @@ export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({ content }: { 
     );
 });
 
-let frozenWelcome: React.ReactElement | null = null;
+let initialModel: string | undefined;
+let initialProvider: string | undefined;
+let initialIsFreshSession: boolean | undefined;
+const cachedWelcomeElements = new Map<string, React.ReactElement>();
+
+export function resetWelcomeMessageCache() {
+    initialModel = undefined;
+    initialProvider = undefined;
+    initialIsFreshSession = undefined;
+    cachedWelcomeElements.clear();
+}
+
+function getEffectiveWidth(width?: number): number {
+    return width ?? (typeof process !== 'undefined' ? process.stdout?.columns : undefined) ?? 80;
+}
 
 export const WelcomeMessage = React.memo(
     function WelcomeMessage({
@@ -81,9 +95,22 @@ export const WelcomeMessage = React.memo(
         provider?: string | undefined;
         terminalWidth?: number | undefined;
     }) {
-        if (frozenWelcome) return frozenWelcome;
+        if (initialModel === undefined && model) {
+            initialModel = model;
+        }
+        if (initialProvider === undefined && provider) {
+            initialProvider = provider;
+        }
+        const displayModel = initialModel ?? model;
+        const displayProvider = initialProvider ?? provider;
 
-        const terminalWidth = propWidth ?? process.stdout.columns ?? 80;
+        const terminalWidth = getEffectiveWidth(propWidth);
+        const cacheKey = `${terminalWidth}:${content}`;
+
+        if (cachedWelcomeElements.has(cacheKey)) {
+            return cachedWelcomeElements.get(cacheKey)!;
+        }
+
         const isWide = terminalWidth >= 80;
 
         const env = getStartupEnv();
@@ -93,7 +120,10 @@ export const WelcomeMessage = React.memo(
         const maxPathLen = isWide ? Math.min(36, Math.max(20, terminalWidth - 52)) : 30;
         const displayPath = truncateMiddle(formatPath(rootDir), maxPathLen);
 
-        const isFreshSession = !(sessionStore.getSnapshot()?.messages || []).some((m) => m.role === "user");
+        if (initialIsFreshSession === undefined) {
+            initialIsFreshSession = !(sessionStore.getSnapshot()?.messages || []).some((m) => m.role === "user");
+        }
+        const isFreshSession = initialIsFreshSession;
 
         const suggestedPrompts = [
             'Explain the architecture of this project',
@@ -114,26 +144,23 @@ export const WelcomeMessage = React.memo(
         );
 
         if (!isWide) {
-            frozenWelcome = (
+            const compactElement = (
                 <Box flexDirection="column" gap={1} marginBottom={1}>
-                    <Box flexDirection="row" gap={2} alignItems="flex-start">
-                        <ShadedAsciiArt content={ASCII_ART} />
-                        <Box flexDirection="column">
-                            <Box flexDirection="row" gap={1} alignItems="center">
-                                <Text bold color="cyan">{APP_NAME}</Text>
-                                <Text color="gray">v{APP_VERSION}</Text>
-                            </Box>
-                            <Text color="white">
-                                {displayPath}
-                                {gitBranch ? <Text color="magenta"> ({gitBranch})</Text> : null}
-                            </Text>
-                            {model && (
-                                <Text color="gray">
-                                    <Text color="cyan">{model}</Text>
-                                    {provider ? ` · ${provider}` : ''}
-                                </Text>
-                            )}
+                    <Box flexDirection="column">
+                        <Box flexDirection="row" gap={1} alignItems="center">
+                            <Text bold color="cyan">{APP_NAME}</Text>
+                            <Text color="gray">v{APP_VERSION}</Text>
                         </Box>
+                        <Text color="white">
+                            {displayPath}
+                            {gitBranch ? <Text color="magenta"> ({gitBranch})</Text> : null}
+                        </Text>
+                        {displayModel && (
+                            <Text color="gray">
+                                <Text color="cyan">{displayModel}</Text>
+                                {displayProvider ? ` · ${displayProvider}` : ''}
+                            </Text>
+                        )}
                     </Box>
                     <Box
                         flexDirection="column"
@@ -159,7 +186,8 @@ export const WelcomeMessage = React.memo(
                     </Box>
                 </Box>
             );
-            return frozenWelcome;
+            cachedWelcomeElements.set(cacheKey, compactElement);
+            return compactElement;
         }
 
         const card = (
@@ -180,11 +208,11 @@ export const WelcomeMessage = React.memo(
                     <Text color="white">{displayPath}</Text>
                     {gitBranch && <Text color="magenta"> ({gitBranch})</Text>}
                 </Box>
-                {model && (
+                {displayModel && (
                     <Box flexDirection="row">
                         <Box width={12}><Text color="gray">Model:</Text></Box>
-                        <Text color="cyan">{model}</Text>
-                        {provider && <Text color="gray"> · {provider}</Text>}
+                        <Text color="cyan">{displayModel}</Text>
+                        {displayProvider && <Text color="gray"> · {displayProvider}</Text>}
                     </Box>
                 )}
                 <Box height={1} />
@@ -207,16 +235,18 @@ export const WelcomeMessage = React.memo(
             </Box>
         );
 
-        frozenWelcome = (
+        const wideElement = (
             <Box flexDirection="row" gap={2} marginBottom={1} alignItems="flex-start">
                 <ShadedAsciiArt content={content} />
                 {card}
             </Box>
         );
-        return frozenWelcome;
+        cachedWelcomeElements.set(cacheKey, wideElement);
+        return wideElement;
     },
-    // Already frozen once mounted: ignore every later prop change.
-    (prevProps, nextProps) => prevProps.content === nextProps.content
+    (prevProps, nextProps) =>
+        prevProps.content === nextProps.content &&
+        getEffectiveWidth(prevProps.terminalWidth) === getEffectiveWidth(nextProps.terminalWidth)
 );
 
 export const AsciiArtMessage = WelcomeMessage;

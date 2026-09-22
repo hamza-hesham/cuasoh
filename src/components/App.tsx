@@ -1,4 +1,4 @@
-import { Box, Text, useStdout, useInput } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { AppConfig } from '../config.js';
@@ -17,6 +17,7 @@ import { loadConfig, saveConfig } from '../config.js';
 import { useSession } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
+import { useTerminalSize } from '../hooks/useTerminalSize.js';
 import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
 import { TasksView } from './TasksView.js';
@@ -27,9 +28,7 @@ interface AppProps {
 }
 
 export function App({ initialConfig }: AppProps) {
-    const { stdout } = useStdout();
-    const terminalHeight = stdout.rows ?? 24;
-    const terminalWidth = stdout.columns ?? 80;
+    const { columns: terminalWidth, rows: terminalHeight } = useTerminalSize();
     const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const abortRef = useRef(false);
@@ -76,6 +75,12 @@ export function App({ initialConfig }: AppProps) {
     useEffect(() => {
         chatScrollRef.current?.scrollToBottom();
     }, [session.messages]);
+
+    useEffect(() => {
+        chatScrollRef.current?.remeasure();
+        secondaryScrollRef.current?.remeasure();
+        chatScrollRef.current?.scrollToBottom();
+    }, [terminalHeight, terminalWidth]);
 
     const { messages, streamingMessage, sendMessage, handleCommandResult, abort } = useChat({
         provider,
