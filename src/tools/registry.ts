@@ -108,25 +108,28 @@ export const tools: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'grep',
-      description: `Searches for a pattern in files. Returns the first 100 matches.
+      description: `Searches for a regex pattern in files using JavaScript RegExp syntax. Returns the first 100 matches.
       
-      IMPORTANT: 
-      - Use the recursive flag when searching in a directory.
+      Automatically excludes node_modules, .git, dist, and other common build/cache directories.
       `,
       parameters: {
         type: 'object',
         properties: {
           pattern: {
             type: 'string',
-            description: 'The pattern to search for'
+            description: 'A JavaScript-compatible regular expression pattern to search for'
           },
           directory: {
             type: 'string',
-            description: 'The directory to search in'
+            description: 'The file or directory path to search in. Relative paths are resolved from the project root.'
           },
           recursive: {
             type: 'boolean',
-            description: 'Whether to search recursively'
+            description: 'Whether to search recursively into subdirectories (default: true)'
+          },
+          caseInsensitive: {
+            type: 'boolean',
+            description: 'Whether to perform a case-insensitive search (default: false)'
           }
         },
         required: ['pattern']
@@ -177,7 +180,11 @@ const handlers = new Map<string, ToolHandler>([
   ["update_task", async ({ id, updates }) => (await updateTask(id!, typeof updates === 'string' ? JSON.parse(updates) : updates)) ?? "Task not found"],
   ["get_tasks", () => getTasks()!],
   ["switch_agent_mode", async ({ mode }) => switchAgentMode(mode as "plan" | "build")],
-  ["grep", async ({ pattern, directory, recursive }) => grep(pattern!, directory as string, recursive as "true" | "false")],
+  ["grep", async ({ pattern, directory, recursive, caseInsensitive }) => {
+    const isRecursive = recursive !== false && recursive !== 'false';
+    const isCaseInsensitive = caseInsensitive === true || caseInsensitive === 'true';
+    return grep(pattern!, directory as string, isRecursive, isCaseInsensitive);
+  }],
 ]);
 
 export async function dispatchTool(
