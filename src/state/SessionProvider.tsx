@@ -1,6 +1,6 @@
 import { useSyncExternalStore, useEffect, useState } from "react";
 import { Box, Text } from "ink";
-import { type Session, createSession, saveSession, getSessionPath, loadSession } from "../state/sessions.js";
+import { type Session, createSession, saveSession, getSessionPath, loadSession, ensureSessionFolders } from "../state/sessions.js";
 
 type Listener = () => void;
 
@@ -38,6 +38,7 @@ export function SessionProvider({ children, initialSessionId }: { children: Reac
                 if (initialSessionId) {
                     const loaded = await loadSession(getSessionPath(initialSessionId));
                     if (loaded) {
+                        await ensureSessionFolders(loaded.id);
                         sessionStore._setSession(loaded);
                         return;
                     } else {

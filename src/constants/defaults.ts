@@ -13,3 +13,6 @@ export const COMPACTION_THRESHOLD = 0.8;
  */
 export const COMPACTION_SUMMARY_LIMIT = 2000;
 
+export const APP_VERSION = "1.0.0";
+export const APP_NAME = "Lite Code";
+

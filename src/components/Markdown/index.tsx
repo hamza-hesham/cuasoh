@@ -27,5 +27,5 @@ export function Markdown({ md }: MarkdownProps) {
         (node: any, i: number) => renderNode(node, i)
     );
 
-    return <Box flexDirection="column">{children}</Box>;
+    return <Box flexDirection="column" gap={1}>{children}</Box>;
 }

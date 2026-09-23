@@ -1,34 +1,32 @@
 import React, { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import { UserMessage, AssistantMessage, CommandMessage, ToolMessage, CompactionMessage } from './message.js';
+import { UserMessage, AssistantMessage, CommandMessage, ToolMessage, CompactionMessage, WelcomeMessage } from './message.js';
 import type { ChatMessage } from '../providers/types.js';
 import { useUI } from '../state/UIProvider.js';
 import { useSession } from '../state/SessionProvider.js';
 import type { CompactionFlag } from '../state/sessions.js';
-import WaveText from './ui/WaveText.js';
+import { ASCII_ART } from '../constants/asciiArt.js';
 
 interface ChatAreaProps {
     messages: ChatMessage[];
-    streamingMessage?: ChatMessage | null;
+    streamingMessage?: ChatMessage | null | undefined;
     scrollRef: React.RefObject<ScrollViewRef>;
     terminalHeight: number;
+    terminalWidth?: number | undefined;
+    model?: string | undefined;
+    provider?: string | undefined;
 }
-
-const LITE_CODE_LOGO = ` /$$       /$$   /$$                      /$$$$$$                  /$$          
-| $$      |__/  | $$                     /$$__  $$                | $$          
-| $$       /$$ /$$$$$$    /$$$$$$       | $$  \__/  /$$$$$$   /$$$$$$$  /$$$$$$ 
-| $$      | $$|_  $$_/   /$$__  $$      | $$       /$$__  $$ /$$__  $$ /$$__  $$
-| $$      | $$  | $$    | $$$$$$$$      | $$      | $$  \ $$| $$  | $$| $$$$$$$$
-| $$      | $$  | $$ /$$| $$_____/      | $$    $$| $$  | $$| $$  | $$| $$_____/
-| $$$$$$$$| $$  |  $$$$/|  $$$$$$$      |  $$$$$$/|  $$$$$$/|  $$$$$$$|  $$$$$$$
-|________/|__/   \___/   \_______/       \______/  \______/  \_______/ \_______/
-                                                                                
-                                                                                
-                                                                                `;
-
-
-export const ChatArea = React.memo(function ChatArea({ messages, streamingMessage, scrollRef, terminalHeight }: ChatAreaProps) {
+ 
+export const ChatArea = React.memo(function ChatArea({
+    messages,
+    streamingMessage,
+    scrollRef,
+    terminalHeight,
+    terminalWidth,
+    model,
+    provider,
+}: ChatAreaProps) {
     const { isStreaming, isToolDetailsExpanded } = useUI();
     const { session } = useSession();
     const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
@@ -78,87 +76,85 @@ export const ChatArea = React.memo(function ChatArea({ messages, streamingMessag
     const chatAreaHeight = terminalHeight - 7;
 
     return (
-        displayItems.length > 0 ? (
-            <Box flexGrow={1} flexShrink={1} flexDirection="column">
-                <Box flexDirection="column" height="100%" paddingX={1} paddingY={0} overflowY="hidden">
-                    <ScrollView ref={scrollRef}>
-                        {displayItems.map((item, i) => {
-                            if (item.kind === 'compaction') {
-                                return (
-                                    <CompactionMessage
-                                        key={`compaction-${item.flag.timestamp || item.flag.messageIndex}`}
-                                        summary={item.flag.summary}
-                                        timestamp={item.flag.timestamp}
-                                        compactedCount={item.compactedCount}
-                                        {...(item.flag.model ? { model: item.flag.model } : {})}
-                                    />
-                                );
-                            }
+        <Box flexGrow={1} flexShrink={1} flexDirection="column" overflow="hidden">
+            <Box flexDirection="column" height="100%" paddingX={1} paddingY={0} overflowY="hidden">
+                <ScrollView ref={scrollRef}>
+                    {displayItems.map((item, i) => {
+                        if (item.kind === 'compaction') {
+                            return (
+                                <CompactionMessage
+                                    key={`compaction-${item.flag.timestamp || item.flag.messageIndex}`}
+                                    summary={item.flag.summary}
+                                    timestamp={item.flag.timestamp}
+                                    compactedCount={item.compactedCount}
+                                    {...(item.flag.model ? { model: item.flag.model } : {})}
+                                />
+                            );
+                        }
 
-                            const msg = item.msg;
-                            const key = `${msg.role}-${item.originalIndex}`;
+                        const msg = item.msg;
+                        const key = `${msg.role}-${item.originalIndex}`;
 
-                            if (msg.role === 'user') {
-                                return <UserMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
-                            }
-                            if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
-                                return (
-                                    <Box key={key} flexDirection="column">
-                                        {(msg.thinking || msg.content) ? (
-                                            <AssistantMessage
-                                                key={`${key}-content`}
-                                                content={msg.content || ''}
-                                                metadata={msg.metadata}
-                                                thinking={msg.thinking}
-                                                isStreaming={isStreaming && i === displayItems.length - 1}
+                        if (msg.role === 'user') {
+                            return <UserMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
+                        }
+                        if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
+                            return (
+                                <Box key={key} flexDirection="column">
+                                    {(msg.thinking || msg.content) ? (
+                                        <AssistantMessage
+                                            key={`${key}-content`}
+                                            content={msg.content || ''}
+                                            metadata={msg.metadata}
+                                            thinking={msg.thinking}
+                                            isStreaming={isStreaming && i === displayItems.length - 1}
+                                        />
+                                    ) : null}
+                                    {msg.tool_calls.map((toolCall, toolIndex) => {
+                                        const toolName = toolCall.function?.name || '';
+                                        const args = toolCall.function?.arguments;
+                                        const toolKey = toolCall.id ? `${key}-tool-${toolCall.id}` : `${key}-tool-${toolIndex}`;
+                                        return (
+                                            <ToolMessage
+                                                key={toolKey}
+                                                toolName={toolName}
+                                                args={args as Record<string, string>}
+                                                isExpanded={isToolDetailsExpanded}
                                             />
-                                        ) : null}
-                                        {msg.tool_calls.map((toolCall, toolIndex) => {
-                                            const toolName = toolCall.function?.name || '';
-                                            const args = toolCall.function?.arguments;
-                                            const toolKey = toolCall.id ? `${key}-tool-${toolCall.id}` : `${key}-tool-${toolIndex}`;
-                                            return (
-                                                <ToolMessage
-                                                    key={toolKey}
-                                                    toolName={toolName}
-                                                    args={args as Record<string, string>}
-                                                    isExpanded={isToolDetailsExpanded}
-                                                />
-                                            );
-                                        })}
-                                    </Box>
-                                );
-                            }
-                            if (msg.role === 'assistant') {
+                                        );
+                                    })}
+                                </Box>
+                            );
+                        }
+                        if (msg.role === 'assistant') {
+                            return (
+                                <AssistantMessage
+                                    key={key}
+                                    content={msg.content || ''}
+                                    metadata={msg.metadata}
+                                    thinking={msg.thinking}
+                                    isStreaming={isStreaming && i === displayItems.length - 1}
+                                />
+                            );
+                        }
+                        if (msg.role === 'command') {
+                            if (msg.content === ASCII_ART || msg.metadata?.isAsciiArt) {
                                 return (
-                                    <AssistantMessage
+                                    <WelcomeMessage
                                         key={key}
-                                        content={msg.content || ''}
-                                        metadata={msg.metadata}
-                                        thinking={msg.thinking}
-                                        isStreaming={isStreaming && i === displayItems.length - 1}
+                                        content={msg.content || ASCII_ART}
+                                        model={model}
+                                        provider={provider}
+                                        terminalWidth={terminalWidth}
                                     />
                                 );
                             }
-                            if (msg.role === 'command') {
-                                return <CommandMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
-                            }
-                            return null;
-                        })}
-                    </ScrollView>
-                </Box>
+                            return <CommandMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
+                        }
+                        return null;
+                    })}
+                </ScrollView>
             </Box>
-        ) : (
-            <Box flexGrow={1} flexShrink={1} backgroundColor='#1e1e1e' padding={1} alignItems='center' flexDirection="column">
-                <Box flexDirection='column' alignItems='center'>
-                    <Box height={1} />
-                    <Text>Welcome to</Text>
-                    <Box height={1} />
-                    <WaveText text={LITE_CODE_LOGO} options={{ color: 'cyan', frequency: 1, intensity: 2, speed: 1, minBrightness: 30 }} />
-                    <Box height={1} />
-                    <Text>Type "/help" for a list of commands.</Text>
-                </Box>
-            </Box>
-        )
+        </Box>
     );
 });

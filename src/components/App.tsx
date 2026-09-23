@@ -1,4 +1,4 @@
-import { Box, Text, useStdout, useInput } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { AppConfig } from '../config.js';
@@ -17,6 +17,7 @@ import { loadConfig, saveConfig } from '../config.js';
 import { useSession } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
+import { useTerminalSize } from '../hooks/useTerminalSize.js';
 import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
 import { TasksView } from './TasksView.js';
@@ -27,9 +28,7 @@ interface AppProps {
 }
 
 export function App({ initialConfig }: AppProps) {
-    const { stdout } = useStdout();
-    const terminalHeight = stdout.rows ?? 24;
-    const terminalWidth = stdout.columns ?? 80;
+    const { columns: terminalWidth, rows: terminalHeight } = useTerminalSize();
     const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const abortRef = useRef(false);
@@ -76,6 +75,12 @@ export function App({ initialConfig }: AppProps) {
     useEffect(() => {
         chatScrollRef.current?.scrollToBottom();
     }, [session.messages]);
+
+    useEffect(() => {
+        chatScrollRef.current?.remeasure();
+        secondaryScrollRef.current?.remeasure();
+        chatScrollRef.current?.scrollToBottom();
+    }, [terminalHeight, terminalWidth]);
 
     const { messages, streamingMessage, sendMessage, handleCommandResult, abort } = useChat({
         provider,
@@ -262,7 +267,15 @@ export function App({ initialConfig }: AppProps) {
             <Box flexDirection="row">
                 <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
                     {!isConfirmationExpanded && (
-                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={chatScrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea
+                            messages={session.messages}
+                            streamingMessage={streamingMessage}
+                            scrollRef={chatScrollRef}
+                            terminalHeight={terminalHeight}
+                            terminalWidth={terminalWidth}
+                            model={model}
+                            provider={provider?.displayName || provider?.name}
+                        />
                     )}
                     <ConfirmationModal
                         toolName={pendingConfirmation.toolName}
@@ -374,7 +387,15 @@ export function App({ initialConfig }: AppProps) {
                     />
                 ) : (
                     <>
-                        <ChatArea messages={session.messages} streamingMessage={streamingMessage} scrollRef={chatScrollRef} terminalHeight={terminalHeight} />
+                        <ChatArea
+                            messages={session.messages}
+                            streamingMessage={streamingMessage}
+                            scrollRef={chatScrollRef}
+                            terminalHeight={terminalHeight}
+                            terminalWidth={terminalWidth}
+                            model={model}
+                            provider={provider?.displayName || provider?.name}
+                        />
 
                         {activeView === 'tasks' ? (
                             <TasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
@@ -387,9 +408,20 @@ export function App({ initialConfig }: AppProps) {
                                     value={value}
                                     onSubmit={handleSubmit}
                                     onChange={onInputChange}
-                                    placeholder="Type a message or /help..."
+                                    placeholder="Type a message or / for commands..."
                                 />
-                                <CommandPanel visible={showCommand} commands={commands} input={value} onInput={onCommandSelect} terminalHeight={terminalHeight} />
+                                <CommandPanel
+                                    visible={showCommand}
+                                    commands={commands}
+                                    input={value}
+                                    onInput={onCommandSelect}
+                                    onClose={() => {
+                                        setShowCommand(false);
+                                        setValue('');
+                                    }}
+                                    terminalHeight={terminalHeight}
+                                    terminalWidth={terminalWidth}
+                                />
                                 <Footer
                                     model={model}
                                     provider={provider.displayName}

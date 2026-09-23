@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Text, Newline } from "ink";
+import { Box, Text } from "ink";
 import { renderInline } from "./renderInline.js";
 import { Table } from "./Table.js";
 import { terminalCols } from "./utils.js";
@@ -48,10 +48,9 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
                 (child: MdastNode, i: number) => renderInline(child, i)
             );
             return (
-                <React.Fragment key={k}>
-                    <Text wrap="wrap">{inlineChildren}</Text>
-                    <Newline />
-                </React.Fragment>
+                <Text key={k} wrap="wrap">
+                    {inlineChildren}
+                </Text>
             );
         }
 
@@ -81,7 +80,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
                     paddingLeft={1}
                     marginY={0}
                 >
-                    <Box flexDirection="column" flexShrink={1}>
+                    <Box flexDirection="column" flexShrink={1} gap={1}>
                         {inner}
                     </Box>
                 </Box>
@@ -93,7 +92,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
             const ordered: boolean = node.ordered ?? false;
             const items: MdastNode[] = node.children ?? [];
             return (
-                <Box key={k} flexDirection="column">
+                <Box key={k} flexDirection="column" gap={node.spread ? 1 : 0}>
                     {items.map((item: MdastNode, i: number) => {
                         const bullet = ordered ? `${i + 1}. ` : "• ";
                         const itemContent = item.children?.map(
@@ -102,7 +101,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
                         return (
                             <Box key={i} flexDirection="row" paddingLeft={2}>
                                 <Text>{bullet}</Text>
-                                <Box flexDirection="column" flexShrink={1}>
+                                <Box flexDirection="column" flexShrink={1} gap={item.spread ? 1 : 0}>
                                     {itemContent}
                                 </Box>
                             </Box>
@@ -118,7 +117,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
                 renderNode(child, i)
             );
             return (
-                <Box key={k} flexDirection="column">
+                <Box key={k} flexDirection="column" gap={node.spread ? 1 : 0}>
                     {inner}
                 </Box>
             );
@@ -149,7 +148,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
             // Try to render children if present (e.g. root, unknown containers)
             if (node.children?.length) {
                 return (
-                    <Box key={k} flexDirection="column">
+                    <Box key={k} flexDirection="column" gap={1}>
                         {node.children.map((child: MdastNode, i: number) =>
                             renderNode(child, i)
                         )}

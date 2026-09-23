@@ -15,7 +15,6 @@ export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarPro
         <Box
             flexShrink={0}
             flexDirection="row"
-            backgroundColor="#1e1e1e"
             borderStyle="single"
             borderLeft={false}
             borderRight={false}
@@ -30,7 +29,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarPro
                     value={value}
                     onChange={onChange}
                     onSubmit={onSubmit}
-                    placeholder={placeholder ?? "Type a message or /help..."}
+                    placeholder={placeholder ?? "Type a message or / for commands..."}
                 />
             </Box>
         </Box>

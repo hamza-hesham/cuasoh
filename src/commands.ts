@@ -23,6 +23,7 @@ export async function handleCommand(
     model: string,
     providerConfig: ProviderConnectionConfig | undefined
 ): Promise<CommandResult> {
+
     if (command === "/auto") {
         const current = sessionStore.getSnapshot();
         sessionStore.updateSession(
@@ -35,11 +36,11 @@ export async function handleCommand(
     if (command === "/clear") {
         const messages = sessionStore.getSnapshot()?.messages
         if (messages && messages.length > 1) {
-            messages.length = 1;
-            sessionStore.updateSession((prev) => ({ ...prev!, messages }));
+            const systemMessages = messages.filter((m) => m.role === "system");
+            const keptMessages = systemMessages.length > 0 ? systemMessages : [messages[0]!];
+            sessionStore.updateSession((prev) => ({ ...prev!, messages: keptMessages }));
         }
         return { type: "success", message: "Chat history cleared." };
-
     }
 
     if (command === "/compact") {
@@ -60,5 +61,5 @@ export async function handleCommand(
         };
     }
 
-    return { type: "error", message: `Unknown command: ${command}. Type /help for available commands.` };
+    return { type: "error", message: `Unknown command: ${command}. Type / for available commands.` };
 }

@@ -3,12 +3,21 @@ import { type Session } from "./sessions.js";
 import { getSystemPrompt } from "../constants/prompts.js";
 import { getProvider } from "../providers/registry.js";
 import { loadConfig } from "../config.js";
+import { ASCII_ART } from "../constants/asciiArt.js";
 
 export const getDefaultSession = async (sessionId: string, sessionRootPath: string): Promise<Session> => {
     const SystemMessage: ChatMessage = {
         role: "system",
         content: await getSystemPrompt(sessionId, sessionRootPath),
-    }
+    };
+    const AsciiArtMessage: ChatMessage = {
+        role: "command",
+        content: ASCII_ART,
+        metadata: {
+            isAsciiArt: true,
+            time: new Date().toISOString(),
+        },
+    };
     const config = await loadConfig()
     let providerName = config.activeProvider!
     try {
@@ -34,7 +43,7 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         id: sessionId,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        messages: [SystemMessage],
+        messages: [AsciiArtMessage, SystemMessage],
         tasks: [],
         flags: [],
         agentMode: "plan",

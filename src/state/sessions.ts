@@ -52,12 +52,33 @@ export type Session = {
 
 }
 
+export const SESSION_FOLDERS = [
+    "plans",
+    "intermediate_results",
+    "search_results",
+    "subagents",
+] as const;
+
+export function getSessionDir(sessionId: string) {
+    return path.join(os.homedir(), ".lite-code", sessionId);
+}
+
+export async function ensureSessionFolders(sessionId: string) {
+    const sessionDir = getSessionDir(sessionId);
+    await fs.mkdir(sessionDir, { recursive: true });
+    await Promise.all(
+        SESSION_FOLDERS.map(folder =>
+            fs.mkdir(path.join(sessionDir, folder), { recursive: true })
+        )
+    );
+}
+
 export async function createSession(rootPath: string) {
     const sessionId = randomUUID().slice(0, 8);
     const sessionFile = getSessionPath(sessionId);
     const projectDirectory = path.join(os.homedir(), ".lite-code", "projects", path.basename(rootPath));
     try {
-        await fs.mkdir(path.join(os.homedir(), ".lite-code", sessionId), { recursive: true });
+        await ensureSessionFolders(sessionId);
         await fs.mkdir(projectDirectory, { recursive: true });
         const newSession = await getDefaultSession(sessionId, rootPath);
         await saveSession(newSession, sessionFile);
@@ -304,6 +325,6 @@ export async function deleteSession(sessionFile: string) {
 }
 
 export function getSessionPath(sessionId: string) {
-    return path.join(os.homedir(), ".lite-code", sessionId, "session.jsonl");
+    return path.join(getSessionDir(sessionId), "session.jsonl");
 }
 
