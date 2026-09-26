@@ -1,4 +1,4 @@
-import { runCommand } from "./cmd-tools.js";
+import { getShellToolHandlers, getAllShellToolDefinitions } from "./shell/index.js";
 import {
   fileToolHandlers,
   getAllFileToolDefinitions,
@@ -26,27 +26,13 @@ export interface ToolDefinition {
   };
 }
 
-export type ToolContext = {}
+export interface ToolContext {
+  agentId?: string;
+  agentRole?: string;
+}
 
 
 export const tools: ToolDefinition[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'run_command',
-      description: "Runs a shell command on the user's machine and returns the standard output and standard error. Use this to execute terminal commands as requested. Do NOT use interactive commands or anything that requires user input.",
-      parameters: {
-        type: 'object',
-        properties: {
-          command: {
-            type: 'string',
-            description: 'The terminal command to execute'
-          }
-        },
-        required: ['command']
-      }
-    }
-  },
   {
     type: 'function',
     function: {
@@ -122,25 +108,28 @@ export const tools: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'grep',
-      description: `Searches for a pattern in files. Returns the first 100 matches.
+      description: `Searches for a regex pattern in files using JavaScript RegExp syntax. Returns the first 100 matches.
       
-      IMPORTANT: 
-      - Use the recursive flag when searching in a directory.
+      Automatically excludes node_modules, .git, dist, and other common build/cache directories.
       `,
       parameters: {
         type: 'object',
         properties: {
           pattern: {
             type: 'string',
-            description: 'The pattern to search for'
+            description: 'A JavaScript-compatible regular expression pattern to search for'
           },
           directory: {
             type: 'string',
-            description: 'The directory to search in'
+            description: 'The file or directory path to search in. Relative paths are resolved from the project root.'
           },
           recursive: {
             type: 'boolean',
-            description: 'Whether to search recursively'
+            description: 'Whether to search recursively into subdirectories (default: true)'
+          },
+          caseInsensitive: {
+            type: 'boolean',
+            description: 'Whether to perform a case-insensitive search (default: false)'
           }
         },
         required: ['pattern']
@@ -157,7 +146,9 @@ const TOOL_RISK = {
   create_directory: "medium",
   delete_file: "high",
   file_exists: "none",
-  run_command: "high",
+  run_shell: "high",
+  manage_shell: "none",
+  list_shell: "none",
   create_task: "none",
   update_task: "none",
   get_tasks: "none",
@@ -184,12 +175,16 @@ type ToolHandler = (args: Record<string, any>, ctx: ToolContext) => Promise<stri
 const handlers = new Map<string, ToolHandler>([
   ...Object.entries(fileToolHandlers),
   ...Object.entries(getSubagentToolHandlers(getTools)),
-  ["run_command", ({ command }) => runCommand(command!)],
+  ...Object.entries(getShellToolHandlers()),
   ["create_task", ({ name, description }) => createTask(name!, description!)],
   ["update_task", async ({ id, updates }) => (await updateTask(id!, typeof updates === 'string' ? JSON.parse(updates) : updates)) ?? "Task not found"],
   ["get_tasks", () => getTasks()!],
   ["switch_agent_mode", async ({ mode }) => switchAgentMode(mode as "plan" | "build")],
-  ["grep", async ({ pattern, directory, recursive }) => grep(pattern!, directory as string, recursive as "true" | "false")],
+  ["grep", async ({ pattern, directory, recursive, caseInsensitive }) => {
+    const isRecursive = recursive !== false && recursive !== 'false';
+    const isCaseInsensitive = caseInsensitive === true || caseInsensitive === 'true';
+    return grep(pattern!, directory as string, isRecursive, isCaseInsensitive);
+  }],
 ]);
 
 export async function dispatchTool(
@@ -217,5 +212,6 @@ export async function dispatchTool(
 export async function getTools(): Promise<ToolDefinition[]> {
   const fileTools = await getAllFileToolDefinitions();
   const subagentTools = await getAllSubagentToolDefinitions();
-  return [...tools, ...fileTools, ...subagentTools];
+  const shellTools = await getAllShellToolDefinitions();
+  return [...tools, ...fileTools, ...subagentTools, ...shellTools];
 }

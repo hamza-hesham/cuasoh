@@ -1,83 +1,182 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import path from 'node:path';
 import fs from 'node:fs/promises';
+import { type Dirent } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import path from 'node:path';
+import { sessionStore } from '../state/SessionProvider.js';
 
-const execFileAsync = promisify(execFile);
-const BASE_DIR = process.cwd()
+const EXCLUDED_DIRS = new Set([
+    '.git',
+    'node_modules',
+    'dist',
+    'build',
+    'out',
+    '.next',
+    '.nuxt',
+    '.output',
+    '.turbo',
+    'coverage',
+    '.cache',
+]);
+const MAX_MATCHES = 100;
+const MAX_FILE_SIZE = 1024 * 1024; // 1MB – skip large binary-like files
 
-export async function grep(pattern: string, directory: string = '.', recursive: "true" | "false" = "true") {
-    // Only join with BASE_DIR if directory is relative
-    const searchDir = path.isAbsolute(directory) ? directory : path.join(BASE_DIR, directory);
+interface GrepMatch {
+    file: string;
+    line: number;
+    content: string;
+}
 
+function getSearchRoot(): string {
+    const session = sessionStore.getSnapshot();
+    return session?.rootPath ?? process.cwd();
+}
+
+/**
+ * Search a single file for lines matching the given regex.
+ * Returns true when the match limit has been reached.
+ */
+async function searchFile(
+    filePath: string,
+    regex: RegExp,
+    matches: GrepMatch[],
+    limit: number
+): Promise<boolean> {
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
     try {
-        const stats = await fs.stat(searchDir);
-        const isDir = stats.isDirectory();
-        
-        if (process.platform === 'win32') {
-            const args = ['/N'];
-            if (recursive === "true" || isDir) {
-                args.push('/S');
-            }
-            args.push(`/C:${pattern}`);
-            
-            let targetPath = searchDir;
-            if (isDir) {
-                targetPath = path.join(searchDir, '*');
-            }
-            args.push(targetPath);
-
-            try {
-                const { stdout } = await execFileAsync('findstr', args, {
-                    maxBuffer: 1024 * 1024 * 2
-                });
-
-                const lines = stdout.split('\n').filter(line => {
-                    const normalized = '/' + line.replace(/\\/g, '/');
-                    return !normalized.includes('/.git/') && 
-                           !normalized.includes('/node_modules/') && 
-                           !normalized.includes('/dist/');
-                });
-
-                if (lines.length >= 100) {
-                    return lines.slice(0, 100).join("\n") + `\n\n ... (truncated ${lines.length - 100} more lines)`
-                }
-
-                return lines.join('\n');
-            } catch (error: any) {
-                if (error.code === 1) return ""; // findstr returns 1 if no matches found
-                return error.message;
-            }
-        }
-
-        // Unix-like systems
-        const args = ['-n'];
-        if (recursive === "true" || isDir) {
-            args.push('-r');
-        }
-        args.push(pattern);
-        args.push(searchDir);
-        args.push("--exclude-dir=.git");
-        args.push("--exclude-dir=node_modules");
-        args.push("--exclude-dir=dist");
-
-        try {
-            const { stdout } = await execFileAsync('grep', args, {
-                maxBuffer: 1024 * 1024 * 2 // 2mb buffer size
-            });
-
-            const lines = stdout.split('\n');
-
-            if (lines.length >= 100) {
-                return lines.slice(0, 100).join("\n") + `\n\n ... (truncated ${lines.length - 100} more lines)`
-            }
-
-            return stdout;
-        } catch (error: any) {
-            if (error.code === 1) return ""; // grep returns 1 if no matches found
-            return error.message;
-        }
-    } catch (error: any) {
-        return error.message;
+        stat = await fs.stat(filePath);
+    } catch {
+        return false;
     }
+    if (stat.size > MAX_FILE_SIZE) return false;
+
+    let buffer: Buffer;
+    try {
+        buffer = await fs.readFile(filePath);
+    } catch {
+        return false; // unreadable / binary
+    }
+
+    // Quick binary check: null bytes in the first 8KB → skip
+    if (buffer.subarray(0, 8192).includes(0)) return false;
+
+    const text = buffer.toString('utf8');
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!.replace(/\r$/, '');
+        if (regex.test(line)) {
+            matches.push({ file: filePath, line: i + 1, content: line.trimEnd() });
+            if (matches.length >= limit) return true; // limit hit
+        }
+    }
+    return false;
+}
+
+/**
+ * Recursively walk a directory, searching each file for the pattern.
+ * Skips EXCLUDED_DIRS without descending into them.
+ */
+async function walkDir(
+    dir: string,
+    regex: RegExp,
+    matches: GrepMatch[],
+    limit: number
+): Promise<boolean> {
+    let entries: Dirent<string>[];
+    try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+        return false;
+    }
+
+    for (const entry of entries) {
+        if (matches.length >= limit) return true;
+
+        if (entry.isDirectory()) {
+            if (EXCLUDED_DIRS.has(entry.name)) continue;
+            const limited = await walkDir(path.join(dir, entry.name), regex, matches, limit);
+            if (limited) return true;
+        } else if (entry.isFile()) {
+            const limited = await searchFile(path.join(dir, entry.name), regex, matches, limit);
+            if (limited) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Grep for a pattern in a file or directory.
+ *
+ * @param pattern         - A JavaScript-compatible regex pattern.
+ * @param directory       - Absolute or relative path to a file or directory to search.
+ *                          Relative paths are resolved against the active session root.
+ * @param recursive       - Whether to recurse into subdirectories (default: true).
+ *                          Ignored when `directory` points to a file.
+ * @param caseInsensitive - Whether the search should be case-insensitive (default: false).
+ */
+export async function grep(
+    pattern: string,
+    directory: string = '.',
+    recursive: boolean = true,
+    caseInsensitive: boolean = false
+): Promise<string> {
+    if (!pattern || typeof pattern !== 'string') {
+        return '[grep] Pattern is required';
+    }
+
+    const searchRoot = getSearchRoot();
+    const target = path.isAbsolute(directory)
+        ? directory
+        : path.join(searchRoot, directory);
+
+    // Build regex – guard against malformed patterns
+    let regex: RegExp;
+    try {
+        regex = new RegExp(pattern, caseInsensitive ? 'i' : '');
+    } catch (e: any) {
+        return `[grep] Invalid regex pattern: ${e.message}`;
+    }
+
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
+    try {
+        stat = await fs.stat(target);
+    } catch {
+        return `[grep] Path not found: ${target}`;
+    }
+
+    const matches: GrepMatch[] = [];
+    let truncated = false;
+
+    if (stat.isFile()) {
+        truncated = await searchFile(target, regex, matches, MAX_MATCHES);
+    } else if (stat.isDirectory()) {
+        if (recursive) {
+            truncated = await walkDir(target, regex, matches, MAX_MATCHES);
+        } else {
+            // Non-recursive: only search files directly in the given directory
+            let entries: Dirent<string>[];
+            try {
+                entries = await fs.readdir(target, { withFileTypes: true });
+            } catch (e: any) {
+                return `[grep] Cannot read directory: ${e.message}`;
+            }
+            for (const entry of entries) {
+                if (matches.length >= MAX_MATCHES) { truncated = true; break; }
+                if (entry.isFile()) {
+                    const hit = await searchFile(path.join(target, entry.name), regex, matches, MAX_MATCHES);
+                    if (hit) { truncated = true; break; }
+                }
+            }
+        }
+    } else {
+        return `[grep] Path is not a file or directory: ${target}`;
+    }
+
+    if (matches.length === 0) return '';
+
+    const output = matches.map(m => `${m.file}:${m.line}:${m.content}`).join('\n');
+
+    if (truncated) {
+        return output + `\n\n... (truncated – showing first ${MAX_MATCHES} matches)`;
+    }
+    return output;
 }

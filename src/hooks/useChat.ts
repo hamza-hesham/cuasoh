@@ -61,7 +61,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 agentMode,
                 thinking,
                 reasoningEffort,
-                dispatchContext: {},
+                dispatchContext: { agentId: 'main', agentRole: 'main' },
                 requestToolConfirmation
             });
 

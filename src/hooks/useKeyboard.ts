@@ -4,7 +4,7 @@ import type { ScrollViewRef } from 'ink-scroll-view';
 import { sessionStore } from '../state/SessionProvider.js';
 import { useUI } from '../state/UIProvider.js';
 
-export const keyboardState = { lastCtrlOTime: 0, lastCtrlTTime: 0, lastCtrlATime: 0 };
+export const keyboardState = { lastCtrlOTime: 0, lastCtrlTTime: 0, lastCtrlATime: 0, lastCtrlSTime: 0 };
 
 export function useKeyboard(scrollRef: React.RefObject<ScrollViewRef>, isActive: boolean = true, abort: any, isRunning: boolean) {
     const { setIsToolDetailsExpanded, setActiveView, activeView } = useUI();
@@ -26,6 +26,11 @@ export function useKeyboard(scrollRef: React.RefObject<ScrollViewRef>, isActive:
         if (key.ctrl && input === 'a') {
             keyboardState.lastCtrlATime = Date.now();
             setActiveView(prev => prev === 'subagents' ? 'chat' : 'subagents');
+            return;
+        }
+        if (key.ctrl && input === 's') {
+            keyboardState.lastCtrlSTime = Date.now();
+            setActiveView(prev => prev === 'shell' ? 'chat' : 'shell');
             return;
         }
         if (key.ctrl && input === 'o') {

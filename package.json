@@ -20,7 +20,7 @@
   "type": "module",
   "devDependencies": {
     "@types/diff": "^7.0.2",
-    "@types/node": "^25.3.2",
+    "@types/node": "^25.9.5",
     "@types/react": "^19.2.14",
     "@vercel/ncc": "^0.38.4",
     "pkg": "^5.8.1",
@@ -28,7 +28,7 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.82.0",
+    "@anthropic-ai/sdk": "^0.120.0",
     "@google/genai": "^1.48.0",
     "@inkjs/ui": "^2.0.0",
     "@inquirer/prompts": "^8.3.0",
