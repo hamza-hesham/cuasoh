@@ -37,6 +37,12 @@ const MAX_RETRIES = 5;
 const INITIAL_DELAY_MS = 1000;
 const MAX_DELAY_MS = 60000;
 
+/**
+ * Computes an exponential backoff delay with random jitter for retry attempts.
+ *
+ * @param attempt - Current 1-based retry attempt number.
+ * @returns Delay duration in milliseconds.
+ */
 function computeDelay(attempt: number): number {
     const delay = INITIAL_DELAY_MS * Math.pow(2, attempt - 1);
     const capped = Math.min(delay, MAX_DELAY_MS);
@@ -44,6 +50,13 @@ function computeDelay(attempt: number): number {
     return Math.round(capped * (0.5 + Math.random() * 0.5));
 }
 
+/**
+ * Pauses execution for a specified duration, aborting immediately if the signal triggers.
+ *
+ * @param ms - Delay duration in milliseconds.
+ * @param signal - Optional AbortSignal to cancel the delay.
+ * @returns Promise that resolves when the delay expires, or rejects with an AbortError.
+ */
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
@@ -59,6 +72,15 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
     });
 }
 
+/**
+ * Core agent loop generator that handles LLM interaction, streaming, tool execution, retries, and compaction.
+ *
+ * Streams intermediate chunk updates, coalesces token usage reports until completion,
+ * executes requested tools in plan or build mode, and tracks context token thresholds.
+ *
+ * @param options - Execution options including model, messages, tools, and signals.
+ * @yields `AgentEvent` objects representing streaming chunks, usage, tool execution, and flags.
+ */
 export async function* runAgentLoop({
     provider,
     providerConfig,
@@ -131,24 +153,26 @@ export async function* runAgentLoop({
             effectiveMessages.push(assistantMessage);
             yield { type: 'chunk', message: assistantMessage };
 
+            interface IterationUsage {
+                prompt_tokens: number;
+                completion_tokens: number;
+                total_tokens: number;
+            }
+            let iterationUsage: IterationUsage | null = null;
+
             for await (const chunk of stream) {
                 if (signal.aborted) break;
 
                 if (chunk.usage) {
-                    currentUsageTokens = chunk.usage.prompt_tokens + (chunk.usage.completion_tokens || 0);
-                    yield { type: 'usage', usage: chunk.usage };
-
-                    const contextResult = maybeCreateContextLevelFlag({
-                        currentUsageTokens,
-                        highestContextTokens,
-                        resolvedContextLength,
-                        messageCount: newHistory.length,
-                    });
-                    highestContextTokens = contextResult.highestContextTokens;
-                    if (contextResult.flag) {
-                        effectiveFlags.push(contextResult.flag);
-                        yield { type: 'flag', flag: contextResult.flag };
-                    }
+                    const prev: IterationUsage | null = iterationUsage;
+                    const promptTokens: number = chunk.usage.prompt_tokens ?? prev?.prompt_tokens ?? 0;
+                    const completionTokens: number = chunk.usage.completion_tokens ?? prev?.completion_tokens ?? 0;
+                    const totalTokens: number = chunk.usage.total_tokens ?? (promptTokens + completionTokens);
+                    iterationUsage = {
+                        prompt_tokens: promptTokens,
+                        completion_tokens: completionTokens,
+                        total_tokens: totalTokens,
+                    };
                 }
 
                 let updated = false;
@@ -170,6 +194,28 @@ export async function* runAgentLoop({
                 if (chunk.tool_calls) {
                     toolCalls.push(...chunk.tool_calls);
                 }
+            }
+
+            if (iterationUsage) {
+                currentUsageTokens = iterationUsage.prompt_tokens + (iterationUsage.completion_tokens || 0);
+                yield { type: 'usage', usage: iterationUsage };
+
+                const contextResult = maybeCreateContextLevelFlag({
+                    currentUsageTokens,
+                    highestContextTokens,
+                    resolvedContextLength,
+                    messageCount: newHistory.length,
+                });
+                highestContextTokens = contextResult.highestContextTokens;
+                if (contextResult.flag) {
+                    effectiveFlags.push(contextResult.flag);
+                    yield { type: 'flag', flag: contextResult.flag };
+                }
+            }
+
+            if (signal.aborted) {
+                console.log("request aborted");
+                return;
             }
 
             if (toolCalls.length > 0) {

@@ -19,7 +19,9 @@ export const sessionStore = {
         if (!currentSession) return;
         const updated = updater(currentSession);
         currentSession = updated;
-        saveSession(updated, getSessionPath(updated.id));
+        saveSession(updated, getSessionPath(updated.id)).catch(err => {
+            console.error("Error saving session:", err);
+        });
         listeners.forEach(l => l());
     },
     _setSession: (session: Session | null) => {
