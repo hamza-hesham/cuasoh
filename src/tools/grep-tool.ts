@@ -1,3 +1,5 @@
+import { defineTool } from "./define.js";
+import type { ToolSpec, ToolResult } from "./types.js";
 import fs from 'node:fs/promises';
 import { type Dirent } from 'node:fs';
 import { Buffer } from 'node:buffer';
@@ -180,3 +182,33 @@ export async function grep(
     }
     return output;
 }
+
+export const grepTool: ToolSpec = defineTool({
+    name: "grep",
+    description: "Searches for a regex pattern in files using JavaScript RegExp syntax. Returns the first 100 matches.\n\nAutomatically excludes node_modules, .git, dist, and other common build/cache directories.",
+    parameters: {
+        type: "object",
+        properties: {
+            pattern: { type: 'string', description: 'A JavaScript-compatible regular expression pattern to search for' },
+            directory: { type: 'string', description: 'The file or directory path to search in. Relative paths are resolved from the project root.' },
+            recursive: { type: 'boolean', description: 'Whether to search recursively into subdirectories (default: true)' },
+            caseInsensitive: { type: 'boolean', description: 'Whether to perform a case-insensitive search (default: false)' }
+        },
+        required: ['pattern']
+    },
+    tags: ["search", "read"],
+    handler: async ({ pattern, directory, recursive, caseInsensitive }): Promise<ToolResult> => {
+        const isRecursive = recursive !== false;
+        const isCaseInsensitive = caseInsensitive === true;
+        const res = await grep(pattern as string, directory as string, isRecursive, isCaseInsensitive);
+        const isError = res.startsWith('[grep] Pattern is required') ||
+            res.startsWith('[grep] Invalid regex pattern:') ||
+            res.startsWith('[grep] Path not found:') ||
+            res.startsWith('[grep] Cannot read directory:') ||
+            res.startsWith('[grep] Path is not a file or directory:');
+        return {
+            content: res,
+            status: isError ? "error" : "success",
+        };
+    }
+});

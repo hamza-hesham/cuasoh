@@ -1,6 +1,6 @@
 import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel } from '../providers/types.js';
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
-import { dispatchTool, type ToolContext, type ConfirmationCallback } from '../tools/registry.js';
+import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolResult } from '../tools/registry.js';
 import { isRetryableError } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
 
@@ -8,6 +8,7 @@ export type AgentEvent =
     | { type: 'chunk', message: ChatMessage }
     | { type: 'history_update', messages: ChatMessage[] }
     | { type: 'tool_start', toolName: string }
+    | { type: 'tool_complete', toolName: string, result: ToolResult }
     | { type: 'usage', usage: any }
     | { type: 'retry', attempt: number, maxRetries: number, error: string, delayMs: number }
     | { type: 'done', messages: ChatMessage[] }
@@ -128,7 +129,7 @@ export async function* runAgentLoop({
         const startTime = Date.now();
         const chatOptions: any = {
             model,
-            messages: effectiveMessages,
+            messages: [...effectiveMessages],
             tools,
             signal
         };
@@ -231,17 +232,25 @@ export async function* runAgentLoop({
 
                 for (const toolCall of toolCalls) {
                     yield { type: 'tool_start', toolName: toolCall.function.name };
-                    const result = await dispatchTool(
+                    const result = await toolRegistry.dispatch(
                         toolCall.function.name,
                         toolCall.function.arguments,
                         dispatchContext,
                         requestToolConfirmation
                     );
+                    yield { type: 'tool_complete', toolName: toolCall.function.name, result };
                     const toolMessage: ChatMessage = {
                         role: 'tool',
-                        content: result,
+                        content: result.content,
                         ...(toolCall.id ? { tool_call_id: toolCall.id } : {}),
-                        metadata: { time: new Date().toISOString() }
+                        metadata: {
+                            time: new Date().toISOString(),
+                            tool: {
+                                name: toolCall.function.name,
+                                status: result.status,
+                                ...result.metadata,
+                            },
+                        },
                     };
                     newHistory.push(toolMessage);
                     effectiveMessages.push(toolMessage);

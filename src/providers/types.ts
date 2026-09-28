@@ -16,6 +16,17 @@ export interface ChatMessage {
         duration?: number;
         agentMode?: "plan" | "build";
         isAsciiArt?: boolean;
+        /** Present on role: "tool" messages — structured tool execution data */
+        tool?: {
+            name: string;
+            status: "success" | "error" | "denied" | "cancelled";
+            durationMs?: number;
+            guardVerdict?: { action: string; reason?: string };
+            filesModified?: string[];
+            filesRead?: string[];
+            exitCode?: number;
+            [key: string]: unknown;
+        };
     };
 }
 

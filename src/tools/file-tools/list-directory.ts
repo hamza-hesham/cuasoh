@@ -1,41 +1,53 @@
 import * as fs from "fs/promises";
-import type { ToolDefinition } from "../registry.js";
+import { defineTool } from "../define.js";
+import type { ToolSpec, ToolResult } from "../types.js";
 
-export async function listDirectory(dirPath: string): Promise<string> {
+export async function listDirectory(dirPath: string): Promise<ToolResult> {
     try {
         const entries = await fs.readdir(dirPath, { withFileTypes: true });
         if (entries.length === 0) {
-            return "Directory is empty";
+            return {
+                content: "Directory is empty",
+                status: "success",
+            };
         }
 
         const lines = entries
             .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
             .sort((a, b) => a.localeCompare(b));
 
-        return lines.join("\n");
+        return {
+            content: lines.join("\n"),
+            status: "success",
+        };
     } catch (error: any) {
-        if (error.code === "ENOENT") return `Error: Directory not found: ${dirPath}`;
-        if (error.code === "EACCES") return `Error: Permission denied: ${dirPath}`;
-        return `Error listing directory: ${error}`;
+        const message = error.code === "ENOENT"
+            ? `Error: Directory not found: ${dirPath}`
+            : error.code === "EACCES"
+            ? `Error: Permission denied: ${dirPath}`
+            : `Error listing directory: ${error}`;
+        return {
+            content: message,
+            status: "error",
+        };
     }
 }
 
-export async function getListDirectoryToolDefinition(): Promise<ToolDefinition> {
-    return {
-        type: "function",
-        function: {
-            name: "list_directory",
-            description: "Lists files and folders inside a directory.",
-            parameters: {
-                type: "object",
-                properties: {
-                    dirPath: {
-                        type: "string",
-                        description: "The relative or absolute path to the directory"
-                    }
-                },
-                required: ["dirPath"]
+export const listDirectoryTool: ToolSpec = defineTool({
+    name: "list_directory",
+    description: "Lists files and folders inside a directory.",
+    parameters: {
+        type: "object",
+        properties: {
+            dirPath: {
+                type: "string",
+                description: "The relative or absolute path to the directory"
             }
-        }
+        },
+        required: ["dirPath"]
+    },
+    tags: ["file", "read"],
+    handler: async (args) => {
+        return listDirectory(args.dirPath);
     }
-}
+});

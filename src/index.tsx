@@ -13,6 +13,10 @@ import { OpenAIProvider } from './providers/openai.js';
 import { listProviders, registerProvider, getProvider } from './providers/registry.js';
 import { initializeModelCache, syncModelsInBackground } from './helpers/modelsSync.js';
 import { captureStartupEnv } from './helpers/startupEnv.js';
+import { setupTools } from './tools/setup.js';
+
+// Register all built-in tools before anything runs
+setupTools();
 
 const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
 

@@ -1,41 +1,47 @@
 import * as fs from "fs/promises";
-import { sessionStore } from "../../state/SessionProvider.js";
-import path from "path";
-import * as os from "os";
-import type { ToolDefinition } from "../registry.js";
+import { defineTool, composeGuards, requireField } from "../define.js";
+import { pathSafetyGuard } from "../guards/path-safety.js";
+import type { ToolSpec, ToolResult } from "../types.js";
 
-export async function deleteFile(filePath: string): Promise<string> {
-    const session = sessionStore.getSnapshot();
-    if (session?.agentMode === "plan" && !filePath.startsWith(`${path.join(os.homedir(), ".lite-code", session.id)}`)) {
-        return `Error: Unexpected file deletion in plan mode`;
-    }
-
+export async function deleteFile(filePath: string): Promise<ToolResult> {
     try {
         await fs.unlink(filePath);
-        return `Successfully deleted file: ${filePath}`;
+        return {
+            content: `Successfully deleted file: ${filePath}`,
+            status: "success",
+            metadata: {
+                filesModified: [filePath],
+            },
+        };
     } catch (error: any) {
-        if (error.code === "ENOENT") return `Error: File not found: ${filePath}`;
-        if (error.code === "EACCES") return `Error: Permission denied: ${filePath}`;
-        return `Error deleting file: ${error}`;
+        const message = error.code === "ENOENT"
+            ? `Error: File not found: ${filePath}`
+            : error.code === "EACCES"
+            ? `Error: Permission denied: ${filePath}`
+            : `Error deleting file: ${error}`;
+        return {
+            content: message,
+            status: "error",
+        };
     }
 }
 
-export async function getDeleteFileToolDefinition(): Promise<ToolDefinition> {
-    return {
-        type: "function",
-        function: {
-            name: "delete_file",
-            description: "Deletes a file from the local filesystem.",
-            parameters: {
-                type: "object",
-                properties: {
-                    filePath: {
-                        type: "string",
-                        description: "The relative or absolute path to the file"
-                    }
-                },
-                required: ["filePath"]
+export const deleteFileTool: ToolSpec = defineTool({
+    name: "delete_file",
+    description: "Deletes a file from the local filesystem.",
+    parameters: {
+        type: "object",
+        properties: {
+            filePath: {
+                type: "string",
+                description: "The relative or absolute path to the file"
             }
-        }
+        },
+        required: ["filePath"]
+    },
+    tags: ["file", "write"],
+    guard: composeGuards(requireField("filePath"), pathSafetyGuard),
+    handler: async (args) => {
+        return deleteFile(args.filePath);
     }
-}
+});

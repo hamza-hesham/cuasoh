@@ -1,56 +1,54 @@
 import * as fs from "fs/promises";
-import { sessionStore } from "../../state/SessionProvider.js";
 import path from "path";
-import * as os from "os";
-import type { ToolDefinition } from "../registry.js";
+import { defineTool, composeGuards, requireField } from "../define.js";
+import { pathSafetyGuard } from "../guards/path-safety.js";
+import type { ToolSpec, ToolResult } from "../types.js";
 
-export async function writeFile(filePath: string, content: string): Promise<string> {
-    const session = sessionStore.getSnapshot();
+export async function writeFile(filePath: string, content: string): Promise<ToolResult> {
     const normalizedPath = path.resolve(filePath);
-    if (session?.agentMode === "plan" && !normalizedPath.startsWith(`${path.join(os.homedir(), ".lite-code", session.id)}`)) {
-        return `Error: Unexpected write in plan mode`;
-    }
-
-    const allowedPaths = [
-        session?.rootPath,
-        path.join(os.homedir(), ".lite-code", session?.id!)
-    ];
-    const isAllowed = allowedPaths.some(allowed => normalizedPath.startsWith(allowed!));
-    if (!isAllowed) {
-        return `Error: Write refused. Path must be within the project root (${session?.rootPath}) or the session directory.`;
-    }
-
 
     try {
         await fs.writeFile(normalizedPath, content, "utf-8");
-        return `Successfully wrote to ${normalizedPath}`;
+        return {
+            content: `Successfully wrote to ${normalizedPath}`,
+            status: "success",
+            metadata: {
+                filesModified: [normalizedPath],
+            },
+        };
     } catch (error: any) {
-        if (error.code === "ENOENT") return `Error: Directory not found: ${normalizedPath}`;
-        if (error.code === "EACCES") return `Error: Permission denied: ${normalizedPath}`;
-        return `Error writing to file: ${error}`;
+        const message = error.code === "ENOENT"
+            ? `Error: Directory not found: ${normalizedPath}`
+            : error.code === "EACCES"
+            ? `Error: Permission denied: ${normalizedPath}`
+            : `Error writing to file: ${error}`;
+        return {
+            content: message,
+            status: "error",
+        };
     }
 }
 
-export async function getWriteFileToolDefinition(): Promise<ToolDefinition> {
-    return {
-        type: "function",
-        function: {
-            name: "write_file",
-            description: "Writes content to a local file.",
-            parameters: {
-                type: "object",
-                properties: {
-                    filePath: {
-                        type: "string",
-                        description: "The relative or absolute path to the file"
-                    },
-                    content: {
-                        type: "string",
-                        description: "The content to write to the file"
-                    }
-                },
-                required: ["filePath", "content"]
+export const writeFileTool: ToolSpec = defineTool({
+    name: "write_file",
+    description: "Writes content to a local file.",
+    parameters: {
+        type: "object",
+        properties: {
+            filePath: {
+                type: "string",
+                description: "The relative or absolute path to the file"
+            },
+            content: {
+                type: "string",
+                description: "The content to write to the file"
             }
-        }
+        },
+        required: ["filePath", "content"]
+    },
+    tags: ["file", "write"],
+    guard: composeGuards(requireField("filePath"), pathSafetyGuard),
+    handler: async (args) => {
+        return writeFile(args.filePath, args.content);
     }
-}
+});

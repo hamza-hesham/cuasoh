@@ -1,217 +1,231 @@
-import { getShellToolHandlers, getAllShellToolDefinitions } from "./shell/index.js";
-import {
-  fileToolHandlers,
-  getAllFileToolDefinitions,
-} from "./file-tools/index.js";
-import {
-  getSubagentToolHandlers,
-  getAllSubagentToolDefinitions,
-} from "./subagent/index.js";
-import { createTask, updateTask, getTasks } from "./tasks-tools.js";
-import { switchAgentMode } from "./agent-tools.js";
-import { grep } from "./grep-tool.js";
+import type {
+    ToolSpec,
+    ToolDefinition,
+    ToolContext,
+    ToolResult,
+    GuardVerdict,
+    ConfirmationCallback,
+} from "./types.js";
+import { ToolError } from "./types.js";
 import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
 import { sessionStore } from "../state/SessionProvider.js";
 
-export interface ToolDefinition {
-  type: "function";
-  function: {
-    name: string;
-    description: string;
-    parameters: {
-      type: "object";
-      properties: Record<string, any>;
-      required?: string[];
-    };
-  };
-}
-
-export interface ToolContext {
-  agentId?: string;
-  agentRole?: string;
-}
+// ── Re-exports for backwards compatibility ─────────────────────
+// Consumers that imported these from registry.ts keep working.
+export type { ToolDefinition, ToolContext, ConfirmationCallback, ToolResult } from "./types.js";
 
 
-export const tools: ToolDefinition[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'create_task',
-      description: 'Creates a task for the user to complete.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: {
-            type: 'string',
-            description: 'The name of the task'
-          },
-          description: {
-            type: 'string',
-            description: 'The description of the task'
-          }
-        },
-        required: ['name', 'description']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'update_task',
-      description: 'Updates a task with the given id.',
-      parameters: {
-        type: 'object',
-        properties: {
-          id: {
-            type: 'string',
-            description: 'The id of the task'
-          },
-          updates: {
-            type: 'object',
-            description: 'The updates to apply to the task'
-          }
-        },
-        required: ['id', 'updates']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_tasks',
-      description: 'Gets all tasks for the current session.',
-      parameters: {
-        type: 'object',
-        properties: {},
-        required: []
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'switch_agent_mode',
-      description: 'Switches the agent mode between plan and build mode.',
-      parameters: {
-        type: 'object',
-        properties: {
-          mode: {
-            type: 'string',
-            description: 'The mode to switch to. Can be "plan" or "build".'
-          }
-        },
-        required: ['mode']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'grep',
-      description: `Searches for a regex pattern in files using JavaScript RegExp syntax. Returns the first 100 matches.
-      
-      Automatically excludes node_modules, .git, dist, and other common build/cache directories.
-      `,
-      parameters: {
-        type: 'object',
-        properties: {
-          pattern: {
-            type: 'string',
-            description: 'A JavaScript-compatible regular expression pattern to search for'
-          },
-          directory: {
-            type: 'string',
-            description: 'The file or directory path to search in. Relative paths are resolved from the project root.'
-          },
-          recursive: {
-            type: 'boolean',
-            description: 'Whether to search recursively into subdirectories (default: true)'
-          },
-          caseInsensitive: {
-            type: 'boolean',
-            description: 'Whether to perform a case-insensitive search (default: false)'
-          }
-        },
-        required: ['pattern']
-      }
-    }
-  },
-];
+/**
+ * Coerces raw LLM arguments into the correct JS types based on the
+ * JSON-Schema `properties` object from the tool definition.
+ *
+ * LLMs frequently send numbers as strings, booleans as "true"/"false",
+ * and objects/arrays as JSON strings. This normalizes them.
+ */
+function autoCoerce(
+    raw: Record<string, any>,
+    schema: Record<string, any>
+): Record<string, any> {
+    const coerced = { ...raw };
+    for (const [key, def] of Object.entries(schema)) {
+        const val = coerced[key];
+        if (val === undefined || val === null) continue;
 
-const TOOL_RISK = {
-  read_file: "none",
-  write_file: "high",
-  edit_file: "high",
-  list_directory: "none",
-  create_directory: "medium",
-  delete_file: "high",
-  file_exists: "none",
-  run_shell: "high",
-  manage_shell: "none",
-  list_shell: "none",
-  create_task: "none",
-  update_task: "none",
-  get_tasks: "none",
-  switch_agent_mode: "high",
-  grep: "none",
-  dispatch_subagent: "medium",
-  get_subagent_results: "none",
-  abort_subagent: "none",
+        const defObj = def as Record<string, any>;
+        if (defObj.type === "number" && typeof val === "string") {
+            const n = Number(val);
+            if (!isNaN(n)) coerced[key] = n;
+        } else if (defObj.type === "boolean" && typeof val === "string") {
+            coerced[key] = val === "true";
+        } else if (
+            (defObj.type === "object" || defObj.type === "array") &&
+            typeof val === "string"
+        ) {
+            try {
+                coerced[key] = JSON.parse(val);
+            } catch {
+                /* keep as-is */
+            }
+        }
+    }
+    return coerced;
 }
 
 
-export type ConfirmationCallback = (
-  toolName: string,
-  args: Record<string, any>,
-  preview: ToolPreview,
-) => Promise<boolean>
+export class ToolRegistry {
+    private specs = new Map<string, ToolSpec>();
 
-
-
-
-type ToolHandler = (args: Record<string, any>, ctx: ToolContext) => Promise<string>;
-
-
-const handlers = new Map<string, ToolHandler>([
-  ...Object.entries(fileToolHandlers),
-  ...Object.entries(getSubagentToolHandlers(getTools)),
-  ...Object.entries(getShellToolHandlers()),
-  ["create_task", ({ name, description }) => createTask(name!, description!)],
-  ["update_task", async ({ id, updates }) => (await updateTask(id!, typeof updates === 'string' ? JSON.parse(updates) : updates)) ?? "Task not found"],
-  ["get_tasks", () => getTasks()!],
-  ["switch_agent_mode", async ({ mode }) => switchAgentMode(mode as "plan" | "build")],
-  ["grep", async ({ pattern, directory, recursive, caseInsensitive }) => {
-    const isRecursive = recursive !== false && recursive !== 'false';
-    const isCaseInsensitive = caseInsensitive === true || caseInsensitive === 'true';
-    return grep(pattern!, directory as string, isRecursive, isCaseInsensitive);
-  }],
-]);
-
-export async function dispatchTool(
-  name: string,
-  args: Record<string, any>,
-  ctx: ToolContext,
-  confirm?: ConfirmationCallback
-): Promise<string> {
-  const riskLevel = TOOL_RISK[name as keyof typeof TOOL_RISK];
-  const preview = getToolPreview(name, args)
-  const session = sessionStore.getSnapshot()
-  if (riskLevel !== "none" && !session?.settings.autoAcceptEdits && confirm) {
-    const confirmation = await confirm(name, args, preview);
-    if (!confirmation) {
-      return "Tool execution cancelled by user";
+    /** Register a single tool */
+    register(spec: ToolSpec): void {
+        this.specs.set(spec.name, spec);
     }
-  }
-  const handler = handlers.get(name);
-  if (!handler) {
-    return `There's no tool named ${name}`;
-  }
-  return await handler(args, ctx);
+
+    /** Register an array of tools */
+    registerAll(specs: ToolSpec[]): void {
+        for (const spec of specs) {
+            this.register(spec);
+        }
+    }
+
+    /** Unregister a tool by name */
+    unregister(name: string): void {
+        this.specs.delete(name);
+    }
+
+    /** Check if a tool is registered */
+    has(name: string): boolean {
+        return this.specs.has(name);
+    }
+
+    /** Get the ToolSpec for a tool by name */
+    get(name: string): ToolSpec | undefined {
+        return this.specs.get(name);
+    }
+
+    /** List all registered tool names */
+    listTools(): string[] {
+        return [...this.specs.keys()];
+    }
+
+    /**
+     * Get all tool definitions (the JSON sent to the LLM).
+     * Optionally filter by tags — only tools that have ALL specified tags are returned.
+     * Optionally exclude by tags — tools with ANY of the excludeTags are removed.
+     */
+    getDefinitions(filter?: {
+        tags?: string[];
+        excludeTags?: string[];
+    }): ToolDefinition[] {
+        let specs = [...this.specs.values()];
+
+        if (filter?.tags?.length) {
+            specs = specs.filter((s) =>
+                filter.tags!.every((tag) => s.tags?.includes(tag))
+            );
+        }
+        if (filter?.excludeTags?.length) {
+            specs = specs.filter(
+                (s) => !filter.excludeTags!.some((tag) => s.tags?.includes(tag))
+            );
+        }
+
+        return specs.map((s) => ({
+            type: "function" as const,
+            function: {
+                name: s.name,
+                description: s.description,
+                parameters: s.parameters,
+            },
+        }));
+    }
+
+    /**
+     * Get the preview for a tool call.
+     * Uses the tool's own `preview` function if defined, otherwise falls back
+     * to the legacy `getToolPreview` utility.
+     */
+    getPreview(name: string, args: Record<string, any>): ToolPreview {
+        const spec = this.specs.get(name);
+        if (spec?.preview) {
+            return spec.preview(args);
+        }
+        return getToolPreview(name, args);
+    }
+
+    /**
+     * Dispatch a tool call.
+     *
+     * Flow: parse → guard → confirm (if needed) → handler → normalize result
+     */
+    async dispatch(
+        name: string,
+        args: Record<string, any>,
+        ctx: ToolContext,
+        confirm?: ConfirmationCallback
+    ): Promise<ToolResult> {
+        const spec = this.specs.get(name);
+        if (!spec) {
+            return {
+                content: `There's no tool named ${name}`,
+                status: "error",
+            };
+        }
+
+        const startTime = Date.now();
+
+        // 1. Parse / coerce arguments
+        let coercedArgs: Record<string, any>;
+        if (spec.parse) {
+            coercedArgs = spec.parse(args);
+        } else {
+            coercedArgs = autoCoerce(args, spec.parameters.properties);
+        }
+
+        // 2. Run guard
+        let verdict: GuardVerdict = { action: "allow" };
+        if (spec.guard) {
+            verdict = await spec.guard(coercedArgs, ctx);
+        }
+
+        // 3. Handle guard verdict
+        if (verdict.action === "deny") {
+            return {
+                content: verdict.reason,
+                status: "denied",
+                metadata: {
+                    durationMs: Date.now() - startTime,
+                    guardVerdict: verdict,
+                },
+            };
+        }
+
+        if (verdict.action === "confirm") {
+            const session = sessionStore.getSnapshot();
+            // Skip confirmation if auto-accept is enabled
+            if (!session?.settings.autoAcceptEdits && confirm) {
+                const preview = this.getPreview(name, coercedArgs);
+                const confirmed = await confirm(name, coercedArgs, preview);
+                if (!confirmed) {
+                    return {
+                        content: "Tool execution cancelled by user",
+                        status: "cancelled",
+                        metadata: {
+                            durationMs: Date.now() - startTime,
+                            guardVerdict: verdict,
+                        },
+                    };
+                }
+            }
+        }
+
+        // 4. Execute handler
+        try {
+            const result = await spec.handler(coercedArgs, ctx);
+
+            // Attach timing and guard verdict
+            result.metadata = {
+                ...result.metadata,
+                durationMs: Date.now() - startTime,
+                guardVerdict: verdict,
+            };
+
+            return result;
+        } catch (error: any) {
+            const content =
+                error instanceof ToolError
+                    ? `Error: ${error.message}`
+                    : `Error: ${error.message ?? error}`;
+
+            return {
+                content,
+                status: "error",
+                metadata: {
+                    durationMs: Date.now() - startTime,
+                    guardVerdict: verdict,
+                },
+            };
+        }
+    }
 }
 
-export async function getTools(): Promise<ToolDefinition[]> {
-  const fileTools = await getAllFileToolDefinitions();
-  const subagentTools = await getAllSubagentToolDefinitions();
-  const shellTools = await getAllShellToolDefinitions();
-  return [...tools, ...fileTools, ...subagentTools, ...shellTools];
-}
+export const toolRegistry = new ToolRegistry();

@@ -10,7 +10,7 @@ import * as fs from "fs/promises";
 import os from "os";
 
 const READ_ONLY_TOOLS = new Set([
-    'read_file', 'list_directory', 'grep', 'file_exists'
+    'read_file', 'list_directory', 'grep'
 ]);
 
 const EXCLUDED_FROM_SUBAGENTS = new Set([
