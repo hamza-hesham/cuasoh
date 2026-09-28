@@ -11,6 +11,10 @@ import { SessionProvider } from "./state/SessionProvider.js"
 import { UIProvider } from "./state/UIProvider.js"
 import { OpenAIProvider } from './providers/openai.js';
 import { listProviders, registerProvider } from './providers/registry.js';
+import { setupTools } from './tools/setup.js';
+
+// Register all built-in tools before anything runs
+setupTools();
 
 const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
 

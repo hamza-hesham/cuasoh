@@ -1,23 +1,22 @@
 import { taskManager } from './ShellTaskManager.js';
-import type { ToolDefinition, ToolContext } from '../registry.js';
+import { defineTool } from "../define.js";
+import type { ToolSpec, ToolResult } from "../types.js";
 
-export const listShellHandler = async (_args: Record<string, any> = {}, ctx?: ToolContext) => {
-    const callerOwner = ctx?.agentId;
-    const ownerFilter = callerOwner && callerOwner !== 'main' ? callerOwner : undefined;
-    return taskManager.listTasks(ownerFilter);
-};
-
-export function getListShellDefinition(): ToolDefinition {
-    return {
-        type: 'function',
-        function: {
-            name: 'list_shell',
-            description: 'Lists all background shell tasks and their current status.',
-            parameters: {
-                type: 'object',
-                properties: {},
-                required: []
-            }
-        }
-    };
-}
+export const listShellTool: ToolSpec = defineTool({
+    name: 'list_shell',
+    description: 'Lists all background shell tasks and their current status.',
+    parameters: {
+        type: 'object',
+        properties: {},
+        required: []
+    },
+    tags: ["shell", "read"],
+    handler: async (args, ctx): Promise<ToolResult> => {
+        const callerOwner = ctx?.agentId;
+        const ownerFilter = callerOwner && callerOwner !== 'main' ? callerOwner : undefined;
+        return {
+            content: taskManager.listTasks(ownerFilter),
+            status: "success",
+        };
+    }
+});

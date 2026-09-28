@@ -181,7 +181,7 @@ Three tools:
     abort_subagent       — cancel a running subagent by ID
 
 Permissions:
-    read_only (default) — grep, read_file, list_directory, file_exists only
+    read_only (default) — grep, read_file, list_directory only
     full                — all tools except subagent spawning and mode switching
 
 When to use subagents:

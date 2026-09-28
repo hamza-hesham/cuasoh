@@ -1,21 +1,14 @@
-import { runShellHandler, getRunShellDefinition } from './run-shell.js';
-import { manageShellHandler, getManageShellDefinition } from './manage-shell.js';
-import { listShellHandler, getListShellDefinition } from './list-shell.js';
-import type { ToolDefinition } from "../registry.js";
+export { runShellTool } from './run-shell.js';
+export { manageShellTool } from './manage-shell.js';
+export { listShellTool } from './list-shell.js';
 
-export function getShellToolHandlers() {
-    return {
-        run_shell: runShellHandler,
-        manage_shell: manageShellHandler,
-        list_shell: listShellHandler,
-    } as const;
-}
+import { runShellTool } from './run-shell.js';
+import { manageShellTool } from './manage-shell.js';
+import { listShellTool } from './list-shell.js';
+import type { ToolSpec } from '../types.js';
 
-export function getAllShellToolDefinitions(): ToolDefinition[] {
-    return [
-        getRunShellDefinition(),
-        getManageShellDefinition(),
-        getListShellDefinition(),
-    ];
-}
-
+export const allShellTools: ToolSpec[] = [
+    runShellTool,
+    manageShellTool,
+    listShellTool,
+];

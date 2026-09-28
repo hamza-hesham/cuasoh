@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { ChatMessage, ToolDefinition, ToolCall } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
-import { getTools } from '../tools/registry.js';
+import { toolRegistry } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
@@ -44,7 +44,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         abortControllerRef.current = controller;
 
         try {
-            const tools = await getTools();
+            const tools = toolRegistry.getDefinitions();
             const sessionSnapshot = sessionStore.getSnapshot();
             const generator = runAgentLoop({
                 provider,
