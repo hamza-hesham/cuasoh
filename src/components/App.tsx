@@ -355,8 +355,14 @@ export function App({ initialConfig }: AppProps) {
                     <ConfirmationModal
                         toolName={pendingConfirmation.toolName}
                         preview={pendingConfirmation.preview}
-                        onApprove={() => resolveConfirmation(true)}
-                        onReject={() => resolveConfirmation(false)}
+                        onApprove={() => {
+                            setIsConfirmationExpanded(false);
+                            resolveConfirmation(true);
+                        }}
+                        onReject={() => {
+                            setIsConfirmationExpanded(false);
+                            resolveConfirmation(false);
+                        }}
                         isExpanded={isConfirmationExpanded}
                         onToggleExpand={() => setIsConfirmationExpanded(prev => !prev)}
                         terminalHeight={terminalHeight}

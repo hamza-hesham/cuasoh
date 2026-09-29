@@ -1,6 +1,7 @@
 import { taskManager, BACKGROUND_TIMEOUT_MS, ONE_HOUR_MS } from './ShellTaskManager.js';
 import { defineTool, alwaysConfirm } from "../define.js";
 import type { ToolSpec, ToolResult } from "../types.js";
+import getToolPreview from "../utils/getToolPreview.js";
 
 /** Default hard timeout for foreground commands (5 minutes). */
 const FOREGROUND_TIMEOUT_MS = 5 * 60 * 1000;
@@ -31,6 +32,7 @@ export const runShellTool: ToolSpec = defineTool({
         required: ['command']
     },
     guard: alwaysConfirm("Shell command execution"),
+    preview: (args) => getToolPreview('run_shell', args),
     tags: ["shell"],
     handler: async (args, ctx): Promise<ToolResult> => {
         const { command, background, cwd, timeout } = args;

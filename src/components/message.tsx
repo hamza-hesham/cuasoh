@@ -4,6 +4,7 @@ import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import os from "os";
 import { DiffViewer } from "./ui/DiffViewer.js";
+import { getHighlightedCode } from "./Markdown/highlight.js";
 import { useSession, sessionStore } from "../state/SessionProvider.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
 import { ASCII_ART } from "../constants/asciiArt.js";
@@ -620,17 +621,63 @@ export const ToolMessage = React.memo(
                     </Text>
                 </Box>
             )
-        case 'run_command':
+        case 'run_shell':
+        case 'run_command': {
+            const rawCommand = typeof args.command === 'string' ? args.command : (args.command ? String(args.command) : '');
+            const command = rawCommand.trim();
+            const cwdInfo = args.cwd ? ` [cwd: ${args.cwd}]` : '';
+            const bgInfo = args.background ? ' (background)' : '';
+            const lines = command.split('\n');
+            const isMultiLine = lines.length > 1;
+            const firstLine = lines[0] || '';
+            const isLong = firstLine.length > 80 || isMultiLine;
+            const firstLinePreview = firstLine.length > 80 ? firstLine.slice(0, 77) + '...' : firstLine;
+
+            return (
+                <Box gap={1} flexDirection="column">
+                    <Box gap={1} flexDirection="row" flexWrap="wrap">
+                        <Text color={"cyan"} bold>
+                            {toolName}
+                        </Text>
+                        <Text>
+                            {firstLinePreview || '(empty)'}
+                            {!isExpanded && isLong && (
+                                <Text color="gray">
+                                    {isMultiLine ? ` (+${lines.length - 1} lines)` : ''}
+                                </Text>
+                            )}
+                        </Text>
+                        {cwdInfo ? <Text color="gray">{cwdInfo}</Text> : null}
+                        {bgInfo ? <Text color="yellow">{bgInfo}</Text> : null}
+                    </Box>
+                    {isExpanded && isLong && (
+                        <Box paddingLeft={2}>
+                            <Text>{getHighlightedCode(command, "bash")}</Text>
+                        </Box>
+                    )}
+                </Box>
+            );
+        }
+        case 'manage_shell':
+            return (
+                <Box gap={1} flexDirection="row" flexWrap="wrap">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        [{args.action || 'status'}] {args.task_id || ''}
+                        {args.input ? ` - input: "${args.input}"` : ''}
+                    </Text>
+                </Box>
+            );
+        case 'list_shell':
             return (
                 <Box gap={1} flexDirection="row">
                     <Text color={"cyan"} bold>
                         {toolName}
                     </Text>
-                    <Text>
-                        {args.command}
-                    </Text>
                 </Box>
-            )
+            );
         case 'read_file':
             return (
                 <Box gap={1} flexDirection="row">

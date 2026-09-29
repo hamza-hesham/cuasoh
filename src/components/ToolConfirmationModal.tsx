@@ -25,17 +25,31 @@ export function ConfirmationModal({
     const scrollRef = useRef<ScrollViewRef>(null);
 
     useInput((input, key) => {
-        if (key.leftArrow || key.rightArrow) {
+        if (key.leftArrow || key.rightArrow || key.tab) {
             setSelected((prev) => prev === "approve" ? "reject" : "approve");
         }
-        if (key.upArrow || input === "w") {
+        if (key.upArrow || input === "w" || input === "k") {
             scrollRef.current?.scrollBy(-1);
         }
-        if (key.downArrow || input === "s") {
+        if (key.downArrow || input === "s" || input === "j") {
             scrollRef.current?.scrollBy(1);
+        }
+        if (key.pageUp) {
+            scrollRef.current?.scrollBy(-5);
+        }
+        if (key.pageDown) {
+            scrollRef.current?.scrollBy(5);
         }
         if ((key.ctrl && input === "o") || input === "\u000f") {
             onToggleExpand();
+        }
+        if (input === 'y' || input === 'Y') {
+            onApprove();
+            return;
+        }
+        if (input === 'n' || input === 'N') {
+            onReject();
+            return;
         }
         if (key.return) {
             if (selected === 'approve') {
@@ -46,15 +60,28 @@ export function ConfirmationModal({
         }
     });
 
+    const safeTerminalHeight = terminalHeight && terminalHeight > 0 ? terminalHeight : 24;
+    const expandedHeight = Math.max(3, safeTerminalHeight - 10);
+    const collapsedHeight = Math.min(6, Math.max(2, Math.floor((safeTerminalHeight - 12) / 2)));
+    const scrollViewHeight = isExpanded ? expandedHeight : collapsedHeight;
+    const sanitizedTitle = (preview?.title || '').trim().split('\n')[0] || '';
+
     return (
-        <Box flexDirection="column" alignItems="center" justifyContent="center" width="100%" height="100%">
-            <Box borderStyle="round" borderColor="yellow" flexDirection="column" padding={1} width="100%">
+        <Box
+            flexDirection="column"
+            alignItems={isExpanded ? "center" : undefined}
+            justifyContent={isExpanded ? "center" : undefined}
+            width="100%"
+            height={isExpanded ? safeTerminalHeight - 1 : undefined}
+            flexShrink={isExpanded ? undefined : 0}
+        >
+            <Box borderStyle="round" borderColor="yellow" flexDirection="column" paddingX={1} width="100%">
                 <Box><Text bold color="yellow">⚠️  Confirm Tool Execution</Text></Box>
                 <Box><Text>Tool: </Text><Text bold>{toolName}</Text></Box>
-                <Box flexDirection="column" gap={1}>
-                    <Text>Action: {preview.title}</Text>
-                    <ScrollView ref={scrollRef} height={isExpanded ? Math.max(10, terminalHeight - 10) : 8}>
-                        {preview.render ? preview.render({ isExpanded }) : null}
+                <Box flexDirection="column">
+                    <Text wrap="truncate-end">Action: {sanitizedTitle}</Text>
+                    <ScrollView ref={scrollRef} height={scrollViewHeight}>
+                        {preview?.render ? preview.render({ isExpanded }) : null}
                     </ScrollView>
                 </Box>
                 <Box marginTop={1} flexDirection="row" gap={4}>
@@ -64,8 +91,8 @@ export function ConfirmationModal({
                 <Box marginTop={1}>
                     <Text dimColor>
                         {isExpanded
-                            ? "Use Left/Right to select, Up/Down to scroll, Enter to confirm, Ctrl+O to collapse"
-                            : "Use Left/Right to select, Up/Down to scroll, Enter to confirm, Ctrl+O to expand"
+                            ? "Use Tab/Arrows to select, Up/Down to scroll, Enter to confirm, Ctrl+O to collapse"
+                            : "Use Tab/Arrows to select, Up/Down to scroll, Enter to confirm, Ctrl+O to expand"
                         }
                     </Text>
                 </Box>

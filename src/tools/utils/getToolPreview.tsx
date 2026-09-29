@@ -35,7 +35,7 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
             return (
                 <Box flexDirection="column" gap={1}>
                     <Box paddingX={1}>
-                        <Text>{getHighlightedCode(displayContent || "", ext)}</Text>
+                        <Text wrap="wrap">{getHighlightedCode(displayContent || "", ext)}</Text>
                     </Box>
                     {hasMore && !isExpanded && (
                         <Box>
@@ -106,11 +106,14 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                     render: renderDefault(`Subagent ID: ${args.id || ''}`, "")
                 };
 
-            case 'run_shell': {
+            case 'run_shell':
+            case 'run_command': {
+                const command = typeof args.command === 'string' ? args.command : (args.command ? String(args.command) : '');
                 const cwdInfo = args.cwd ? ` [cwd: ${args.cwd}]` : '';
+                const bgInfo = args.background ? ' (background)' : '';
                 return {
-                    title: `Running shell${args.background ? ' (background)' : ''}${cwdInfo}: ${args.command || ''}`,
-                    render: renderDefault("", "bash")
+                    title: `Running shell${bgInfo}${cwdInfo}`,
+                    render: renderDefault(command.trim(), "bash")
                 };
             }
             case 'manage_shell': {
