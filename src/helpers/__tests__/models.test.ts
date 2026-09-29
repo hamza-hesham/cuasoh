@@ -15,6 +15,8 @@ import {
     updateDynamicModelCatalog,
     clearDynamicModelCatalog,
     getDynamicModelCatalogSize,
+    getNextEffort,
+    reconcileEffort,
 } from '../models.js';
 
 describe('helpers/models', () => {
@@ -225,6 +227,85 @@ describe('helpers/models', () => {
             expect(isOpenRouter('https://openrouter.ai/api/v1')).toBe(true);
             expect(isOpenRouter(undefined, 'openrouter')).toBe(true);
             expect(isOpenRouter('https://api.openai.com/v1', 'openai')).toBe(false);
+        });
+    });
+
+    describe('getNextEffort', () => {
+        it('returns undefined when supportedEfforts is empty or falsy', () => {
+            expect(getNextEffort([])).toBeUndefined();
+            expect(getNextEffort([] as string[], 'low')).toBeUndefined();
+        });
+
+        it('cycles to the next effort level sequentially', () => {
+            const efforts = ['low', 'medium', 'high'] as const;
+            expect(getNextEffort(efforts, 'low')).toBe('medium');
+            expect(getNextEffort(efforts, 'medium')).toBe('high');
+            expect(getNextEffort(efforts, 'high')).toBe('low');
+        });
+
+        it('wraps around to the first effort when at the end of the list', () => {
+            const efforts = ['none', 'low', 'medium', 'high'] as const;
+            expect(getNextEffort(efforts, 'high')).toBe('none');
+            expect(getNextEffort(efforts, 'none')).toBe('low');
+        });
+
+        it('returns the first effort when currentEffort is undefined or not in the list', () => {
+            const efforts = ['low', 'medium', 'high'] as const;
+            expect(getNextEffort(efforts, undefined)).toBe('low');
+            expect(getNextEffort(efforts, 'nonexistent')).toBe('low');
+        });
+
+        it('returns the same effort when there is only one option', () => {
+            const efforts = ['high'] as const;
+            expect(getNextEffort(efforts, 'high')).toBe('high');
+            expect(getNextEffort(efforts, undefined)).toBe('high');
+        });
+    });
+
+    describe('reconcileEffort', () => {
+        it('returns undefined when the model supports no effort levels', () => {
+            expect(reconcileEffort([])).toBeUndefined();
+            expect(reconcileEffort([], 'low')).toBeUndefined();
+        });
+
+        it('keeps a stored effort the model actually supports', () => {
+            const efforts = ['none', 'low', 'medium', 'high'] as const;
+            expect(reconcileEffort(efforts, 'low')).toBe('low');
+            expect(reconcileEffort(efforts, 'none')).toBe('none');
+            expect(reconcileEffort(efforts, 'high')).toBe('high');
+        });
+
+        it('falls back to the default when stored is missing or unsupported', () => {
+            const efforts = ['none', 'low', 'medium', 'high'] as const;
+            expect(reconcileEffort(efforts, undefined)).toBe('medium');
+            expect(reconcileEffort(efforts, 'minimal')).toBe('medium');
+            expect(reconcileEffort(efforts, '')).toBe('medium');
+            expect(reconcileEffort(efforts, 'LOW')).toBe('medium');
+        });
+
+        it('falls back to the first real level when medium is not offered', () => {
+            expect(reconcileEffort(['low', 'high'], undefined)).toBe('low');
+            expect(reconcileEffort(['high'], 'low')).toBe('high');
+        });
+
+        it('returns undefined for a list that only offers none', () => {
+            expect(reconcileEffort(['none'], undefined)).toBeUndefined();
+            expect(reconcileEffort(['none'], 'none')).toBe('none');
+        });
+
+        it('produces a value the cycling helper can round-trip', () => {
+            const efforts = resolveModel('gpt-5.2').supportedEfforts;
+            const seed = reconcileEffort(efforts, 'minimal');
+            expect(seed).toBe('medium');
+
+            const visited: string[] = [];
+            let current: string | undefined = seed;
+            for (let i = 0; i < efforts.length; i++) {
+                visited.push(current!);
+                current = getNextEffort(efforts, current);
+            }
+            expect(visited.every(e => efforts.includes(e))).toBe(true);
+            expect(current).toBe(seed);
         });
     });
 });

@@ -15,7 +15,7 @@ interface UseChatOptions {
     onMessagesChange: (messages: ChatMessage[]) => void;
     agentMode?: "plan" | "build";
     thinking?: boolean;
-    reasoningEffort?: ReasoningEffortLevel;
+    reasoningEffort?: ReasoningEffortLevel | undefined;
     onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }) => void;
 }
 
@@ -133,7 +133,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             abortControllerRef.current = null;
         }
 
-    }, [isStreaming, messages, provider, model, providerConfig, agentMode, onTokenUsage, onMessagesChange, setIsStreaming, setStatus]);
+    }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, onTokenUsage, onMessagesChange, setIsStreaming, setStatus]);
 
     const handleCommandResult = useCallback((content: string, role: "system" | "user" | "assistant" | "tool" | "command" = 'command') => {
         const msg: ChatMessage = { role, content, metadata: { time: new Date().toISOString() } };

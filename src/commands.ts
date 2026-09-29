@@ -10,6 +10,7 @@ export interface CommandResult {
 export const commands = [
     { name: "/exit", description: "Exit the application" },
     { name: "/model", description: "Set the active model" },
+    { name: "/effort", description: "Set the reasoning effort level" },
     { name: "/provider", description: "Switch active provider" },
     { name: "/providers", description: "Open provider manager (view/edit all providers)" },
     { name: "/auto", description: "Toggle auto accept edits" },

@@ -27,7 +27,7 @@ export const ChatArea = React.memo(function ChatArea({
     model,
     provider,
 }: ChatAreaProps) {
-    const { isStreaming, isToolDetailsExpanded } = useUI();
+    const { isToolDetailsExpanded } = useUI();
     const { session } = useSession();
     const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
 
@@ -107,7 +107,7 @@ export const ChatArea = React.memo(function ChatArea({
                                             content={msg.content || ''}
                                             metadata={msg.metadata}
                                             thinking={msg.thinking}
-                                            isStreaming={isStreaming && i === displayItems.length - 1}
+                                            isExpanded={isToolDetailsExpanded}
                                         />
                                     ) : null}
                                     {msg.tool_calls.map((toolCall, toolIndex) => {
@@ -133,7 +133,7 @@ export const ChatArea = React.memo(function ChatArea({
                                     content={msg.content || ''}
                                     metadata={msg.metadata}
                                     thinking={msg.thinking}
-                                    isStreaming={isStreaming && i === displayItems.length - 1}
+                                    isExpanded={isToolDetailsExpanded}
                                 />
                             );
                         }

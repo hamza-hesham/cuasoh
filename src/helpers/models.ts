@@ -420,6 +420,28 @@ export function resolveDefaultEffort(effortOption?: { values: readonly string[] 
 }
 
 /**
+ * Resolves the effort to use for a model, keeping `stored` when the model supports
+ * it and otherwise falling back to the model's own default.
+ * Returns undefined if the model does not support effort levels.
+ */
+export function reconcileEffort(supportedEfforts: readonly string[], stored?: string): string | undefined {
+    if (!supportedEfforts || supportedEfforts.length === 0) return undefined;
+    if (stored && supportedEfforts.includes(stored)) return stored;
+    return resolveDefaultEffort({ values: supportedEfforts });
+}
+
+/**
+ * Cycles to the next effort level in the supported efforts list.
+ * Returns undefined if no efforts are supported.
+ */
+export function getNextEffort(supportedEfforts: readonly string[], currentEffort?: string): string | undefined {
+    if (!supportedEfforts || supportedEfforts.length === 0) return undefined;
+    const currentIndex = currentEffort ? supportedEfforts.indexOf(currentEffort) : -1;
+    const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % supportedEfforts.length;
+    return supportedEfforts[nextIndex];
+}
+
+/**
  * Unified model resolution function returning complete model information:
  * context length, reasoning status, supported effort options, token parameters, etc.
  */

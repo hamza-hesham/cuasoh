@@ -1,6 +1,6 @@
 import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import type { AppConfig } from '../config.js';
 import { getProvider } from '../providers/registry.js';
 import type { AIProvider, ChatMessage, ProviderConnectionConfig } from '../providers/types.js';
@@ -11,10 +11,12 @@ import { InputBar } from './InputBar.js';
 import { CommandPanel } from './CommandPanel.js';
 import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
+import { EffortSelector } from './EffortSelector.js';
+import { resolveModel, getNextEffort, reconcileEffort } from '../helpers/models.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
 import { loadConfig, saveConfig } from '../config.js';
-import { useSession } from '../state/SessionProvider.js';
+import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
@@ -54,6 +56,7 @@ export function App({ initialConfig }: AppProps) {
 
     const [showCommand, setShowCommand] = useState(false);
     const [showModelSelector, setShowModelSelector] = useState(false);
+    const [showEffortSelector, setShowEffortSelector] = useState(false);
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [showProviderManager, setShowProviderManager] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
@@ -71,6 +74,23 @@ export function App({ initialConfig }: AppProps) {
     const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, activeView } = useUI();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
 
+    const resolvedModel = useMemo(() => resolveModel(model), [model]);
+
+    // Called from every path that changes the active model so a stale effort
+    // never survives into a request. buildChatParams would coerce it silently.
+    const revalidateEffortForModel = useCallback((nextModelName: string) => {
+        const current = sessionStore.getSnapshot();
+        if (!current) return;
+        const next = resolveModel(nextModelName);
+        const stored = current.settings.reasoningEffort;
+        const reconciled = reconcileEffort(next.supportedEfforts, stored);
+        if (reconciled === stored) return;
+        sessionStore.updateSession(prev => ({
+            ...prev!,
+            settings: { ...prev!.settings, reasoningEffort: reconciled },
+        }));
+    }, []);
+
     const activeScrollRef = activeView === 'chat' ? chatScrollRef : secondaryScrollRef;
 
     useEffect(() => {
@@ -83,18 +103,28 @@ export function App({ initialConfig }: AppProps) {
         chatScrollRef.current?.scrollToBottom();
     }, [terminalHeight, terminalWidth]);
 
+    // A stored effort from a previous model may not be valid for the current one
+    // (or the current model may not support effort at all), so re-validate it
+    // against the resolved spec instead of trusting the stored string.
+    const activeEffort = reconcileEffort(resolvedModel.supportedEfforts, session.settings.reasoningEffort);
+
     const { messages, streamingMessage, sendMessage, handleCommandResult, abort } = useChat({
         provider,
         providerConfig: connConfig as any,
         model,
         messages: session.messages,
         agentMode: session.agentMode,
-        onTokenUsage: useCallback((usage) => {
+        // Fall back to the model's own default when the session has no stored effort.
+        thinking: resolvedModel.reasoning && activeEffort !== 'none',
+        reasoningEffort: activeEffort,
+        onTokenUsage: useCallback((usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }) => {
+            const promptTokens = Number(usage.prompt_tokens) || 0;
+            const completionTokens = Number(usage.completion_tokens) || 0;
             updateSession(prev => ({
                 ...prev!,
-                tokensIn: (prev!.tokensIn || 0) + usage.prompt_tokens,
-                tokensOut: (prev!.tokensOut || 0) + usage.completion_tokens,
-                lastPromptTokens: usage.prompt_tokens + usage.completion_tokens
+                tokensIn: (prev!.tokensIn || 0) + promptTokens,
+                tokensOut: (prev!.tokensOut || 0) + completionTokens,
+                lastPromptTokens: promptTokens + completionTokens
             }));
         }, [updateSession]),
         onMessagesChange: useCallback((newMessages: ChatMessage[]) => {
@@ -139,6 +169,15 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
+            if (trimmed === '/effort') {
+                if (resolvedModel.supportedEfforts.length === 0) {
+                    handleCommandResult(`Model "${model}" does not support reasoning effort levels.`, 'command');
+                    return;
+                }
+                setShowEffortSelector(true);
+                return;
+            }
+
             if (trimmed === '/provider') {
                 setStatus('Fetching providers...');
                 try {
@@ -172,7 +211,7 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand, pastedTexts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand, pastedTexts, resolvedModel.supportedEfforts]);
 
     const onCommandSelect = useCallback((value: string) => {
         setValue(value);
@@ -266,7 +305,37 @@ export function App({ initialConfig }: AppProps) {
     }, [value, pastedTexts]);
 
 
-    useKeyboard(activeScrollRef, !showModelSelector && !showProviderSelector && !pendingConfirmation && !showCommand, abort, isStreaming);
+    const handleCycleEffort = useCallback(() => {
+        if (isStreaming) return;
+        if (resolvedModel.supportedEfforts.length === 0) {
+            handleCommandResult(`Model "${model}" does not support reasoning effort levels.`, 'command');
+            return;
+        }
+
+        const nextEffort = getNextEffort(resolvedModel.supportedEfforts, activeEffort);
+        if (!nextEffort) return;
+
+        updateSession(prev => ({
+            ...prev!,
+            settings: { ...prev!.settings, reasoningEffort: nextEffort },
+            messages: [
+                ...prev!.messages,
+                {
+                    role: 'command',
+                    content: `Reasoning effort set to "${nextEffort}".`,
+                    metadata: { time: new Date().toISOString() }
+                }
+            ]
+        }));
+    }, [isStreaming, resolvedModel.supportedEfforts, activeEffort, model, handleCommandResult, updateSession]);
+
+    useKeyboard(
+        activeScrollRef,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !pendingConfirmation && !showCommand,
+        abort,
+        isStreaming,
+        handleCycleEffort
+    );
 
     if (pendingConfirmation) {
         return (
@@ -352,6 +421,7 @@ export function App({ initialConfig }: AppProps) {
                             }
                             setModel(newConfig.model);
                             setConnConfig(newConfig.providers?.[newConfig.activeProvider]);
+                            revalidateEffortForModel(newConfig.model);
                         }}
                         onClose={() => setShowProviderManager(false)}
                         terminalHeight={terminalHeight}
@@ -363,7 +433,9 @@ export function App({ initialConfig }: AppProps) {
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                         onSelect={async (selected) => {
+                            const prevEffort = activeEffort;
                             setModel(selected.name);
+                            revalidateEffortForModel(selected.name);
                             setShowModelSelector(false);
                             setValue('');
                             const config = await loadConfig();
@@ -380,14 +452,44 @@ export function App({ initialConfig }: AppProps) {
                                 } catch (e) {}
                             }
 
+                            const nextModel = resolveModel(selected.name ?? '');
+                            const keptEffort = prevEffort !== undefined && nextModel.supportedEfforts.includes(prevEffort);
+                            const effortNote = !nextModel.supportedEfforts.length
+                                ? ''
+                                : keptEffort
+                                    ? ` Reasoning effort kept at "${prevEffort}".`
+                                    : prevEffort !== undefined
+                                        ? ` Reasoning effort reset to "${nextModel.defaultEffort}" (previous level "${prevEffort}" is not supported by this model).`
+                                        : ` Reasoning effort set to "${nextModel.defaultEffort}".`;
+
                             updateSession(prev => ({
                                 ...prev!,
                                 contextLength: newCtxLength,
-                                messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".`, metadata: { time: new Date().toISOString() } }]
+                                messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".${effortNote}`, metadata: { time: new Date().toISOString() } }]
                             }));
                         }}
                         onCancel={() => {
                             setShowModelSelector(false);
+                            setValue('');
+                        }}
+                    />
+                ) : showEffortSelector ? (
+                    <EffortSelector
+                        options={resolvedModel.supportedEfforts}
+                        currentEffort={activeEffort}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                        onSelect={(effort) => {
+                            setShowEffortSelector(false);
+                            setValue('');
+                            updateSession(prev => ({
+                                ...prev!,
+                                settings: { ...prev!.settings, reasoningEffort: effort },
+                                messages: [...prev!.messages, { role: 'command', content: `Reasoning effort set to "${effort}".`, metadata: { time: new Date().toISOString() } }]
+                            }));
+                        }}
+                        onCancel={() => {
+                            setShowEffortSelector(false);
                             setValue('');
                         }}
                     />
@@ -433,6 +535,7 @@ export function App({ initialConfig }: AppProps) {
                                 <Footer
                                     model={model}
                                     provider={provider.displayName}
+                                    effort={resolvedModel.supportedEfforts.length > 0 ? activeEffort : undefined}
                                 />
                             </>
                         )}

@@ -3,6 +3,7 @@ import { type Session } from "./sessions.js";
 import { getSystemPrompt } from "../constants/prompts.js";
 import { getProvider } from "../providers/registry.js";
 import { loadConfig } from "../config.js";
+import { resolveModel } from "../helpers/models.js";
 import { ASCII_ART } from "../constants/asciiArt.js";
 
 export const getDefaultSession = async (sessionId: string, sessionRootPath: string): Promise<Session> => {
@@ -56,6 +57,7 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
             autoAcceptEdits: false,
             autoPlan: false,
             fullMode: false,
+            reasoningEffort: resolveModel(config.model!).defaultEffort,
         },
     }
 }

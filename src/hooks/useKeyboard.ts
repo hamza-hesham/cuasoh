@@ -6,7 +6,13 @@ import { useUI } from '../state/UIProvider.js';
 
 export const keyboardState = { lastCtrlOTime: 0, lastCtrlTTime: 0, lastCtrlATime: 0, lastCtrlSTime: 0 };
 
-export function useKeyboard(scrollRef: React.RefObject<ScrollViewRef>, isActive: boolean = true, abort: any, isRunning: boolean) {
+export function useKeyboard(
+    scrollRef: React.RefObject<ScrollViewRef>,
+    isActive: boolean = true,
+    abort: any,
+    isRunning: boolean,
+    onCycleEffort?: () => void
+) {
     const { setIsToolDetailsExpanded, setActiveView, activeView } = useUI();
 
     const handleInput = useCallback((input: string, key: any) => {
@@ -45,6 +51,10 @@ export function useKeyboard(scrollRef: React.RefObject<ScrollViewRef>, isActive:
         }
         if (key.tab) {
             if (isRunning) return;
+            if (key.shift) {
+                onCycleEffort?.();
+                return;
+            }
             sessionStore.updateSession(prev => {
                 const newMode = prev!.agentMode === "plan" ? "build" : "plan";
                 return {
@@ -61,7 +71,7 @@ export function useKeyboard(scrollRef: React.RefObject<ScrollViewRef>, isActive:
                 };
             });
         }
-    }, [isActive, abort, isRunning, setIsToolDetailsExpanded, scrollRef, activeView]);
+    }, [isActive, abort, isRunning, setIsToolDetailsExpanded, scrollRef, activeView, onCycleEffort]);
 
     useInput(handleInput);
 }

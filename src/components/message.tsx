@@ -327,8 +327,16 @@ export const UserMessage = React.memo(
     }
 );
 
+export interface AssistantMessageProps {
+    content: string;
+    metadata?: { time?: string; model?: string; duration?: number } | undefined;
+    provider?: string;
+    thinking?: string | undefined;
+    isExpanded?: boolean;
+}
+
 export const AssistantMessage = React.memo(
-    function AssistantMessage({ content, metadata, provider, thinking, isStreaming }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined; provider?: string; thinking?: string | undefined; isStreaming?: boolean }) {
+    function AssistantMessage({ content, metadata, provider, thinking, isExpanded = false }: AssistantMessageProps) {
         const labelItems = [provider, metadata?.model].filter(Boolean);
         if (metadata?.duration) {
             labelItems.push(`${(metadata.duration / 1000).toFixed(1)}s`);
@@ -336,11 +344,74 @@ export const AssistantMessage = React.memo(
         const label = labelItems.join(" · ");
         const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
 
+        const trimmedThinking = thinking?.trim();
+        const thinkingLines = React.useMemo(
+            () => (trimmedThinking ? trimmedThinking.split("\n").filter((l) => l.trim().length > 0) : []),
+            [trimmedThinking]
+        );
+        const lineCount = thinkingLines.length;
+        const firstLinePreview = React.useMemo(() => {
+            if (!thinkingLines.length) return "";
+            const first = thinkingLines[0]!.replace(/^#+\s*/, "").trim();
+            return first.length > 60 ? first.slice(0, 57) + "..." : first;
+        }, [thinkingLines]);
+        const isStreaming = !metadata?.duration && !content;
+        const hasThinking = Boolean(trimmedThinking && trimmedThinking.length > 0);
+
         return (
             <Box flexDirection="column" marginBottom={1}>
-                {thinking && (
-                    <Box flexDirection="column" borderLeft borderTop={false} borderBottom={false} borderRight={false} borderColor="gray" borderStyle="bold" marginBottom={content ? 1 : 0}>
-                        <Text color="grey">{thinking}</Text>
+                {hasThinking && (
+                    <Box
+                        flexDirection="column"
+                        borderLeft
+                        borderTop={false}
+                        borderBottom={false}
+                        borderRight={false}
+                        borderColor="gray"
+                        borderStyle="bold"
+                        paddingLeft={1}
+                        marginBottom={content ? 1 : 0}
+                    >
+                        {isExpanded ? (
+                            <>
+                                <Box flexDirection="row" gap={1} marginBottom={1}>
+                                    <Text color="gray">▾</Text>
+                                    <Text color="gray" bold>Thought Process</Text>
+                                    {lineCount > 0 && (
+                                        <Text color="blackBright">
+                                            ({lineCount} {lineCount === 1 ? "line" : "lines"})
+                                        </Text>
+                                    )}
+                                </Box>
+                                <Text color="grey">{trimmedThinking}</Text>
+                                <Box marginTop={1}>
+                                    <Text color="blackBright" italic>
+                                        Press <Text color="cyan" bold>Ctrl+O</Text> to collapse thinking.
+                                    </Text>
+                                </Box>
+                            </>
+                        ) : (
+                            <Box flexDirection="row" gap={1} flexWrap="wrap">
+                                <Text color="gray">▸</Text>
+                                <Text color="blackBright" bold>
+                                    {isStreaming ? "Thinking..." : "Thought"}
+                                </Text>
+                                {lineCount > 0 && (
+                                    <Text color="blackBright">
+                                        ({lineCount} {lineCount === 1 ? "line" : "lines"})
+                                    </Text>
+                                )}
+                                {firstLinePreview && (
+                                    <Text color="gray" italic>
+                                        "{firstLinePreview}"
+                                    </Text>
+                                )}
+                                <Text color="blackBright">·</Text>
+                                <Text color="blackBright">
+                                    Press <Text color="cyan" bold>Ctrl+O</Text> to expand
+                                </Text>
+                            </Box>
+                        )}
                     </Box>
                 )}
 
@@ -359,7 +430,7 @@ export const AssistantMessage = React.memo(
         return (
             prevProps.content === nextProps.content &&
             prevProps.thinking === nextProps.thinking &&
-            prevProps.isStreaming === nextProps.isStreaming &&
+            prevProps.isExpanded === nextProps.isExpanded &&
             prevProps.provider === nextProps.provider &&
             prevProps.metadata?.time === nextProps.metadata?.time &&
             prevProps.metadata?.model === nextProps.metadata?.model &&
