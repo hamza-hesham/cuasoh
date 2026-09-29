@@ -128,7 +128,17 @@ export class GeminiProvider implements AIProvider {
                 }));
             }
 
-            if (result.content || result.tool_calls) {
+            if ((chunk as any).usageMetadata) {
+                const u = (chunk as any).usageMetadata;
+                result.usage = {
+                    prompt_tokens: u.promptTokenCount ?? 0,
+                    completion_tokens: u.candidatesTokenCount ?? 0,
+                    total_tokens: u.totalTokenCount ?? ((u.promptTokenCount ?? 0) + (u.candidatesTokenCount ?? 0)),
+                    cached_tokens: u.cachedContentTokenCount ?? 0,
+                };
+            }
+
+            if (result.content || result.tool_calls || result.usage) {
                 yield result;
             }
         }

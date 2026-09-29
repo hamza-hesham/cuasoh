@@ -320,7 +320,13 @@ export class OpenAIProvider implements AIProvider {
             const result: ChatChunk = {};
 
             if ((chunk as any).usage) {
-                result.usage = (chunk as any).usage;
+                const u = (chunk as any).usage;
+                result.usage = {
+                    prompt_tokens: u.prompt_tokens ?? 0,
+                    completion_tokens: u.completion_tokens ?? 0,
+                    total_tokens: u.total_tokens ?? ((u.prompt_tokens ?? 0) + (u.completion_tokens ?? 0)),
+                    cached_tokens: u.prompt_tokens_details?.cached_tokens ?? u.cached_tokens ?? 0,
+                };
             }
 
             // Check out-of-band reasoning fields (DeepSeek, OpenRouter, Groq, Gemini compat, interleaved)

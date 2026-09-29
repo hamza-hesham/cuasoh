@@ -2,10 +2,35 @@ import { Box, Text } from 'ink';
 import { useSession } from '../state/SessionProvider.js';
 
 
+import path from 'path';
+import os from 'os';
+
 interface StatusBarProps {
     model: string;
     provider: string;
     effort?: string | undefined;
+}
+
+export function formatTokenCount(count: number): string {
+    if (!count || isNaN(count)) return '0';
+    if (count >= 1_000_000) {
+        const val = (count / 1_000_000).toFixed(1);
+        return `${val.endsWith('.0') ? val.slice(0, -2) : val}M`;
+    }
+    if (count >= 1_000) {
+        const val = (count / 1_000).toFixed(1);
+        return `${val.endsWith('.0') ? val.slice(0, -2) : val}k`;
+    }
+    return `${count}`;
+}
+
+export function formatCwd(dir: string): string {
+    const home = os.homedir();
+    if (dir.startsWith(home)) {
+        const relative = path.relative(home, dir);
+        return relative ? `~/${relative}` : '~';
+    }
+    return path.basename(dir) || dir;
 }
 
 export function getEffortColor(effort: string): string {
@@ -50,27 +75,40 @@ export function getEffortColor(effort: string): string {
 }
 
 export function Footer({ model, provider, effort }: StatusBarProps) {
-    const { session } = useSession()
-    const tokensIn = session.tokensIn > 1000 ? `${(session.tokensIn / 1000).toFixed(1)} k` : `${session.tokensIn}`
-    const tokensOut = session.tokensOut > 1000 ? `${(session.tokensOut / 1000).toFixed(1)} k` : `${session.tokensOut}`
+    const { session } = useSession();
+    const inCount = session.tokensIn || 0;
+    const outCount = session.tokensOut || 0;
+    const cacheCount = session.tokensCache || 0;
+
+    const tokensIn = formatTokenCount(inCount);
+    const tokensOut = formatTokenCount(outCount);
+    const tokensCache = formatTokenCount(cacheCount);
+
+    const ctxPercent = session.contextLength > 0
+        ? (session.lastPromptTokens / session.contextLength * 100).toFixed(1)
+        : '0.0';
+
+    const cwdDisplay = formatCwd(session.rootPath || process.cwd());
+
     return (
-        <Box width="100%" flexShrink={0}>
-            <Box paddingX={1} flexGrow={1}>
+        <Box width="100%" flexShrink={0} justifyContent="space-between">
+            <Box paddingX={1} flexShrink={0}>
                 <Text color={session.agentMode === "plan" ? "yellow" : "cyan"}>{session.agentMode}</Text>
-                <Text color="gray"> · {process.cwd()}</Text>
+                <Text color="gray"> · {cwdDisplay}</Text>
             </Box>
-            <Box gap={0.5} paddingX={1}>
-                <Text color="gray">{session.id}</Text>
-                <Text color="gray"> · {(session.lastPromptTokens / session.contextLength * 100).toFixed(2)}% ctx</Text>
-                <Text color="yellow" bold>↑ {tokensIn} </Text>
-                <Text color="green" bold>↓ {tokensOut} </Text>
-                <Text color="gray"> · {provider}</Text>
-                <Text color="gray"> · {model}</Text>
-                {effort && (
-                    <Text color="gray">
-                        {' '}· <Text color={getEffortColor(effort)}>{effort}</Text>
-                    </Text>
-                )}
+            <Box paddingX={1} flexShrink={1}>
+                <Text wrap="truncate-end">
+                    <Text color="gray">{session.id} · {ctxPercent}% ctx · </Text>
+                    <Text color="yellow" bold>↑ {tokensIn}</Text>
+                    {cacheCount > 0 && (
+                        <Text color="cyan" bold> (C: {tokensCache})</Text>
+                    )}
+                    <Text color="green" bold> ↓ {tokensOut}</Text>
+                    <Text color="gray"> · {provider} · {model}</Text>
+                    {effort && (
+                        <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
+                    )}
+                </Text>
             </Box>
         </Box>
     );

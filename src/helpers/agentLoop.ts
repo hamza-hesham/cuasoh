@@ -125,7 +125,7 @@ export async function* runAgentLoop({
         yield { type: 'flag', flag: prepResult.newCompactionFlag };
     }
 
-    while (keepLooping && !signal.aborted) {
+    while (keepLooping && !signal?.aborted) {
         const startTime = Date.now();
         const chatOptions: any = {
             model,
@@ -158,21 +158,24 @@ export async function* runAgentLoop({
                 prompt_tokens: number;
                 completion_tokens: number;
                 total_tokens: number;
+                cached_tokens?: number;
             }
             let iterationUsage: IterationUsage | null = null;
 
             for await (const chunk of stream) {
-                if (signal.aborted) break;
+                if (signal?.aborted) break;
 
                 if (chunk.usage) {
                     const prev: IterationUsage | null = iterationUsage;
                     const promptTokens: number = chunk.usage.prompt_tokens ?? prev?.prompt_tokens ?? 0;
                     const completionTokens: number = chunk.usage.completion_tokens ?? prev?.completion_tokens ?? 0;
                     const totalTokens: number = chunk.usage.total_tokens ?? (promptTokens + completionTokens);
+                    const cachedTokens: number = chunk.usage.cached_tokens ?? (chunk.usage as any).prompt_tokens_details?.cached_tokens ?? prev?.cached_tokens ?? 0;
                     iterationUsage = {
                         prompt_tokens: promptTokens,
                         completion_tokens: completionTokens,
                         total_tokens: totalTokens,
+                        cached_tokens: cachedTokens,
                     };
                 }
 
@@ -214,7 +217,7 @@ export async function* runAgentLoop({
                 }
             }
 
-            if (signal.aborted) {
+            if (signal?.aborted) {
                 console.log("request aborted");
                 return;
             }

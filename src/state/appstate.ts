@@ -51,6 +51,7 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         rootPath: sessionRootPath,
         tokensIn: 0,
         tokensOut: 0,
+        tokensCache: 0,
         lastPromptTokens: 0,
         contextLength: contextLength,
         settings: {

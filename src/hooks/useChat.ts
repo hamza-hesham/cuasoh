@@ -16,7 +16,7 @@ interface UseChatOptions {
     agentMode?: "plan" | "build";
     thinking?: boolean;
     reasoningEffort?: ReasoningEffortLevel | undefined;
-    onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }) => void;
+    onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cached_tokens?: number }) => void;
 }
 
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, onTokenUsage }: UseChatOptions) {

@@ -72,6 +72,7 @@ export function isRetryableError(error: any): boolean {
         'etimedout',
         'network error',
         'fetch failed',
+        'empty response',
     ];
 
     if (retryablePatterns.some(pattern => message.includes(pattern))) {

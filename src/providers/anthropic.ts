@@ -111,9 +111,30 @@ export class AnthropicProvider implements AIProvider {
         let currentToolName = "";
         let currentToolInput = "";
         let toolCallsAccumulated: any[] = [];
+        let promptTokens = 0;
+        let completionTokens = 0;
+        let cachedTokens = 0;
+        let hasUsage = false;
 
         for await (const event of stream) {
             const result: ChatChunk = {};
+
+            if (event.type === "message_start" && event.message?.usage) {
+                const u = event.message.usage;
+                const cacheRead = u.cache_read_input_tokens ?? 0;
+                const cacheWrite = u.cache_creation_input_tokens ?? 0;
+                const uncachedInput = u.input_tokens ?? 0;
+                promptTokens = uncachedInput + cacheRead + cacheWrite;
+                cachedTokens = cacheRead;
+                completionTokens = u.output_tokens ?? 0;
+                hasUsage = true;
+            }
+
+            if (event.type === "message_delta" && event.usage) {
+                if (event.usage.output_tokens !== undefined) {
+                    completionTokens = event.usage.output_tokens;
+                }
+            }
 
             if (event.type === "content_block_delta") {
                 if (event.delta.type === "text_delta") {
@@ -150,11 +171,21 @@ export class AnthropicProvider implements AIProvider {
                 }
             }
 
-            if (event.type === "message_stop" && toolCallsAccumulated.length > 0) {
-                result.tool_calls = toolCallsAccumulated;
+            if (event.type === "message_stop") {
+                if (toolCallsAccumulated.length > 0) {
+                    result.tool_calls = toolCallsAccumulated;
+                }
+                if (hasUsage) {
+                    result.usage = {
+                        prompt_tokens: promptTokens,
+                        completion_tokens: completionTokens,
+                        total_tokens: promptTokens + completionTokens,
+                        cached_tokens: cachedTokens,
+                    };
+                }
             }
 
-            if (result.content || result.tool_calls) {
+            if (result.content || result.tool_calls || result.usage) {
                 yield result;
             }
         }

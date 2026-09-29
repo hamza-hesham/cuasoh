@@ -44,6 +44,7 @@ export type Session = {
     updatedAt: string;
     tokensIn: number;
     tokensOut: number;
+    tokensCache?: number;
     lastPromptTokens: number;
     contextLength: number;
     messages: Array<ChatMessage>;
@@ -132,6 +133,7 @@ export function serializeSessionMetadata(session: Session): string {
         updatedAt: session.updatedAt,
         tokensIn: session.tokensIn ?? 0,
         tokensOut: session.tokensOut ?? 0,
+        tokensCache: session.tokensCache ?? 0,
         lastPromptTokens: session.lastPromptTokens ?? 0,
         contextLength: session.contextLength ?? 131_072,
         agentMode: session.agentMode || "plan",
@@ -310,6 +312,7 @@ export function serializeSessionToJSONL(session: Session): string {
         updatedAt: session.updatedAt,
         tokensIn: session.tokensIn,
         tokensOut: session.tokensOut,
+        tokensCache: session.tokensCache ?? 0,
         lastPromptTokens: session.lastPromptTokens,
         contextLength: session.contextLength,
         agentMode: session.agentMode,
@@ -415,6 +418,7 @@ export function parseSessionFromJSONL(jsonlContent: string): Session | null {
         updatedAt: session.updatedAt || new Date().toISOString(),
         tokensIn: session.tokensIn ?? 0,
         tokensOut: session.tokensOut ?? 0,
+        tokensCache: session.tokensCache ?? 0,
         lastPromptTokens: session.lastPromptTokens ?? 0,
         contextLength: session.contextLength ?? 131_072,
         messages: session.messages || [],
@@ -615,6 +619,7 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                 updatedAt: parsedMeta.updatedAt || new Date().toISOString(),
                 tokensIn: parsedMeta.tokensIn ?? 0,
                 tokensOut: parsedMeta.tokensOut ?? 0,
+                tokensCache: parsedMeta.tokensCache ?? 0,
                 lastPromptTokens: parsedMeta.lastPromptTokens ?? 0,
                 contextLength: parsedMeta.contextLength ?? 131_072,
                 agentMode: parsedMeta.agentMode || "plan",

@@ -119,6 +119,7 @@ export class OllamaProvider implements AIProvider {
                     prompt_tokens: part.prompt_eval_count || 0,
                     completion_tokens: part.eval_count || 0,
                     total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
+                    cached_tokens: (part as any).prompt_tokens_details?.cached_tokens ?? (part as any).cached_tokens ?? 0,
                 };
             }
             if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage) {

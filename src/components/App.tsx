@@ -117,13 +117,16 @@ export function App({ initialConfig }: AppProps) {
         // Fall back to the model's own default when the session has no stored effort.
         thinking: resolvedModel.reasoning && activeEffort !== 'none',
         reasoningEffort: activeEffort,
-        onTokenUsage: useCallback((usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }) => {
+        onTokenUsage: useCallback((usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cached_tokens?: number }) => {
             const promptTokens = Number(usage.prompt_tokens) || 0;
             const completionTokens = Number(usage.completion_tokens) || 0;
+            const cachedTokens = Number(usage.cached_tokens) || 0;
+            const uncachedInput = Math.max(0, promptTokens - cachedTokens);
             updateSession(prev => ({
                 ...prev!,
-                tokensIn: (prev!.tokensIn || 0) + promptTokens,
+                tokensIn: (prev!.tokensIn || 0) + uncachedInput,
                 tokensOut: (prev!.tokensOut || 0) + completionTokens,
+                tokensCache: (prev!.tokensCache || 0) + cachedTokens,
                 lastPromptTokens: promptTokens + completionTokens
             }));
         }, [updateSession]),

@@ -51,6 +51,7 @@ export interface ChatChunk {
         prompt_tokens: number;
         completion_tokens: number;
         total_tokens: number;
+        cached_tokens?: number;
     };
 }
 
