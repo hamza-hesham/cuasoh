@@ -65,7 +65,7 @@ export interface ToolResult {
     content: string;
 
     /** Did the tool succeed or fail? */
-    status: "success" | "error" | "denied" | "cancelled";
+    status: "success" | "error" | "denied";
 
     /** Structured metadata — NOT sent to the LLM, consumed by UI/eval/middleware */
     metadata?: ToolResultMetadata;

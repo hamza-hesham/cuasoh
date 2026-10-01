@@ -19,7 +19,7 @@ export interface ChatMessage {
         /** Present on role: "tool" messages — structured tool execution data */
         tool?: {
             name: string;
-            status: "success" | "error" | "denied" | "cancelled";
+            status: "success" | "error" | "denied";
             durationMs?: number;
             guardVerdict?: { action: string; reason?: string };
             filesModified?: string[];

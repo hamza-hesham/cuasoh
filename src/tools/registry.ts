@@ -188,7 +188,7 @@ export class ToolRegistry {
                 if (!confirmed) {
                     return {
                         content: "Tool execution cancelled by user",
-                        status: "cancelled",
+                        status: "denied",
                         metadata: {
                             durationMs: Date.now() - startTime,
                             guardVerdict: verdict,

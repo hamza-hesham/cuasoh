@@ -108,7 +108,7 @@ export function App({ initialConfig }: AppProps) {
     // against the resolved spec instead of trusting the stored string.
     const activeEffort = reconcileEffort(resolvedModel.supportedEfforts, session.settings.reasoningEffort);
 
-    const { messages, streamingMessage, sendMessage, handleCommandResult, abort } = useChat({
+    const { messages, streamingMessage, runningTool, sendMessage, handleCommandResult, abort } = useChat({
         provider,
         providerConfig: connConfig as any,
         model,
@@ -353,6 +353,7 @@ export function App({ initialConfig }: AppProps) {
                             terminalWidth={terminalWidth}
                             model={model}
                             provider={provider?.displayName || provider?.name}
+                            runningTool={runningTool}
                         />
                     )}
                     <ConfirmationModal
@@ -512,6 +513,7 @@ export function App({ initialConfig }: AppProps) {
                             terminalWidth={terminalWidth}
                             model={model}
                             provider={provider?.displayName || provider?.name}
+                            runningTool={runningTool}
                         />
 
                         {activeView === 'tasks' ? (

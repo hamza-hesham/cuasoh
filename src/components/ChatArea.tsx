@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { UserMessage, AssistantMessage, CommandMessage, ToolMessage, CompactionMessage, WelcomeMessage } from './message.js';
+import { ToolResultLine } from './ToolResultLine.js';
 import type { ChatMessage } from '../providers/types.js';
 import { useUI } from '../state/UIProvider.js';
 import { useSession } from '../state/SessionProvider.js';
@@ -16,6 +17,7 @@ interface ChatAreaProps {
     terminalWidth?: number | undefined;
     model?: string | undefined;
     provider?: string | undefined;
+    runningTool?: { toolName: string; callId?: string } | null;
 }
  
 export const ChatArea = React.memo(function ChatArea({
@@ -26,6 +28,7 @@ export const ChatArea = React.memo(function ChatArea({
     terminalWidth,
     model,
     provider,
+    runningTool,
 }: ChatAreaProps) {
     const { isToolDetailsExpanded } = useUI();
     const { session } = useSession();
@@ -73,6 +76,17 @@ export const ChatArea = React.memo(function ChatArea({
         return items;
     }, [allMessages, session.flags]);
 
+    // O(1) lookup map of tool messages indexed by tool_call_id
+    const toolMessagesByCallId = useMemo(() => {
+        const map = new Map<string, ChatMessage>();
+        for (const msg of allMessages) {
+            if (msg.role === 'tool' && msg.tool_call_id) {
+                map.set(msg.tool_call_id, msg);
+            }
+        }
+        return map;
+    }, [allMessages]);
+
     const chatAreaHeight = terminalHeight - 7;
 
     return (
@@ -114,13 +128,28 @@ export const ChatArea = React.memo(function ChatArea({
                                         const toolName = toolCall.function?.name || '';
                                         const args = toolCall.function?.arguments;
                                         const toolKey = toolCall.id ? `${key}-tool-${toolCall.id}` : `${key}-tool-${toolIndex}`;
+                                        const toolMsg = toolCall.id ? toolMessagesByCallId.get(toolCall.id) : undefined;
+                                        const toolMeta = toolMsg?.metadata?.tool;
+                                        const isRunning = !toolMsg && runningTool?.toolName === toolName && (!runningTool.callId || runningTool.callId === toolCall.id);
                                         return (
-                                            <ToolMessage
-                                                key={toolKey}
-                                                toolName={toolName}
-                                                args={args as Record<string, string>}
-                                                isExpanded={isToolDetailsExpanded}
-                                            />
+                                            <React.Fragment key={toolKey}>
+                                                <ToolMessage
+                                                    toolName={toolName}
+                                                    args={args as Record<string, string>}
+                                                    isExpanded={isToolDetailsExpanded}
+                                                    status={isRunning ? 'pending' : undefined}
+                                                    durationMs={undefined}
+                                                />
+                                                {toolMeta && (
+                                                    <ToolResultLine
+                                                        key={`${toolKey}-result`}
+                                                        toolName={toolMeta.name || toolName}
+                                                        status={toolMeta.status}
+                                                        content={toolMsg?.content || ''}
+                                                        durationMs={toolMeta.durationMs}
+                                                    />
+                                                )}
+                                            </React.Fragment>
                                         );
                                     })}
                                 </Box>

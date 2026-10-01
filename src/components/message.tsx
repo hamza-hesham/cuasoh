@@ -9,6 +9,7 @@ import { useSession, sessionStore } from "../state/SessionProvider.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
 import { ASCII_ART } from "../constants/asciiArt.js";
 import { getStartupEnv } from "../helpers/startupEnv.js";
+import { ToolStatusDot, type ToolStatus } from "./ui/ToolStatusDot.js";
 
 function getShadedCharStyle(char: string): { color?: string; bold?: boolean; dimColor?: boolean } {
     switch (char) {
@@ -489,9 +490,9 @@ function UpdateTaskToolMessage({ id, updates, toolName }: { id?: string; updates
 }
 
 export const ToolMessage = React.memo(
-    function ToolMessage({ toolName, args, isExpanded = false }: { toolName: string; args: Record<string, any>; isExpanded?: boolean }) {
+    function ToolMessage({ toolName, args, isExpanded = false, status, durationMs }: { toolName: string; args: Record<string, any>; isExpanded?: boolean; status?: ToolStatus | undefined; durationMs?: number | undefined }) {
 
-
+    const inner = (() => {
     switch (toolName) {
         case 'sub_agent':
         case 'dispatch_subagent':
@@ -766,8 +767,18 @@ export const ToolMessage = React.memo(
                 </Box>
             )
     }
+    })();
+
+    if (!status) return inner;
+
+    return (
+        <Box flexDirection="row" gap={1}>
+            <ToolStatusDot status={status} />
+            {inner}
+        </Box>
+    );
 }, (prevProps, nextProps) => {
-    if (prevProps.toolName !== nextProps.toolName || prevProps.isExpanded !== nextProps.isExpanded) {
+    if (prevProps.toolName !== nextProps.toolName || prevProps.isExpanded !== nextProps.isExpanded || prevProps.status !== nextProps.status || prevProps.durationMs !== nextProps.durationMs) {
         return false;
     }
     if (prevProps.args === nextProps.args) return true;

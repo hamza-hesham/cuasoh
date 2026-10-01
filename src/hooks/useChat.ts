@@ -7,6 +7,11 @@ import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
 import { isCompactingSession } from '../helpers/compaction.js';
 
+interface RunningTool {
+    toolName: string;
+    callId?: string;
+}
+
 interface UseChatOptions {
     provider: AIProvider;
     providerConfig?: ProviderConnectionConfig;
@@ -22,6 +27,7 @@ interface UseChatOptions {
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, onTokenUsage }: UseChatOptions) {
     const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation } = useUI();
     const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
+    const [runningTool, setRunningTool] = useState<RunningTool | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null)
     const abort = useCallback(() => {
         if (abortControllerRef.current) {
@@ -29,6 +35,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             abortControllerRef.current = null;
             setStatus('Aborted');
             setIsStreaming(false);
+            setRunningTool(null);
         }
     }, [])
 
@@ -90,6 +97,10 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         break;
                     case 'tool_start':
                         setStatus(`Running: ${event.toolName}`);
+                        setRunningTool({ toolName: event.toolName });
+                        break;
+                    case 'tool_complete':
+                        setRunningTool(null);
                         break;
                     case 'retry':
                         setStreamingMessage(null);
@@ -98,10 +109,12 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                     case 'done':
                         setStreamingMessage(null);
                         onMessagesChange(event.messages);
+                        setRunningTool(null);
                         break;
                     case 'error':
                         setStreamingMessage(null);
                         onMessagesChange(event.messages);
+                        setRunningTool(null);
                         break;
                     case 'flag':
                         sessionStore.updateSession((prev) => {
@@ -129,7 +142,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         } finally {
             setStreamingMessage(null);
             setIsStreaming(false);
-            setStatus("ready")
+            setStatus("ready");
+            setRunningTool(null);
             abortControllerRef.current = null;
         }
 
@@ -142,5 +156,5 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         onMessagesChange(updated);
     }, [messages, onMessagesChange]);
 
-    return { isStreaming, status, messages, streamingMessage, abort, sendMessage, handleCommandResult };
+    return { isStreaming, status, messages, streamingMessage, runningTool, abort, sendMessage, handleCommandResult };
 }
