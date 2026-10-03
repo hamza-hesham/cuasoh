@@ -2,6 +2,7 @@ import type { ChatMessage, ProviderConnectionConfig, ToolDefinition } from "../.
 import type { SubAgentPermissions } from "./types.js";
 import { subAgentManager } from "./manager.js";
 import { buildSubAgentPrompt } from "./prompts.js";
+import { getSkillsCatalog } from "../../skills/catalog.js";
 import { runAgentLoop } from "../../helpers/agentLoop.js";
 import { loadConfig } from "../../config.js";
 import { getProvider } from "../../providers/registry.js";
@@ -50,7 +51,8 @@ export async function executeSubAgent(
     const session = sessionStore.getSnapshot();
     const rootPath = session?.rootPath ?? process.cwd();
 
-    const systemPrompt = buildSubAgentPrompt(role, rootPath);
+    const skillsBlock = await getSkillsCatalog(rootPath);
+    const systemPrompt = buildSubAgentPrompt(role, rootPath, skillsBlock);
     const tools = filterTools(allTools, permissions);
 
     const controller = new AbortController();

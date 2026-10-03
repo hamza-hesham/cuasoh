@@ -1,6 +1,10 @@
 import { sessionStore } from "../../state/SessionProvider.js";
 
-export function buildSubAgentPrompt(role: string, projectRoot: string): string {
+export function buildSubAgentPrompt(
+    role: string,
+    projectRoot: string,
+    skillsBlock: string = ""
+): string {
     return `You are a subagent operating inside a coding assistant called lite-code.
 
 Your role: ${role}
@@ -12,5 +16,6 @@ Guidelines:
 - Be thorough but concise in your final response
 - Your final message is the only thing returned to the parent agent
 - Do not ask for clarification — work with what you have
-- The project root is: ${projectRoot}`.trim();
+- The project root is: ${projectRoot}
+${skillsBlock ? `\n${skillsBlock}\n` : ""}`.trim();
 }

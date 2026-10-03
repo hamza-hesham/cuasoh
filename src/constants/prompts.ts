@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as os from "os";
 import { detectProjectEcosystem } from "../helpers/detect-ecosystem.js";
+import { getSkillsCatalog } from "../skills/catalog.js";
 
 
 const getUserInstructions = async () => {
@@ -257,7 +258,7 @@ export const getSystemPrompt = async (sessionId: string, sessionRootPath: string
     const projectDataPrompt = await getProjectDataPrompt(sessionRootPath);
     const tasksPrompt = await getTasksPrompt();
     const environmentPrompt = await getEnvironmentPrompt(sessionRootPath);
-
+    const skillsPrompt = await getSkillsCatalog(sessionRootPath);
 
     return `
 ${defaultSystemPrompt}
@@ -265,6 +266,8 @@ ${defaultSystemPrompt}
 ${environmentPrompt}
 
 ${userInstructions ? `<user_instructions>\n${userInstructions.trim()}\n</user_instructions>\n` : ""}
+${skillsPrompt}
+
 ${tasksPrompt}
 
 ${sessionDataPrompt}
