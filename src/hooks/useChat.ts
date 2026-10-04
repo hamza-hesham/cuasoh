@@ -5,6 +5,7 @@ import { toolRegistry } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
+import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../agents/modes.js';
 import { isCompactingSession } from '../helpers/compaction.js';
 
 interface RunningTool {
@@ -18,7 +19,7 @@ interface UseChatOptions {
     model: string;
     messages: ChatMessage[];
     onMessagesChange: (messages: ChatMessage[]) => void;
-    agentMode?: "plan" | "build";
+    agentMode?: AgentMode;
     thinking?: boolean;
     reasoningEffort?: ReasoningEffortLevel | undefined;
     onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cached_tokens?: number }) => void;
@@ -45,7 +46,13 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         setIsStreaming(true);
         setStatus('Thinking...');
 
-        const userMessage: ChatMessage = { role: 'user', content: content.trim(), metadata: { time: new Date().toISOString() } };
+        // Read the mode live (not from the render closure) so a Tab press is always reflected.
+        const liveMode: AgentMode = sessionStore.getSnapshot()?.agentMode ?? agentMode ?? DEFAULT_AGENT_MODE;
+        const userMessage: ChatMessage = {
+            role: 'user',
+            content: content.trim(),
+            metadata: { time: new Date().toISOString(), modeContext: buildModeContext(liveMode, messages) }
+        };
         const newHistory = [...messages, userMessage];
         onMessagesChange([...newHistory]);
 
@@ -65,7 +72,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 contextLength: sessionSnapshot?.contextLength,
                 tools,
                 signal: controller.signal,
-                agentMode,
+                agentMode: liveMode,
                 thinking,
                 reasoningEffort,
                 dispatchContext: { agentId: 'main', agentRole: 'main' },

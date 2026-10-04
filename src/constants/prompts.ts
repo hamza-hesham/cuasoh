@@ -91,8 +91,11 @@ const getEnvironmentPrompt = async (sessionRootPath: string) => {
     Project ecosystem: ${projectEcosystem}
     Current date/time: ${humanDate} (${timeZone})
 
-    You operate in one of two modes, switched by the developer with Tab: Plan
-    (read-only) or Build (writes and commands allowed). See <planning>.
+    You operate in one of two modes: Plan (investigate and plan, no project changes) or
+    Build (writes and commands allowed). Sessions start in Plan. The developer switches
+    with Tab, and you can switch yourself with switch_agent_mode. The active mode is stated
+    at the end of each user message in an <agent_mode> tag; the full instructions for a
+    mode accompany the first message and any message where the mode changed. See <planning>.
 </environment>
 `.trim();
 }
@@ -134,7 +137,10 @@ change. Prefer durable, maintainable solutions over superficial fixes.
 - A single, obviously safe, single-file change does not require a written plan — go
   straight to Build mode.
 - Never enter Build mode for multi-step work without a written plan.
-- Re-plan when evidence contradicts your current approach rather than pushing through.
+- Re-plan when evidence contradicts your current approach rather than pushing through:
+  switch back to Plan, revise the plan file, then return to Build.
+- You may switch modes yourself with switch_agent_mode whenever it helps organize the
+  work. Pure questions, reviews, and analysis stay in Plan.
 </planning>
 
 <editing>
@@ -210,10 +216,10 @@ Rules:
 </subagents>
 
 <safety>
-- Plan mode is blocked at the tool level from writing inside project_root_path — use it
-  to explore and plan, not to route around the boundary.
-- In Build mode, treat project_root_path as a hard boundary yourself, even where the
-  tools don't currently enforce it.
+- In Plan mode, file-write tools are blocked outside the session data path. Shell commands
+  are not blocked, so you must not run commands that modify the project (writes, installs,
+  git writes). Use Plan mode to explore and plan, not to route around the boundary.
+
 - Ask before anything destructive or hard to reverse: deleting files, force-overwriting
   work, destructive git commands (reset --hard, force push, clean -fd), or anything that
   publishes or sends something externally.

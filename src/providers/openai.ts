@@ -42,9 +42,6 @@ function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompl
 
     return messages.filter(m => m.role !== "command").map((m) => {
         if (m.role === "tool") {
-            if (m.content.startsWith("Agent mode changed to")) {
-                return { role: "system" as const, content: `System Notification: ${m.content}` };
-            }
             const toolCallId = m.tool_call_id || pendingToolCallIds.shift() || "1";
             return { role: "tool" as const, tool_call_id: toolCallId, content: m.content };
         }

@@ -33,9 +33,6 @@ function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
             return { role: "assistant", content: m.content };
         }
         if (m.role === "tool") {
-            if (m.content.startsWith("Agent mode changed to")) {
-                return { role: "user", content: `<system_notification>\n${m.content}\n</system_notification>` };
-            }
             let toolName = "tool_result";
             let toolContent = m.content;
             try {

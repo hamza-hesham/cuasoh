@@ -3,6 +3,7 @@ import { useInput } from 'ink';
 import type { ScrollViewRef } from 'ink-scroll-view';
 import { sessionStore } from '../state/SessionProvider.js';
 import { useUI } from '../state/UIProvider.js';
+import { otherMode } from '../agents/modes.js';
 
 export const keyboardState = { lastCtrlOTime: 0, lastCtrlTTime: 0, lastCtrlATime: 0, lastCtrlSTime: 0 };
 
@@ -55,21 +56,8 @@ export function useKeyboard(
                 onCycleEffort?.();
                 return;
             }
-            sessionStore.updateSession(prev => {
-                const newMode = prev!.agentMode === "plan" ? "build" : "plan";
-                return {
-                    ...prev!,
-                    agentMode: newMode,
-                    messages: [
-                        ...prev!.messages,
-                        {
-                            role: "tool",
-                            content: `Agent mode changed to ${newMode}`,
-                            metadata: { time: new Date().toISOString() }
-                        } as any
-                    ]
-                };
-            });
+            // The model learns about the change from the mode context on the next user message.
+            sessionStore.updateSession(prev => ({ ...prev!, agentMode: otherMode(prev!.agentMode) }));
         }
     }, [isActive, abort, isRunning, setIsToolDetailsExpanded, scrollRef, activeView, onCycleEffort]);
 

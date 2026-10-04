@@ -1,3 +1,5 @@
+import type { AgentMode } from "../agents/modes.js";
+
 export interface ToolCall {
     id?: string;
     type?: string;
@@ -14,7 +16,9 @@ export interface ChatMessage {
         time?: string;
         model?: string;
         duration?: number;
-        agentMode?: "plan" | "build";
+        agentMode?: AgentMode;
+        /** On user messages: the mode info appended to the message when sent to the model. */
+        modeContext?: { mode: AgentMode; full: boolean };
         isAsciiArt?: boolean;
         /** Present on role: "tool" messages — structured tool execution data */
         tool?: {

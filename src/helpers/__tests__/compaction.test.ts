@@ -86,7 +86,7 @@ function makeSession(overrides?: Partial<Session>): Session {
         flags: [],
         agentMode: 'build',
         rootPath: '/test',
-        settings: { autoAcceptEdits: false, autoPlan: false, fullMode: false },
+        settings: { autoAcceptEdits: false },
         ...overrides,
     };
 }

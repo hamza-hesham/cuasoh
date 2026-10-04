@@ -56,8 +56,6 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         contextLength: contextLength,
         settings: {
             autoAcceptEdits: false,
-            autoPlan: false,
-            fullMode: false,
             reasoningEffort: resolveModel(config.model!).defaultEffort,
         },
     }

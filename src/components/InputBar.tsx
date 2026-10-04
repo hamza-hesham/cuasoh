@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink';
 import TextInput from './TextInput.js';
+import { getModeColor } from '../agents/modes.js';
 import { useSession } from '../state/SessionProvider.js';
 
 interface InputBarProps {
@@ -19,7 +20,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder, focus = true 
             borderStyle="single"
             borderLeft={false}
             borderRight={false}
-            borderColor={session?.agentMode === "plan" ? "yellow" : "cyan"}
+            borderColor={getModeColor(session?.agentMode)}
             width="100%"
             paddingX={1}
             alignItems='flex-start'

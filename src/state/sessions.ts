@@ -5,12 +5,11 @@ import * as os from "os";
 import { randomUUID } from "crypto";
 import type { ChatMessage } from "../providers/types.js";
 import type { Task } from "../helpers/types.js";
+import type { AgentMode } from "../agents/modes.js";
 import { getDefaultSession } from "./appstate.js";
 
 type SessionSettings = {
     autoAcceptEdits: boolean;
-    autoPlan: boolean;
-    fullMode: boolean;
     /** Optional so session files written before this field existed still parse. */
     reasoningEffort?: string | undefined;
 }
@@ -50,7 +49,7 @@ export type Session = {
     messages: Array<ChatMessage>;
     tasks: Array<Task>;
     flags: Array<SessionFlag>;
-    agentMode: "plan" | "build";
+    agentMode: AgentMode;
     rootPath: string;
     settings: SessionSettings;
 
@@ -140,8 +139,6 @@ export function serializeSessionMetadata(session: Session): string {
         rootPath: session.rootPath || "",
         settings: session.settings || {
             autoAcceptEdits: false,
-            autoPlan: false,
-            fullMode: false,
         },
         tasks: session.tasks || [],
     };
@@ -428,8 +425,6 @@ export function parseSessionFromJSONL(jsonlContent: string): Session | null {
         rootPath: session.rootPath || "",
         settings: session.settings || {
             autoAcceptEdits: false,
-            autoPlan: false,
-            fullMode: false
         }
     };
 }
@@ -626,8 +621,6 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                 rootPath: parsedMeta.rootPath || "",
                 settings: parsedMeta.settings || {
                     autoAcceptEdits: false,
-                    autoPlan: false,
-                    fullMode: false,
                 },
                 tasks: parsedMeta.tasks || [],
                 messages,

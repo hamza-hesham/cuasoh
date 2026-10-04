@@ -34,9 +34,6 @@ function mapMessages(messages: ChatMessage[]): any[] {
             return { role: "model", parts };
         }
         if (m.role === "tool") {
-            if (m.content.startsWith("Agent mode changed to")) {
-                return { role: "user", parts: [{ text: `[System Notification]: ${m.content}` }] };
-            }
             let functionName = "tool_result";
             let functionResponse: any;
             try {

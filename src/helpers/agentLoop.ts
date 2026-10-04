@@ -1,6 +1,7 @@
 import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel } from '../providers/types.js';
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolResult } from '../tools/registry.js';
+import { applyModeContext, type AgentMode } from '../agents/modes.js';
 import { isRetryableError } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
 
@@ -23,7 +24,7 @@ export interface RunAgentLoopOptions {
     flags?: SessionFlag[] | undefined;
     tools: ToolDefinition[];
     signal: AbortSignal;
-    agentMode?: "plan" | "build" | undefined;
+    agentMode?: AgentMode | undefined;
     thinking?: boolean | undefined;
     reasoningEffort?: ReasoningEffortLevel | undefined;
     lastUsageTokens?: number | undefined;
@@ -119,7 +120,8 @@ export async function* runAgentLoop({
         providerConfig
     });
 
-    let effectiveMessages = prepResult.effectiveMessages;
+    // Append per-message mode context (stored, so earlier messages never change between requests).
+    let effectiveMessages = applyModeContext(prepResult.effectiveMessages);
     if (prepResult.newCompactionFlag) {
         effectiveFlags.push(prepResult.newCompactionFlag);
         yield { type: 'flag', flag: prepResult.newCompactionFlag };

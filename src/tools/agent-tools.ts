@@ -1,38 +1,30 @@
 import { defineTool, alwaysConfirm } from "./define.js";
 import type { ToolSpec, ToolResult } from "./types.js";
-import { getPlanAgentPrompt } from "./agents/plan-agent.js";
-import { getBuildAgentPrompt } from "./agents/build-agent.js";
+import { isAgentMode, getModeSwitchResult, AGENT_MODES, type AgentMode } from "../agents/modes.js";
 import { sessionStore } from "../state/SessionProvider.js";
 
-export function switchAgentMode(mode: "plan" | "build") {
-    switch (mode) {
-        case "plan":
-            const PLAN_AGENT_PROMPT = getPlanAgentPrompt();
-            sessionStore.updateSession(prev => ({ ...prev!, agentMode: "plan" }))
-            return PLAN_AGENT_PROMPT;
-        case "build":
-            const BUILD_AGENT_PROMPT = getBuildAgentPrompt();
-            sessionStore.updateSession(prev => ({ ...prev!, agentMode: "build" }))
-            return BUILD_AGENT_PROMPT;
-        default:
-            return `Error: There's no Agent with that name ${mode}`;
+export function switchAgentMode(mode: string): string {
+    if (!isAgentMode(mode)) {
+        return `Error: There's no agent mode named ${mode}. Valid modes: ${AGENT_MODES.join(", ")}`;
     }
+    sessionStore.updateSession(prev => (prev ? { ...prev, agentMode: mode as AgentMode } : prev!));
+    return getModeSwitchResult(mode);
 }
 
 export const switchAgentModeTool: ToolSpec = defineTool({
     name: "switch_agent_mode",
-    description: "Switches the agent mode between plan and build mode.",
+    description: "Switches the agent mode between plan and build. Use plan to investigate and write a plan before changing anything; use build to implement it. You may switch whenever it helps organize the work. Returns the new mode's instructions.",
     parameters: {
         type: "object",
         properties: {
-            mode: { type: "string", description: 'The mode to switch to. Can be "plan" or "build".' },
+            mode: { type: "string", enum: [...AGENT_MODES], description: 'The mode to switch to. Can be "plan" or "build".' },
         },
         required: ["mode"],
     },
     tags: ["agent-management"],
     guard: alwaysConfirm("Switching agent mode"),
     handler: async ({ mode }): Promise<ToolResult> => {
-        const res = switchAgentMode(mode as "plan" | "build");
+        const res = switchAgentMode(mode);
         const isError = res.startsWith("Error:");
         return {
             content: res,

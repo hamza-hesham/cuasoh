@@ -2,6 +2,7 @@ import { Box, Text } from 'ink';
 import { useSession } from '../state/SessionProvider.js';
 
 
+import { getModeColor } from '../agents/modes.js';
 import path from 'path';
 import os from 'os';
 
@@ -93,7 +94,7 @@ export function Footer({ model, provider, effort }: StatusBarProps) {
     return (
         <Box width="100%" flexShrink={0} justifyContent="space-between">
             <Box paddingX={1} flexShrink={0}>
-                <Text color={session.agentMode === "plan" ? "yellow" : "cyan"}>{session.agentMode}</Text>
+                <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
                 <Text color="gray"> · {cwdDisplay}</Text>
             </Box>
             <Box paddingX={1} flexShrink={1}>
