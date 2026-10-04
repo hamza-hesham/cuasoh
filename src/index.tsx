@@ -123,4 +123,5 @@ process.on('exit', () => {
 
 render(<Root />, {
     patchConsole: true,
+    kittyKeyboard: { mode: 'auto' }
 });

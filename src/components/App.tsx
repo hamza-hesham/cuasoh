@@ -20,6 +20,7 @@ import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
+import { useTerminalFocus } from '../hooks/useTerminalFocus.js';
 import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
 import { TasksView } from './TasksView.js';
@@ -72,6 +73,7 @@ export function App({ initialConfig }: AppProps) {
     }, [value]);
 
     const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, activeView } = useUI();
+    const terminalFocused = useTerminalFocus();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
 
     const resolvedModel = useMemo(() => resolveModel(model), [model]);
@@ -222,38 +224,18 @@ export function App({ initialConfig }: AppProps) {
     }, []);
 
     const onInputChange = useCallback((newValue: string) => {
-        const oldLength = value.length;
+        const oldValue = latestValueRef.current;
+        const oldLength = oldValue.length;
         const newLength = newValue.length;
 
         if (newLength > oldLength) {
             // Insertion
             const insertedLength = newLength - oldLength;
             let start = 0;
-            while (start < oldLength && value[start] === newValue[start]) start++;
+            while (start < oldLength && oldValue[start] === newValue[start]) start++;
             const insertedText = newValue.slice(start, start + insertedLength);
 
-            // if (
-            if (insertedText === 'o' && Date.now() - keyboardState.lastCtrlOTime < 50) {
-                // Synchronously ignore the update to prevent the text from ever rendering
-                return;
-            }
-
-            if (insertedText === 'a' && Date.now() - keyboardState.lastCtrlATime < 50) {
-                // Synchronously ignore the update to prevent the text from ever rendering
-                return;
-            }
-
-            if (insertedText === 't' && Date.now() - keyboardState.lastCtrlTTime < 50) {
-                // Synchronously ignore the update to prevent the text from ever rendering
-                return;
-            }
-
-            if (insertedText === 's' && Date.now() - keyboardState.lastCtrlSTime < 50) {
-                // Synchronously ignore the update to prevent the text from ever rendering
-                return;
-            }
-
-            const isPaste = insertedText.length > 15 || insertedText.includes('\n') || insertedText.includes('\r');
+            const isPaste = insertedText.length > 15 || (insertedText.length > 1 && (insertedText.includes('\n') || insertedText.includes('\r')));
             const isContinuation = Date.now() - lastPasteTimeRef.current < 200 && lastPasteTokenIdRef.current !== 0;
 
             if (isPaste || isContinuation) {
@@ -266,7 +248,7 @@ export function App({ initialConfig }: AppProps) {
                 }
 
                 // New paste
-                const tokenId = pastedTexts.length + 1;
+                const tokenId = lastPasteTokenIdRef.current + 1;
                 const token = `[Pasted Text #${tokenId}]`;
                 setPastedTexts(prev => [...prev, { id: tokenId, token, content: insertedText }]);
                 const correctedValue = latestValueRef.current.slice(0, start) + token + latestValueRef.current.slice(start);
@@ -282,7 +264,7 @@ export function App({ initialConfig }: AppProps) {
         } else if (newLength < oldLength) {
             // Deletion
             let start = 0;
-            while (start < newLength && value[start] === newValue[start]) start++;
+            while (start < newLength && oldValue[start] === newValue[start]) start++;
             const deletionEnd = start + oldLength - newLength;
 
             for (const pt of pastedTexts) {
@@ -305,7 +287,7 @@ export function App({ initialConfig }: AppProps) {
         latestValueRef.current = newValue;
         setValue(newValue);
         setShowCommand(newValue.startsWith('/'));
-    }, [value, pastedTexts]);
+    }, [pastedTexts]);
 
 
     const handleCycleEffort = useCallback(() => {
@@ -529,6 +511,7 @@ export function App({ initialConfig }: AppProps) {
                                     value={value}
                                     onSubmit={handleSubmit}
                                     onChange={onInputChange}
+                                    focus={terminalFocused}
                                     placeholder="Type a message or / for commands..."
                                 />
                                 <CommandPanel

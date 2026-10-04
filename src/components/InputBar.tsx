@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import TextInput from 'ink-text-input';
+import TextInput from './TextInput.js';
 import { useSession } from '../state/SessionProvider.js';
 
 interface InputBarProps {
@@ -7,9 +7,10 @@ interface InputBarProps {
     onSubmit: (value: string) => void;
     onChange: (value: string) => void;
     placeholder?: string;
+    focus?: boolean;
 }
 
-export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarProps) {
+export function InputBar({ value, onSubmit, onChange, placeholder, focus = true }: InputBarProps) {
     const { session } = useSession();
     return (
         <Box
@@ -21,7 +22,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarPro
             borderColor={session?.agentMode === "plan" ? "yellow" : "cyan"}
             width="100%"
             paddingX={1}
-            alignItems='center'
+            alignItems='flex-start'
         >
             <Text color="green" bold>{'> '}</Text>
             <Box flexGrow={1}>
@@ -29,6 +30,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder }: InputBarPro
                     value={value}
                     onChange={onChange}
                     onSubmit={onSubmit}
+                    focus={focus}
                     placeholder={placeholder ?? "Type a message or / for commands..."}
                 />
             </Box>
