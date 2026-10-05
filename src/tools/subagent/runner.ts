@@ -96,6 +96,13 @@ export async function executeSubAgent(
                         currentTool: null,
                     });
                     break;
+                case 'usage':
+                    subAgentManager.addUsage(id, {
+                        prompt: Number(event.usage.prompt_tokens) || 0,
+                        completion: Number(event.usage.completion_tokens) || 0,
+                        cached: Number(event.usage.cached_tokens) || 0,
+                    });
+                    break;
                 case 'history_update':
                     history = event.messages;
                     subAgentManager.update(id, { currentTool: null });

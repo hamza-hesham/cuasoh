@@ -1,4 +1,4 @@
-import type { SubAgentInfo, SubAgentStatus } from "./types.js";
+import type { SubAgentInfo, SubAgentStatus, SubAgentUsage } from "./types.js";
 import { taskManager } from "../shell/ShellTaskManager.js";
 
 class SubAgentManager {
@@ -38,6 +38,35 @@ class SubAgentManager {
 
     get(id: string): SubAgentInfo | undefined {
         return this.agents.get(id);
+    }
+
+    /**
+     * Accumulates token usage for a single subagent.
+     *
+     * Providers report cached input as part of the prompt token count, so the
+     * cached portion is split out to keep the uncached total honest. A new
+     * usage object is always passed to `update` because the agent record is
+     * mutated in place and subscribers re-render on identity change.
+     *
+     * @param id - ID of the subagent that consumed the tokens.
+     * @param delta - Raw usage for one LLM iteration.
+     */
+    addUsage(id: string, delta: { prompt: number; completion: number; cached: number }): void {
+        const agent = this.agents.get(id);
+        if (!agent) return;
+
+        const cached = Math.max(0, delta.cached || 0);
+        const uncached = Math.max(0, (delta.prompt || 0) - cached);
+        const previous = agent.usage;
+
+        const usage: SubAgentUsage = {
+            tokensIn: (previous?.tokensIn ?? 0) + uncached,
+            tokensOut: (previous?.tokensOut ?? 0) + (delta.completion || 0),
+            tokensCache: (previous?.tokensCache ?? 0) + cached,
+            turns: (previous?.turns ?? 0) + 1,
+        };
+
+        this.update(id, { usage });
     }
 
     getAll(): SubAgentInfo[] {

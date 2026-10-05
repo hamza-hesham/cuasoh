@@ -1,6 +1,15 @@
 export type SubAgentStatus = 'running' | 'done' | 'error' | 'aborted';
 export type SubAgentPermissions = 'read_only' | 'full';
 
+export interface SubAgentUsage {
+    /** Uncached prompt tokens billed to this subagent. */
+    tokensIn: number;
+    tokensOut: number;
+    tokensCache: number;
+    /** Number of LLM iterations that reported usage. */
+    turns: number;
+}
+
 export interface SubAgentInfo {
     id: string;
     role: string;
@@ -13,4 +22,5 @@ export interface SubAgentInfo {
     endTime?: number;
     currentTool?: string | null;
     lastMessage?: string;
+    usage?: SubAgentUsage | undefined;
 }
