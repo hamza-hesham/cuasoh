@@ -1,11 +1,13 @@
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
 import * as path from "path";
-import * as os from "os";
 import { randomUUID } from "crypto";
 import type { ChatMessage } from "../providers/types.js";
 import type { Task } from "../helpers/types.js";
 import { getDefaultSession } from "./appstate.js";
+import { getSessionDir, getSessionsDir, getSessionsIndexFile, getProjectsDir } from "./paths.js";
+
+export { getSessionDir };
 
 type SessionSettings = {
     autoAcceptEdits: boolean;
@@ -66,14 +68,12 @@ export const SESSION_FOLDERS = [
 /**
  * Resolves the root directory path where files for a specific session are stored.
  *
- * Sessions are housed within the user's home directory under `~/.lite-code/<sessionId>`.
+ * Sessions live under `~/.lite-code/sessions/<sessionId>`. See `paths.ts` for the
+ * full layout.
  *
  * @param sessionId - Unique identifier of the session.
  * @returns Absolute filesystem path to the session directory.
  */
-export function getSessionDir(sessionId: string) {
-    return path.join(os.homedir(), ".lite-code", sessionId);
-}
 
 /**
  * Ensures that the session directory and all its required subdirectories
@@ -105,12 +105,13 @@ export async function ensureSessionFolders(sessionId: string) {
 export async function createSession(rootPath: string) {
     const sessionId = randomUUID().slice(0, 8);
     const sessionFile = getSessionPath(sessionId);
-    const projectDirectory = path.join(os.homedir(), ".lite-code", "projects", path.basename(rootPath));
+    const projectDirectory = path.join(getProjectsDir(), path.basename(rootPath));
     try {
         await ensureSessionFolders(sessionId);
         await fs.mkdir(projectDirectory, { recursive: true });
         const newSession = await getDefaultSession(sessionId, rootPath);
         await saveSession(newSession, sessionFile);
+        trackLiveSession(sessionId);
         return newSession;
     } catch (error) {
         console.error("Error creating session:", error);
@@ -243,18 +244,17 @@ export function parseMessagesFromJSONL(jsonlContent: string): { messages: ChatMe
 }
 
 /**
- * Normalizes any session path (directory path, `session.json`, or legacy `session.jsonl`)
- * into the standard filesystem locations used across the split-file architecture.
+ * Normalizes any session path (directory path or `session.json`) into the standard
+ * filesystem locations used across the split-file architecture.
  *
- * @param sessionPath - Path to the session directory or any session file.
- * @returns Object containing paths to `dir`, `metaFile` (session.json), `messagesFile` (messages.jsonl),
- *          and `legacyJsonlFile` (session.jsonl).
+ * @param sessionPath - Path to the session directory or its metadata file.
+ * @returns Object containing paths to `dir`, `metaFile` (session.json) and
+ *          `messagesFile` (messages.jsonl).
  */
 export function resolveSessionPaths(sessionPath: string): {
     dir: string;
     metaFile: string;
     messagesFile: string;
-    legacyJsonlFile: string;
 } {
     const isFile = sessionPath.endsWith(".json") || sessionPath.endsWith(".jsonl");
     const dir = isFile ? path.dirname(sessionPath) : sessionPath;
@@ -262,7 +262,6 @@ export function resolveSessionPaths(sessionPath: string): {
         dir,
         metaFile: path.join(dir, "session.json"),
         messagesFile: path.join(dir, "messages.jsonl"),
-        legacyJsonlFile: path.join(dir, "session.jsonl"),
     };
 }
 
@@ -295,143 +294,62 @@ export function getFlagsSignature(flags: SessionFlag[]): string {
 }
 
 /**
- * Serializes an entire session into a legacy single monolithic JSONL file (`session.jsonl`).
+ * True when a session holds no real conversation and is therefore safe to discard.
  *
- * Preserves backwards compatibility:
- * - Line 1: Header object with session metadata.
- * - Followed sequentially by messages, flags (placed after corresponding messages), and tasks.
+ * A brand-new session is seeded with two placeholder messages — the ASCII-art
+ * banner (`metadata.isAsciiArt`) and the system prompt — so "no user/assistant/
+ * tool messages" is the emptiness signal rather than "no messages at all". A
+ * session emptied with `/clear` looks the same, which is exactly what should
+ * disappear on exit. Tasks count as content: a session that planned real work
+ * is worth keeping even if its chat was cleared.
  *
- * @param session - The session object to serialize.
- * @returns JSONL formatted string containing all session records.
+ * The in-memory shape and the on-disk shape are identical, so `isSessionDirEmpty`
+ * reuses this single predicate rather than restating it.
+ *
+ * @param session - The session to inspect.
+ * @returns `true` when the session carries no conversation.
  */
-export function serializeSessionToJSONL(session: Session): string {
-    const header = {
-        type: "header",
-        id: session.id,
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        tokensIn: session.tokensIn,
-        tokensOut: session.tokensOut,
-        tokensCache: session.tokensCache ?? 0,
-        lastPromptTokens: session.lastPromptTokens,
-        contextLength: session.contextLength,
-        agentMode: session.agentMode,
-        rootPath: session.rootPath,
-        settings: session.settings
-    };
-
-    const lines: string[] = [JSON.stringify(header)];
-
-    const flagsByIndex = new Map<number, SessionFlag[]>();
-    if (session.flags) {
-        for (const flag of session.flags) {
-            const idx = flag.messageIndex;
-            if (!flagsByIndex.has(idx)) flagsByIndex.set(idx, []);
-            flagsByIndex.get(idx)!.push(flag);
-        }
-    }
-
-    for (const flag of flagsByIndex.get(0) || []) {
-        lines.push(JSON.stringify({ type: "flag", ...flag }));
-    }
-
-    if (session.messages) {
-        for (let i = 0; i < session.messages.length; i++) {
-            lines.push(JSON.stringify({ type: "message", ...session.messages[i] }));
-            for (const flag of flagsByIndex.get(i + 1) || []) {
-                lines.push(JSON.stringify({ type: "flag", ...flag }));
-            }
-        }
-    }
-
-    if (session.tasks) {
-        for (const task of session.tasks) {
-            lines.push(JSON.stringify({ type: "task", ...task }));
-        }
-    }
-
-    return lines.join("\n") + "\n";
+export function isSessionEmpty(session: Session): boolean {
+    if (session.tasks && session.tasks.length > 0) return false;
+    return (session.messages ?? []).every(
+        msg => msg.role === "system" || msg.metadata?.isAsciiArt === true
+    );
 }
 
 /**
- * Parses a legacy monolithic JSONL or legacy monolithic JSON session string into a `Session` object.
+ * Synchronous on-disk counterpart of `isSessionEmpty`, for shutdown paths where
+ * async reads cannot be awaited.
  *
- * Handles both JSON Lines format (header, messages, flags, tasks) and raw JSON formats.
+ * Reads `session.json` for its `tasks` and `messages.jsonl` for its message
+ * stream, then defers to the shared predicate. A missing or unreadable file
+ * yields an empty session — which is the correct read for a half-created one.
  *
- * @param jsonlContent - Raw file content to parse.
- * @returns Fully constructed `Session` object, or `null` if parsing fails or ID is absent.
+ * @param sessionDir - Path to the session directory.
+ * @returns `true` when the stored session carries no conversation.
  */
-export function parseSessionFromJSONL(jsonlContent: string): Session | null {
-    const trimmed = jsonlContent.trim();
-    if (!trimmed) return null;
+export function isSessionDirEmpty(sessionDir: string): boolean {
+    const { metaFile, messagesFile } = resolveSessionPaths(sessionDir);
 
-    if (trimmed.startsWith("{") && !trimmed.startsWith('{"type":')) {
-        try {
-            const rawParsed = JSON.parse(trimmed);
-            if (rawParsed && rawParsed.id && Array.isArray(rawParsed.messages)) {
-                return rawParsed as Session;
-            }
-        } catch {}
+    let meta: any = null;
+    try {
+        const raw = fsSync.readFileSync(metaFile, "utf-8");
+        if (raw.trim()) meta = JSON.parse(raw);
+    } catch {
+        // Missing or corrupt metadata — treat as an empty session.
     }
 
-    const lines = trimmed.split(/\r?\n/).filter(line => line.trim().length > 0);
-    if (lines.length === 0) return null;
-
-    let session: Partial<Session> = {
-        messages: [],
-        tasks: [],
-        flags: []
-    };
-
-    let messageCount = 0;
-
-    for (const line of lines) {
-        try {
-            const item = JSON.parse(line);
-            if (!item || typeof item !== "object") continue;
-
-            if (item.type === "header") {
-                const { type, ...headerData } = item;
-                Object.assign(session, headerData);
-            } else if (item.type === "message") {
-                const { type, ...msgData } = item;
-                session.messages!.push(msgData as ChatMessage);
-                messageCount++;
-            } else if (item.type === "task") {
-                const { type, ...taskData } = item;
-                session.tasks!.push(taskData as Task);
-            } else if (item.type === "flag") {
-                const { type, ...flagData } = item;
-                (flagData as SessionFlag).messageIndex = messageCount;
-                session.flags!.push(flagData as SessionFlag);
-            } else if (!session.id && item.id && item.createdAt) {
-                return item as Session;
-            }
-        } catch {}
+    let messages: ChatMessage[] = [];
+    try {
+        const log = fsSync.readFileSync(messagesFile, "utf-8");
+        messages = parseMessagesFromJSONL(log).messages;
+    } catch {
+        // No message log yet — an empty message list is correct.
     }
 
-    if (!session.id) return null;
-
-    return {
-        id: session.id,
-        createdAt: session.createdAt || new Date().toISOString(),
-        updatedAt: session.updatedAt || new Date().toISOString(),
-        tokensIn: session.tokensIn ?? 0,
-        tokensOut: session.tokensOut ?? 0,
-        tokensCache: session.tokensCache ?? 0,
-        lastPromptTokens: session.lastPromptTokens ?? 0,
-        contextLength: session.contextLength ?? 131_072,
-        messages: session.messages || [],
-        tasks: session.tasks || [],
-        flags: session.flags || [],
-        agentMode: session.agentMode || "plan",
-        rootPath: session.rootPath || "",
-        settings: session.settings || {
-            autoAcceptEdits: false,
-            autoPlan: false,
-            fullMode: false
-        }
-    };
+    return isSessionEmpty({
+        messages,
+        tasks: Array.isArray(meta?.tasks) ? meta.tasks : [],
+    } as Session);
 }
 
 /**
@@ -519,28 +437,25 @@ interface SessionLogState {
 const sessionLogStates = new Map<string, SessionLogState>();
 
 /**
- * Loads a session from disk with multi-tier fallback, self-healing, and automatic format migration.
+ * Loads a session from the split format: metadata in `session.json`, messages and flags
+ * in `messages.jsonl`.
  *
- * Loading resolution order:
- * 1. Split architecture: reads metadata from `session.json` and messages/flags from `messages.jsonl`.
- *    If either file is corrupted/0 bytes, automatically recovers from corresponding `.bak` backup.
- * 2. Monolithic JSON: reads legacy `session.json` with embedded `messages` array, and automatically
- *    migrates it to the split format.
- * 3. Monolithic JSONL: reads legacy `session.jsonl` (or `.bak`), parses it, and automatically
- *    migrates it to the split format.
- * 4. Crash recovery: searches directory for orphaned `.*.tmp.*` files to reconstruct the session.
+ * Self-healing:
+ * - If either file is empty (e.g. 0 bytes from a crash), the corresponding `.bak` backup
+ *   is read and rewritten back over the empty file.
+ * - If `session.json` is missing or corrupt, orphaned `.*.tmp.*` files left behind by an
+ *   interrupted atomic write are scanned to recover the metadata and the message log.
  *
  * Updates internal log tracking state so subsequent saves know how many messages have already been persisted.
  *
- * @param sessionPath - Path to the session directory or any of its session files.
+ * @param sessionPath - Path to the session directory or its metadata file.
  * @returns Fully hydrated `Session` object, or `null` if the session could not be loaded.
  */
 export async function loadSession(sessionPath: string): Promise<Session | null> {
     try {
-        const { dir, metaFile, messagesFile, legacyJsonlFile } = resolveSessionPaths(sessionPath);
+        const { dir, metaFile, messagesFile } = resolveSessionPaths(sessionPath);
 
         let metaContent: string | null = null;
-        let isLegacyJson = false;
 
         // Try reading session.json
         try {
@@ -564,17 +479,12 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
         if (metaContent && metaContent.trim().length > 0) {
             try {
                 parsedMeta = JSON.parse(metaContent);
-                // Check if it's an old monolithic JSON file (has parsedMeta.messages array)
-                if (parsedMeta && Array.isArray(parsedMeta.messages) && parsedMeta.id) {
-                    isLegacyJson = true;
-                }
             } catch {
                 parsedMeta = null;
             }
         }
 
-        // Case 1: Split architecture (session.json has metadata, not monolithic)
-        if (parsedMeta && parsedMeta.id && !isLegacyJson) {
+        if (parsedMeta && parsedMeta.id) {
             let messagesContent: string | null = null;
             let recoveredMessagesFromBak = false;
             try {
@@ -599,18 +509,6 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                 const parsedLog = parseMessagesFromJSONL(messagesContent);
                 messages = parsedLog.messages;
                 flags = parsedLog.flags;
-            } else {
-                // If messages.jsonl was missing, check legacy session.jsonl
-                try {
-                    const legacyContent = await fs.readFile(legacyJsonlFile, "utf-8");
-                    if (legacyContent && legacyContent.trim().length > 0) {
-                        const legacyParsed = parseSessionFromJSONL(legacyContent);
-                        if (legacyParsed) {
-                            messages = legacyParsed.messages || [];
-                            flags = legacyParsed.flags || [];
-                        }
-                    }
-                } catch {}
             }
 
             const session: Session = {
@@ -652,57 +550,13 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                 await writeAtomic(messagesFile, messagesContent).catch(() => {});
             }
 
+            trackLiveSession(session.id);
             return session;
         }
 
-        // Case 2: Monolithic legacy JSON file (messages array inside session.json)
-        if (isLegacyJson && parsedMeta && parsedMeta.id) {
-            const session = parsedMeta as Session;
-            sessionLogStates.set(dir, {
-                persistedMessageCount: session.messages?.length || 0,
-                persistedFlagCount: session.flags?.length || 0,
-                lastPersistedMessageSignature: session.messages?.length
-                    ? getMessageSignature(session.messages[session.messages.length - 1])
-                    : "",
-                lastPersistedFlagsSignature: getFlagsSignature(session.flags || []),
-            });
-            // Migrate to split format immediately
-            await saveSession(session, metaFile, { immediate: true });
-            return session;
-        }
-
-        // Case 3: Legacy session.jsonl file
-        let legacyContent: string | null = null;
-        try {
-            legacyContent = await fs.readFile(legacyJsonlFile, "utf-8");
-        } catch (err: any) {
-            if (err.code !== "ENOENT") throw err;
-        }
-
-        if (!legacyContent || legacyContent.trim().length === 0) {
-            try {
-                legacyContent = await fs.readFile(legacyJsonlFile + ".bak", "utf-8");
-            } catch {}
-        }
-
-        if (legacyContent && legacyContent.trim().length > 0) {
-            const session = parseSessionFromJSONL(legacyContent);
-            if (session && session.id) {
-                sessionLogStates.set(dir, {
-                    persistedMessageCount: session.messages?.length || 0,
-                    persistedFlagCount: session.flags?.length || 0,
-                    lastPersistedMessageSignature: session.messages?.length
-                        ? getMessageSignature(session.messages[session.messages.length - 1])
-                        : "",
-                    lastPersistedFlagsSignature: getFlagsSignature(session.flags || []),
-                });
-                // Migrate to split format immediately
-                await saveSession(session, metaFile, { immediate: true });
-                return session;
-            }
-        }
-
-        // Self-healing fallback: check any .tmp files in the directory as a last resort
+        // Self-healing fallback: `session.json` is missing or unreadable, so rebuild it from
+        // the temporary files an interrupted atomic write left behind.
+        let messagesContent: string | null = null;
         try {
             const files = await fs.readdir(dir);
             const tmpFiles = files
@@ -713,19 +567,66 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
             for (const tmpFile of tmpFiles) {
                 try {
                     const tmpContent = await fs.readFile(path.join(dir, tmpFile), "utf-8");
-                    if (tmpContent && tmpContent.trim().length > 0) {
-                        const recovered = parseSessionFromJSONL(tmpContent);
-                        if (recovered && recovered.id) {
-                            console.warn(`[lite-code] Successfully recovered session ${recovered.id} from temporary file ${tmpFile}`);
-                            await saveSession(recovered, metaFile, { immediate: true });
-                            return recovered;
+                    if (!tmpContent || tmpContent.trim().length === 0) continue;
+
+                    if (tmpFile.includes("messages.jsonl")) {
+                        if (!messagesContent) messagesContent = tmpContent;
+                    } else {
+                        try {
+                            const tmpMeta = JSON.parse(tmpContent);
+                            if (tmpMeta && tmpMeta.id) {
+                                parsedMeta = tmpMeta;
+                                metaContent = tmpContent;
+                                console.warn(`[lite-code] Successfully recovered session metadata from temporary file ${tmpFile}`);
+                                await writeAtomic(metaFile, tmpContent).catch(() => {});
+                                break;
+                            }
+                        } catch {
+                            // Not metadata — keep scanning.
                         }
                     }
                 } catch {}
             }
         } catch {}
 
-        return null;
+        if (!parsedMeta || !parsedMeta.id) return null;
+
+        const recoveredLog = messagesContent
+            ? parseMessagesFromJSONL(messagesContent)
+            : { messages: [], flags: [] as SessionFlag[] };
+
+        const session: Session = {
+            id: parsedMeta.id,
+            createdAt: parsedMeta.createdAt || new Date().toISOString(),
+            updatedAt: parsedMeta.updatedAt || new Date().toISOString(),
+            tokensIn: parsedMeta.tokensIn ?? 0,
+            tokensOut: parsedMeta.tokensOut ?? 0,
+            tokensCache: parsedMeta.tokensCache ?? 0,
+            lastPromptTokens: parsedMeta.lastPromptTokens ?? 0,
+            contextLength: parsedMeta.contextLength ?? 131_072,
+            agentMode: parsedMeta.agentMode || "plan",
+            rootPath: parsedMeta.rootPath || "",
+            settings: parsedMeta.settings || {
+                autoAcceptEdits: false,
+                autoPlan: false,
+                fullMode: false,
+            },
+            tasks: parsedMeta.tasks || [],
+            messages: recoveredLog.messages,
+            flags: recoveredLog.flags,
+        };
+
+        sessionLogStates.set(dir, {
+            persistedMessageCount: session.messages.length,
+            persistedFlagCount: session.flags.length,
+            lastPersistedMessageSignature: session.messages.length > 0
+                ? getMessageSignature(session.messages[session.messages.length - 1])
+                : "",
+            lastPersistedFlagsSignature: getFlagsSignature(session.flags),
+        });
+
+        trackLiveSession(session.id);
+        return session;
     } catch (error) {
         console.error("Error loading session:", error);
         return null;
@@ -740,6 +641,22 @@ interface PendingSessionEntry {
 }
 
 const pendingSessions = new Map<string, PendingSessionEntry>();
+
+/**
+ * Ids of sessions this process made live — the ones it created or resumed.
+ *
+ * Exit cleanup is scoped to these rather than every directory under `sessions/`,
+ * so a second running instance's fresh session is never deleted out from under it.
+ */
+const liveSessionIds = new Set<string>();
+
+/** Cleanup runs at most once per process — both `beforeExit` and `exit` fire. */
+let cleanupRan = false;
+
+/** Registers a session id as live, making it eligible for exit-time cleanup. */
+function trackLiveSession(sessionId: string): void {
+    if (sessionId) liveSessionIds.add(sessionId);
+}
 
 /**
  * Flushes pending session writes for a specific session file to disk.
@@ -779,6 +696,9 @@ async function flushSessionEntry(sessionFile: string): Promise<void> {
             // 1. Write metadata (session.json) - small ~1 KB atomic write
             const metaData = serializeSessionMetadata(currentSession);
             await writeAtomic(metaFile, metaData);
+
+            // 1b. Keep the sessions catalog in sync (one JSONL line, atomic).
+            await updateSessionIndexEntry(currentSession).catch(() => {});
 
             // 2. Write messages (messages.jsonl)
             let logState = sessionLogStates.get(dir);
@@ -868,6 +788,121 @@ async function flushSessionEntry(sessionFile: string): Promise<void> {
 }
 
 /**
+ * Synchronous counterpart of `updateSessionIndexEntry`, used on process exit.
+ *
+ * Reads the existing catalog, swaps this session's line in, and rewrites the file
+ * atomically. Failures are swallowed — the index is a cache that self-heals, so it
+ * must never block shutdown.
+ */
+function writeSessionIndexSync(session: Session): void {
+    try {
+        const out = getSessionsIndexFile();
+        const raw = fsSync.existsSync(out) ? fsSync.readFileSync(out, "utf-8") : "";
+        const summary = normalizeSummary({
+            id: session.id,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            rootPath: session.rootPath,
+            agentMode: session.agentMode,
+            messageCount: (session.messages || []).length,
+            taskCount: (session.tasks || []).length,
+            tokensIn: session.tokensIn,
+            tokensOut: session.tokensOut,
+            contextLength: session.contextLength,
+        });
+
+        const next = readIndexLinesSync(raw).filter(s => s.id !== summary.id);
+        next.push(summary);
+        writeIndexLinesSync(out, next);
+    } catch {
+        // Non-critical: the index self-heals on next list.
+    }
+}
+
+/**
+ * Synchronous counterpart of `removeSessionIndexEntry`, for shutdown paths.
+ *
+ * Drops one session's line from the catalog. No stamp file is written: removing
+ * the session directory changes the `sessions/` mtime anyway, so `listSessions`
+ * rebuilds the index from scratch on next open — which is also the only way to
+ * notice that an externally deleted session's line is stale.
+ *
+ * @param id - Session id whose line should be removed.
+ */
+function removeSessionIndexEntrySync(id: string): void {
+    try {
+        const out = getSessionsIndexFile();
+        const raw = fsSync.existsSync(out) ? fsSync.readFileSync(out, "utf-8") : "";
+        const next = readIndexLinesSync(raw).filter(s => s.id !== id);
+        writeIndexLinesSync(out, next);
+    } catch {
+        // Non-critical: the index self-heals on next list.
+    }
+}
+
+/** Parses the raw catalog body into summaries, skipping blank and corrupt lines. */
+function readIndexLinesSync(raw: string): SessionSummary[] {
+    const out: SessionSummary[] = [];
+    for (const line of raw.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+            const entry = JSON.parse(line);
+            if (entry && typeof entry.id === "string" && entry.id) {
+                out.push(normalizeSummary(entry));
+            }
+        } catch {
+            // Drop corrupt lines while we're rewriting anyway.
+        }
+    }
+    return out;
+}
+
+/** Rewrites the catalog atomically, most recently updated first. */
+function writeIndexLinesSync(indexFile: string, summaries: SessionSummary[]): void {
+    const sorted = [...summaries].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    writeAtomicSync(indexFile, sorted.length ? sorted.map(s => JSON.stringify(s)).join("\n") + "\n" : "");
+}
+
+/**
+ * Synchronously removes a session directory and its catalog line.
+ *
+ * Exit handlers cannot await, so this is the `fsSync` counterpart of
+ * `deleteSession`. Unlike that function it removes the whole directory, which
+ * also clears the `plans/ intermediate_results/ search_results/ subagents/`
+ * subdirectories and any `.bak` files left behind by an interrupted write.
+ *
+ * @param sessionPath - Path to the session directory or its `session.json`.
+ */
+function deleteSessionDirSync(sessionPath: string): void {
+    const { dir } = resolveSessionPaths(sessionPath);
+
+    const metaFile = path.join(dir, "session.json");
+    const entry = pendingSessions.get(metaFile);
+    if (entry?.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+    }
+    pendingSessions.delete(metaFile);
+    sessionLogStates.delete(dir);
+
+    // Capture the id before the directory is unlinked, so the catalog line can
+    // be removed even though we no longer have the file to read it from.
+    let sessionId: string | undefined;
+    try {
+        sessionId = JSON.parse(fsSync.readFileSync(metaFile, "utf-8"))?.id || undefined;
+    } catch {
+        // Fall back to the directory name below.
+    }
+
+    fsSync.rmSync(dir, { recursive: true, force: true });
+
+    const id = sessionId || path.basename(dir);
+    if (id) {
+        removeSessionIndexEntrySync(id);
+    }
+}
+
+/**
  * Schedules a session to be saved to disk, debounced by default or executed immediately.
  *
  * Uses a 150ms debounce window for standard updates to coalesce rapid token streaming and state events.
@@ -933,6 +968,10 @@ export function flushAllSessionsSync(): void {
             const metaData = serializeSessionMetadata(entry.session);
             writeAtomicSync(metaFile, metaData);
 
+            // 1b. Sync the sessions catalog line (debounced async writes can't be
+            // relied on during process exit).
+            writeSessionIndexSync(entry.session);
+
             // 2. Messages sync append or rewrite
             const logState = sessionLogStates.get(dir) || { persistedMessageCount: 0, persistedFlagCount: 0 };
             const messages = entry.session.messages || [];
@@ -983,12 +1022,46 @@ export function flushAllSessionsSync(): void {
     pendingSessions.clear();
 }
 
+/**
+ * Deletes sessions this process left empty, so quitting never litters the
+ * sessions manager with untouched sessions.
+ *
+ * Emptiness is judged from disk rather than from pending state: a session created
+ * and never used has already been flushed and dropped from `pendingSessions`, so
+ * `flushAllSessionsSync` sees nothing to write and cannot tell it apart from a
+ * real one. Running after the flush means messages still held in memory are on
+ * disk before a session is judged empty.
+ *
+ * Only sessions tracked in `liveSessionIds` are considered, so a concurrent
+ * instance's freshly created session is never removed. Failures are swallowed —
+ * cleanup must never keep the process from exiting.
+ */
+export function cleanupEmptySessionsSync(): void {
+    if (cleanupRan) return;
+    cleanupRan = true;
+
+    for (const id of liveSessionIds) {
+        try {
+            const dir = getSessionDir(id);
+            if (!fsSync.existsSync(dir)) continue;
+            if (isSessionDirEmpty(dir)) {
+                deleteSessionDirSync(dir);
+            }
+        } catch (error) {
+            console.error(`Failed to clean up empty session ${id}:`, error);
+        }
+    }
+    liveSessionIds.clear();
+}
+
 if (typeof process !== "undefined" && process.on) {
     process.on("beforeExit", () => {
         flushAllSessionsSync();
+        cleanupEmptySessionsSync();
     });
     process.on("exit", () => {
         flushAllSessionsSync();
+        cleanupEmptySessionsSync();
     });
 }
 
@@ -996,8 +1069,7 @@ if (typeof process !== "undefined" && process.on) {
  * Deletes a session and cancels any pending debounced writes or timers for it.
  *
  * Cleans up all files associated with the session:
- * `session.json`, `session.json.bak`, `messages.jsonl`, `messages.jsonl.bak`,
- * `session.jsonl`, and `session.jsonl.bak`.
+ * `session.json`, `session.json.bak`, `messages.jsonl`, and `messages.jsonl.bak`.
  *
  * @param sessionPath - Path to the session directory or session file to delete.
  */
@@ -1011,19 +1083,33 @@ export async function deleteSession(sessionPath: string) {
     pendingSessions.delete(sessionPath);
     sessionLogStates.delete(dir);
 
+    // Capture the id before the metadata file is unlinked, so the catalog line
+    // can be removed even though we no longer have the file to read it from.
+    let sessionId: string | undefined;
+    try {
+        const raw = await fs.readFile(path.join(dir, "session.json"), "utf-8");
+        sessionId = JSON.parse(raw)?.id || undefined;
+    } catch {
+        // Fall back to the directory name below.
+    }
+
     const filesToDelete = [
         path.join(dir, "session.json"),
         path.join(dir, "session.json.bak"),
         path.join(dir, "messages.jsonl"),
         path.join(dir, "messages.jsonl.bak"),
-        path.join(dir, "session.jsonl"),
-        path.join(dir, "session.jsonl.bak"),
     ];
 
     for (const f of filesToDelete) {
         try {
             await fs.unlink(f);
         } catch {}
+    }
+
+    // Drop the catalog line so the session disappears from the sessions manager.
+    const id = sessionId || path.basename(dir);
+    if (id) {
+        await removeSessionIndexEntry(id).catch(() => {});
     }
 }
 
@@ -1037,5 +1123,237 @@ export async function deleteSession(sessionPath: string) {
  */
 export function getSessionPath(sessionId: string) {
     return path.join(getSessionDir(sessionId), "session.json");
+}
+
+/**
+ * Lightweight description of a stored session, used to populate the sessions manager
+ * without loading message history.
+ */
+export type SessionSummary = {
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    rootPath: string;
+    agentMode: "plan" | "build";
+    messageCount: number;
+    taskCount: number;
+    tokensIn: number;
+    tokensOut: number;
+    contextLength: number;
+};
+
+/**
+ * Lists the sessions known to the app, most recently updated first.
+ *
+ * Reads the single `core/sessions.index.jsonl` catalog — one JSON object per line —
+ * instead of opening every session directory. That turns listing hundreds of sessions
+ * from hundreds of file reads into one.
+ *
+ * The index is a cache, not the source of truth. The `sessions/` directory's mtime is
+ * recorded in a sidecar whenever the index is written; if the directory's mtime has moved
+ * since then (a session was created or removed out from under us — first run, a session
+ * created outside the app, an external delete) the index is rebuilt. This is one `stat`
+ * instead of a scan, and it does not misfire on sessions whose metadata is empty or
+ * corrupt, which never receive an index line by design.
+ *
+ * @param options.sessionsDir - Directory of session folders. Defaults to `~/.lite-code/sessions`.
+ * @param options.indexFile - Index path. Defaults to `~/.lite-code/core/sessions.index.jsonl`.
+ * @returns Summaries sorted by `updatedAt` descending.
+ */
+export async function listSessions(
+    options?: { sessionsDir?: string; indexFile?: string }
+): Promise<SessionSummary[]> {
+    const sessionsDir = options?.sessionsDir ?? getSessionsDir();
+    const indexFile = options?.indexFile ?? getSessionsIndexFile();
+    const stampFile = indexFile + ".stamp";
+
+    const indexed = await readSessionIndex(indexFile);
+
+    // A missing or empty index always means "never built" — build it now.
+    if (indexed.length === 0) {
+        return buildSessionIndex(sessionsDir, indexFile);
+    }
+
+    // Self-heal only when the sessions directory has changed since the index was written.
+    let dirMtime = 0;
+    try {
+        dirMtime = (await fs.stat(sessionsDir)).mtimeMs;
+    } catch {
+        // Directory unreadable — serve whatever the index has.
+        return indexed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+
+    let stamped = 0;
+    try {
+        stamped = Number((await fs.readFile(stampFile, "utf-8")).trim());
+    } catch {
+        stamped = 0;
+    }
+
+    if (!stamped || stamped !== dirMtime) {
+        return buildSessionIndex(sessionsDir, indexFile);
+    }
+
+    return indexed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** Reads the index file, returning `[]` when it is missing or unreadable. */
+async function readSessionIndex(indexFile: string): Promise<SessionSummary[]> {
+    let raw: string;
+    try {
+        raw = await fs.readFile(indexFile, "utf-8");
+    } catch {
+        return [];
+    }
+    if (!raw.trim()) return [];
+
+    const out: SessionSummary[] = [];
+    for (const line of raw.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+            const entry = JSON.parse(line);
+            if (entry && typeof entry.id === "string" && entry.id) out.push(normalizeSummary(entry));
+        } catch {
+            // Skip a corrupt line rather than losing the whole catalog.
+        }
+    }
+    return out;
+}
+
+/** Fills in defaults so an older or hand-edited index line still yields a usable row. */
+function normalizeSummary(entry: any): SessionSummary {
+    return {
+        id: String(entry.id),
+        createdAt: entry.createdAt || "",
+        updatedAt: entry.updatedAt || entry.createdAt || "",
+        rootPath: entry.rootPath || "",
+        agentMode: entry.agentMode === "build" ? "build" : "plan",
+        messageCount: Number(entry.messageCount) || 0,
+        taskCount: Number(entry.taskCount) || 0,
+        tokensIn: Number(entry.tokensIn) || 0,
+        tokensOut: Number(entry.tokensOut) || 0,
+        contextLength: Number(entry.contextLength) || 131_072,
+    };
+}
+
+/** Derives the catalog line for a single session directory. */
+async function summarizeSessionDir(dir: string): Promise<SessionSummary | null> {
+    const { metaFile, messagesFile } = resolveSessionPaths(dir);
+
+    let meta: any = null;
+    try {
+        const raw = await fs.readFile(metaFile, "utf-8");
+        if (raw.trim()) meta = JSON.parse(raw);
+    } catch {
+        // Missing or corrupt session.json — nothing to list.
+    }
+
+    if (!meta || !meta.id) return null;
+
+    let messageCount = 0;
+    try {
+        const log = await fs.readFile(messagesFile, "utf-8");
+        if (log.trim()) messageCount = parseMessagesFromJSONL(log).messages.length;
+    } catch {
+        messageCount = 0;
+    }
+
+    return normalizeSummary({
+        ...meta,
+        // Metadata carries `tasks` as an array; the index stores a count.
+        taskCount: Array.isArray(meta.tasks) ? meta.tasks.length : (meta.taskCount ?? 0),
+        messageCount,
+    });
+}
+
+/**
+ * Rebuilds the index by scanning every session directory, then writes it atomically.
+ *
+ * @returns The freshly built summaries, sorted by `updatedAt` descending.
+ */
+export async function buildSessionIndex(
+    sessionsDir?: string,
+    indexFile?: string
+): Promise<SessionSummary[]> {
+    const dir = sessionsDir ?? getSessionsDir();
+    const out = indexFile ?? getSessionsIndexFile();
+
+    let entries: Array<{ name: string; isDirectory: () => boolean }>;
+    try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+        return [];
+    }
+
+    const summaries = await Promise.all(
+        entries
+            .filter(e => e.isDirectory())
+            .map(e => summarizeSessionDir(path.join(dir, e.name)))
+    );
+
+    const list = summaries
+        .filter((s): s is SessionSummary => s !== null)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    await writeSessionIndex(list, out);
+
+    // Record the directory mtime this index reflects, so `listSessions` can detect
+    // later additions/removals with a single stat instead of a full scan.
+    try {
+        await fs.writeFile(out + ".stamp", String((await fs.stat(dir)).mtimeMs), "utf-8");
+    } catch {
+        // Without a stamp the next list simply rebuilds — correct, just slower.
+    }
+
+    return list;
+}
+
+/** Writes the catalog atomically, one compact JSON object per line. */
+async function writeSessionIndex(summaries: SessionSummary[], indexFile: string): Promise<void> {
+    try {
+        const body = summaries.map(s => JSON.stringify(s)).join("\n");
+        await writeAtomic(indexFile, body ? body + "\n" : "");
+    } catch (err) {
+        console.error("Failed to write sessions index:", err);
+    }
+}
+
+/**
+ * Updates a single session's line in the index, preserving the order of other entries.
+ *
+ * Called from `saveSession` so the catalog tracks `updatedAt`, token totals and task
+ * counts as work happens, without a rescan.
+ */
+export async function updateSessionIndexEntry(
+    session: Session,
+    indexFile?: string
+): Promise<void> {
+    const out = indexFile ?? getSessionsIndexFile();
+    const summary = normalizeSummary({
+        id: session.id,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        rootPath: session.rootPath,
+        agentMode: session.agentMode,
+        messageCount: (session.messages || []).length,
+        taskCount: (session.tasks || []).length,
+        tokensIn: session.tokensIn,
+        tokensOut: session.tokensOut,
+        contextLength: session.contextLength,
+    });
+
+    const existing = await readSessionIndex(out);
+    const next = existing.filter(s => s.id !== summary.id);
+    next.push(summary);
+    next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    await writeSessionIndex(next, out);
+}
+
+/** Removes a session's line from the index after it has been deleted. */
+export async function removeSessionIndexEntry(id: string, indexFile?: string): Promise<void> {
+    const out = indexFile ?? getSessionsIndexFile();
+    const existing = await readSessionIndex(out);
+    await writeSessionIndex(existing.filter(s => s.id !== id), out);
 }
 

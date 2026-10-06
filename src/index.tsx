@@ -2,9 +2,8 @@
 import React from 'react';
 import { render, Box, Text } from 'ink';
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { loadConfig, saveConfig } from './config.js';
+import { getConfigFile, migrateLayout } from './state/paths.js';
 import { SetupWizard } from './components/SetupWizard.js';
 import { App } from './components/App.js';
 import { SessionProvider } from "./state/SessionProvider.js"
@@ -18,7 +17,7 @@ import { setupTools } from './tools/setup.js';
 // Register all built-in tools before anything runs
 setupTools();
 
-const CONFIG_FILE = path.join(os.homedir(), '.lite-code', 'config.json');
+const CONFIG_FILE = getConfigFile();
 
 function isConfiguredSync(): boolean {
     try {
@@ -34,6 +33,9 @@ function Root() {
     const [loading, setLoading] = React.useState(true);
 
     React.useEffect(() => {
+        // 0. Move any pre-restructure data into core/ and sessions/ (idempotent).
+        migrateLayout().catch(() => {});
+
         // 1. Instant local disk cache load
         initializeModelCache().then(() => {
             // 2. Fire-and-forget background sync (never blocks rendering)

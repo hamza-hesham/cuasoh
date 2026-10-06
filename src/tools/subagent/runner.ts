@@ -7,7 +7,9 @@ import { runAgentLoop } from "../../helpers/agentLoop.js";
 import { loadConfig } from "../../config.js";
 import { getProvider } from "../../providers/registry.js";
 import { sessionStore } from "../../state/SessionProvider.js";
+import { getSessionDir } from "../../state/paths.js";
 import * as fs from "fs/promises";
+import * as path from "path";
 import os from "os";
 
 const READ_ONLY_TOOLS = new Set([
@@ -133,7 +135,7 @@ export async function executeSubAgent(
 
     // Save conversation log
     try {
-        const logDir = `${os.homedir()}/.lite-code/${session?.id}/subagents`;
+        const logDir = session?.id ? path.join(getSessionDir(session.id), 'subagents') : path.join(os.tmpdir(), 'lite-code-subagents');
         await fs.mkdir(logDir, { recursive: true });
         await fs.writeFile(`${logDir}/${id}.json`, JSON.stringify(history, null, 2));
     } catch {

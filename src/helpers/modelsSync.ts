@@ -1,9 +1,9 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import * as os from 'os';
+import { getCacheDir } from '../state/paths.js';
 import { updateDynamicModelCatalog, getDynamicModelCatalogSize } from './models.js';
 
-export const CACHE_DIR = path.join(os.homedir(), '.lite-code', 'cache');
+export const CACHE_DIR = getCacheDir();
 export const CACHE_FILE = path.join(CACHE_DIR, 'models-dev.json');
 export const META_FILE = path.join(CACHE_DIR, 'models-dev.meta.json');
 export const MODELS_DEV_URL = 'https://models.dev/api.json';

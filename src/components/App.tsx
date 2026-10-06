@@ -15,6 +15,7 @@ import { EffortSelector } from './EffortSelector.js';
 import { resolveModel, getNextEffort, reconcileEffort } from '../helpers/models.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
+import { SessionsManager } from './SessionsManager.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
@@ -59,6 +60,7 @@ export function App({ initialConfig }: AppProps) {
     const [showEffortSelector, setShowEffortSelector] = useState(false);
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [showProviderManager, setShowProviderManager] = useState(false);
+    const [showSessionsManager, setShowSessionsManager] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
@@ -201,6 +203,11 @@ export function App({ initialConfig }: AppProps) {
 
             if (trimmed === '/providers') {
                 setShowProviderManager(true);
+                return;
+            }
+
+            if (trimmed === '/sessions') {
+                setShowSessionsManager(true);
                 return;
             }
 
@@ -434,6 +441,19 @@ export function App({ initialConfig }: AppProps) {
                             revalidateEffortForModel(newConfig.model);
                         }}
                         onClose={() => setShowProviderManager(false)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
+                ) : showSessionsManager ? (
+                    <SessionsManager
+                        activeSessionId={session.id}
+                        rootPath={session.rootPath}
+                        isStreaming={isStreaming}
+                        onSessionChange={(next) => {
+                            sessionStore._setSession(next);
+                            setShowSessionsManager(false);
+                        }}
+                        onClose={() => setShowSessionsManager(false)}
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                     />

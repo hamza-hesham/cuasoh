@@ -1,6 +1,5 @@
 import * as fs from "fs/promises";
-import * as path from "path";
-import * as os from "os";
+import { getCoreDir, getConfigFile } from "./state/paths.js";
 
 export interface AppConfig {
     activeProvider: string;
@@ -19,8 +18,8 @@ export interface AppConfig {
     };
 }
 
-const CONFIG_DIR = path.join(os.homedir(), ".lite-code");
-const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
+const CONFIG_DIR = getCoreDir();
+const CONFIG_FILE = getConfigFile();
 
 const DEFAULT_CONFIG: AppConfig = {
     activeProvider: "ollama",

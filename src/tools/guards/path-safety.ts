@@ -1,6 +1,6 @@
 import path from "path";
-import * as os from "os";
 import { sessionStore } from "../../state/SessionProvider.js";
+import { getSessionDir } from "../../state/paths.js";
 import type { GuardVerdict, ToolContext } from "../types.js";
 
 // TODO: Consider adding a configuration option to allow users to specify additional allowed write paths, if needed.
@@ -12,7 +12,7 @@ function getAllowedPaths(): string[] {
     const session = sessionStore.getSnapshot();
     const paths: string[] = [];
     if (session?.rootPath) paths.push(session.rootPath);
-    if (session?.id) paths.push(path.join(os.homedir(), ".lite-code", session.id));
+    if (session?.id) paths.push(getSessionDir(session.id));
     return paths;
 }
 
@@ -29,7 +29,7 @@ function isWithinAllowedPaths(normalizedPath: string): boolean {
 function isSessionPath(normalizedPath: string): boolean {
     const session = sessionStore.getSnapshot();
     if (!session?.id) return false;
-    return normalizedPath.startsWith(path.join(os.homedir(), ".lite-code", session.id));
+    return normalizedPath.startsWith(getSessionDir(session.id));
 }
 
 /**

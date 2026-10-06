@@ -1,8 +1,8 @@
 import * as fs from "fs/promises";
-import * as path from "path";
 import * as os from "os";
 import { detectProjectEcosystem } from "../helpers/detect-ecosystem.js";
 import { getSkillsCatalog } from "../skills/catalog.js";
+import { getSessionDir } from "../state/paths.js";
 
 
 const getUserInstructions = async () => {
@@ -14,7 +14,7 @@ const getUserInstructions = async () => {
 }
 
 const getSessionDataPrompt = async (sessionId: string) => {
-    const LITE_CODE_DIRECTORY = path.join(os.homedir(), ".lite-code", sessionId);
+    const LITE_CODE_DIRECTORY = getSessionDir(sessionId);
 
     return `
 <session_data>
