@@ -5,6 +5,7 @@ import { isRetryableError } from './retryErrors.js';
 import type { ChatMessage, AIProvider, ProviderConnectionConfig } from '../providers/types.js';
 import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../state/sessions.js';
 import { sessionStore } from '../state/SessionProvider.js';
+import { getSessionDir } from '../state/paths.js';
 import { setGlobalStatus, setGlobalIsStreaming } from '../state/UIProvider.js';
 import { compactSystemPrompt, getCompactUserPrompt } from '../constants/compactPrompts.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
@@ -336,7 +337,7 @@ export async function compactMessages(
             };
             const currentSessionId = sessionStore.getSnapshot()?.id;
             const debugDir = currentSessionId
-                ? path.join(os.homedir(), ".lite-code", currentSessionId)
+                ? getSessionDir(currentSessionId)
                 : os.tmpdir();
             await fs.mkdir(debugDir, { recursive: true });
             const debugFile = path.join(debugDir, `compaction_debug_${Date.now()}.json`);

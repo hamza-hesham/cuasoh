@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
-import * as os from "os";
 import type { Skill, SkillScope } from "./types.js";
+import { getUserSkillsDir } from "../state/paths.js";
 import { parseFrontmatter, getStringField } from "./frontmatter.js";
 
 const SKILL_FILENAME = "SKILL.md";
@@ -12,7 +12,7 @@ export interface DiscoverSkillsOptions {
 
 /** User scope — shared across every project. */
 const userSkillsDir = (): string =>
-    process.env.LITE_CODE_USER_SKILLS_DIR || path.join(os.homedir(), ".lite-code", "skills");
+    process.env.LITE_CODE_USER_SKILLS_DIR || getUserSkillsDir();
 
 /** Project scope — committed alongside the code, shadows user scope by name. */
 const projectSkillsDir = (rootPath: string): string =>

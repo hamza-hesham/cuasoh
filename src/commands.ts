@@ -13,6 +13,7 @@ export const commands = [
     { name: "/effort", description: "Set the reasoning effort level" },
     { name: "/provider", description: "Switch active provider" },
     { name: "/providers", description: "Open provider manager (view/edit all providers)" },
+    { name: "/sessions", description: "Open sessions manager (resume/new/delete sessions)" },
     { name: "/auto", description: "Toggle auto accept edits" },
     { name: "/clear", description: "Clears the current session" },
     { name: "/compact", description: "Summarize and compress conversation history" },
