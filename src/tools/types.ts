@@ -18,6 +18,7 @@ export interface ToolDefinition {
 export interface ToolContext {
     agentId?: string;
     agentRole?: string;
+    signal?: AbortSignal;
 }
 
 

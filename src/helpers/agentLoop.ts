@@ -236,11 +236,13 @@ export async function* runAgentLoop({
                 yield { type: 'history_update', messages: [...newHistory] };
 
                 for (const toolCall of toolCalls) {
+                    if (signal?.aborted) break;
+
                     yield { type: 'tool_start', toolName: toolCall.function.name };
                     const result = await toolRegistry.dispatch(
                         toolCall.function.name,
                         toolCall.function.arguments,
-                        dispatchContext,
+                        { ...dispatchContext, signal },
                         requestToolConfirmation
                     );
                     yield { type: 'tool_complete', toolName: toolCall.function.name, result };
@@ -288,7 +290,7 @@ export async function* runAgentLoop({
                 effectiveMessages.pop();
             }
 
-            if (error.name === "AbortError" || signal.aborted) {
+            if (error.name === "AbortError" || signal?.aborted) {
                 console.log("request aborted");
                 return;
             }

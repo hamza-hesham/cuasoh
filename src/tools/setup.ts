@@ -5,6 +5,7 @@ import { getAllSubagentTools } from "./subagent/index.js";
 import { grepTool } from "./grep-tool.js";
 import { allTaskTools } from "./tasks-tools.js";
 import { allAgentTools } from "./agent-tools.js";
+import { waitTool } from "./wait-tool.js";
 import type { ToolDefinition } from "./types.js";
 
 /**
@@ -28,5 +29,6 @@ export function setupTools(): void {
         grepTool,
         ...allTaskTools,
         ...allAgentTools,
+        waitTool,
     ]);
 }

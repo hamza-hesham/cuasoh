@@ -170,6 +170,7 @@ change. Prefer durable, maintainable solutions over superficial fixes.
 - Read run_shell's exit code, stdout, and stderr — don't assume success from silence.
 - Use manage_shell to check status (action: 'status'), terminate (action: 'kill'), or send stdin input (action: 'send_input') for background shell tasks.
 - Use list_shell to list all background shell tasks.
+- Use wait to pause for N seconds (up to 3600). It can optionally run a read-only check after the wait, e.g. wait with after: {"action": "shell_status", "task_id": "task-1"} to check a background task's status after a delay, or after: {"action": "list_shell"} to list tasks.
 - Never fabricate a tool result, test outcome, or file content you haven't actually
   read or produced.
 - Never read, print, log, or write out secrets, tokens, credentials, or private keys,

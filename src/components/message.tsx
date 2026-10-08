@@ -578,6 +578,32 @@ export const ToolMessage = React.memo(
                     </Text>
                 </Box>
             )
+        case 'wait': {
+            let afterObj: any = args?.after;
+            if (typeof afterObj === 'string') {
+                try {
+                    afterObj = JSON.parse(afterObj);
+                } catch {
+                    afterObj = undefined;
+                }
+            }
+            const afterAction = afterObj?.action;
+            const afterTaskId = afterObj?.task_id;
+            const after = afterAction
+                ? ` → ${afterAction}${afterTaskId ? ` ${afterTaskId}` : ''}`
+                : '';
+            const seconds = args?.seconds != null ? `${args.seconds}s` : '';
+            return (
+                <Box gap={1} flexDirection="row" flexWrap="wrap">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    <Text>
+                        {seconds}{after}
+                    </Text>
+                </Box>
+            )
+        }
         case 'write_file':
             return (
                 <Box gap={1} flexDirection="row">
