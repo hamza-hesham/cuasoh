@@ -99,7 +99,7 @@ export function Footer({ model, provider, effort }: StatusBarProps) {
             </Box>
             <Box paddingX={1} flexShrink={1}>
                 <Text wrap="truncate-end">
-                    <Text color="gray">{session.id} · {ctxPercent}% ctx · </Text>
+                    <Text color="gray">{session.title ? `${session.title} · ` : ''}{session.id} · {ctxPercent}% ctx · </Text>
                     <Text color="yellow" bold>↑ {tokensIn}</Text>
                     {cacheCount > 0 && (
                         <Text color="cyan" bold> (C: {tokensCache})</Text>

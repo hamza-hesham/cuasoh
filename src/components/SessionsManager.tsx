@@ -182,7 +182,9 @@ export function SessionsManager({
             {/* Delete confirmation */}
             {deleteConfirm && (
                 <Box flexDirection="column" borderStyle="round" borderColor="red" paddingX={1}>
-                    <Text bold color="red">Delete session "{deleteConfirm}"?</Text>
+                    <Text bold color="red">
+                        Delete session "{sessions.find(s => s.id === deleteConfirm)?.title || deleteConfirm}"?
+                    </Text>
                     <Text color="gray">This removes its history from the list. Session files in ~/.lite-code are kept.</Text>
                     <Box flexDirection="row">
                         <Text color="green">[y] Yes</Text>
@@ -216,7 +218,7 @@ function SessionRow({
     isActive: boolean;
     terminalWidth: number;
 }) {
-    const idColWidth = Math.min(30, Math.max(14, terminalWidth - 34));
+    const labelColWidth = Math.min(36, Math.max(14, terminalWidth - 34));
     const maxDetailWidth = Math.max(20, terminalWidth - 8);
     const clip = (s: string) => (s.length > maxDetailWidth ? s.slice(0, maxDetailWidth - 3) + '...' : s);
 
@@ -224,13 +226,15 @@ function SessionRow({
         ? (session.rootPath.split('/').filter(Boolean).pop() ?? session.rootPath)
         : '';
 
+    const displayLabel = session.title || session.id;
+
     return (
         <Box flexDirection="column">
             <Box flexDirection="row">
                 <Text color={isSelected ? 'green' : 'gray'}>{isSelected ? '> ' : '  '}</Text>
-                <Box width={idColWidth}>
+                <Box width={labelColWidth}>
                     <Text bold={isSelected || isActive} color={isSelected || isActive ? 'green' : 'white'}>
-                        {session.id.length > idColWidth ? session.id.slice(0, idColWidth - 1) + '…' : session.id}
+                        {displayLabel.length > labelColWidth ? displayLabel.slice(0, labelColWidth - 1) + '…' : displayLabel}
                     </Text>
                 </Box>
                 <Text color={isActive ? 'green' : 'gray'}>
@@ -240,7 +244,8 @@ function SessionRow({
             </Box>
             {isSelected && (
                 <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
-                    {projectName && <Text color="gray">{clip(projectName)}</Text>}
+                    {session.title && <Text color="cyan">{session.title}</Text>}
+                    <Text color="gray">ID: {session.id}{projectName ? ` · ${clip(projectName)}` : ''}</Text>
                     {session.rootPath && <Text color="gray">{clip(session.rootPath)}</Text>}
                     <Text color="gray">
                         {clip(`${session.agentMode} · ${formatTokens(session.tokensIn)} in · ${formatTokens(session.tokensOut)} out · ${session.taskCount} tasks`)}

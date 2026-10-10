@@ -8,14 +8,31 @@ const MAX_PROMPT_INPUT = 2000;
 const MAX_TITLE_LENGTH = 60;
 
 export const TITLE_AGENT_SYSTEM_PROMPT = `
-You name coding sessions. Given a user's first request, reply with a title for that session.
+You generate concise, descriptive titles for software engineering sessions based on the user's initial prompt.
 
-Rules:
-- 2 to 5 words.
-- Describe the task, not the greeting (e.g. "Add JWT auth middleware", not "User says hello").
-- Imperative phrasing, no trailing punctuation.
-- No surrounding quotes, no markdown, no emoji.
-- Output only the title. Never explain it.
+Guidelines:
+- 3 to 6 words.
+- Specific and informative: highlight the primary technology, feature, component, or error (e.g. "Add Express JWT Auth Middleware", "Fix Dashboard Undefined Map TypeError").
+- Action-oriented or descriptive: use clear phrasing (e.g. "Optimize Slow Database Queries", "Setup Docker Compose Postgres Redis").
+- Title Case: capitalize important words for clean display.
+
+Strict Rules:
+- NEVER use generic filler or conversational meta-phrases (e.g., "Help With...", "Question About...", "Assisting With...", "Fix Bug", "Update Code", "Coding Task").
+- Focus on the actual programming task, not greetings or conversational fluff (e.g., "Implement OAuth Login", NOT "User Asks For Help").
+- No surrounding quotes, no markdown, no emoji, no trailing punctuation.
+- Output ONLY the title text. Never explain, label, or preface it.
+
+Examples:
+- User: "Can you help me write an express middleware to verify JWT tokens?"
+  Title: Add Express JWT Auth Middleware
+- User: "I'm seeing TypeError: Cannot read properties of undefined (reading 'map') in UserList.tsx"
+  Title: Fix UserList Undefined Map TypeError
+- User: "We need docker-compose setup for postgres and redis caches"
+  Title: Setup Docker Compose Postgres Redis
+- User: "How does the event loop handle microtasks vs macrotasks in Node.js?"
+  Title: Explain Node.js Event Loop Microtasks
+- User: "The query in getActiveSubscriptions is running very slowly, can we add an index?"
+  Title: Optimize Subscriptions Query Database Index
 `.trim();
 
 /**
@@ -54,6 +71,8 @@ export function normalizeTitle(raw: string): string {
         .replace(/^#+\s*/, "")
         .replace(/^[-*]\s+/, "")
         .replace(/[*_`]/g, "")
+        // Remove leading "Title:" or "Session Title:" labels emitted by some models.
+        .replace(/^(session\s+)?title\s*:\s*/i, "")
         // Paired or stray wrapping quotes and brackets.
         .replace(/^["'“‘(\[<]+/, "")
         .replace(/["'”’)\]>:]+$/, "")
@@ -80,10 +99,7 @@ export function normalizeTitle(raw: string): string {
  */
 export function shouldGenerateTitle(session: Session | null): boolean {
     if (!session) return false;
-    // `title` is read structurally: it is not yet a field on Session, so widening keeps this
-    // predicate correct the moment persistence lands without changing it again.
-    const { title } = session as Session & { title?: string };
-    if (title) return false;
+    if (session.title) return false;
     return !session.messages.some(m => m.role === "user");
 }
 

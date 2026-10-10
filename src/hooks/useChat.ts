@@ -7,6 +7,8 @@ import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
 import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../agents/modes.js';
 import { isCompactingSession } from '../helpers/compaction.js';
+import { generateSessionTitle, shouldGenerateTitle } from '../agents/titleAgent.js';
+import { getSessionPath, loadSession, saveSession } from '../state/sessions.js';
 
 interface RunningTool {
     toolName: string;
@@ -46,18 +48,51 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         setIsStreaming(true);
         setStatus('Thinking...');
 
+        const trimmedContent = content.trim();
+        const sessionSnapshot = sessionStore.getSnapshot();
+
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        if (shouldGenerateTitle(sessionSnapshot)) {
+            const targetSessionId = sessionSnapshot!.id;
+            generateSessionTitle({
+                provider,
+                providerConfig,
+                model,
+                userText: trimmedContent,
+                signal: controller.signal,
+            }).then(title => {
+                if (!title) return;
+                if (sessionStore.getSnapshot()?.id === targetSessionId) {
+                    sessionStore.updateSession(prev => {
+                        if (!prev || prev.id !== targetSessionId || prev.title) return prev!;
+                        return {
+                            ...prev,
+                            title,
+                            updatedAt: new Date().toISOString(),
+                        };
+                    });
+                } else {
+                    const sessionFile = getSessionPath(targetSessionId);
+                    loadSession(sessionFile).then(s => {
+                        if (s && !s.title) {
+                            saveSession({ ...s, title, updatedAt: new Date().toISOString() }, sessionFile, { immediate: true });
+                        }
+                    }).catch(() => {});
+                }
+            }).catch(() => {});
+        }
+
         // Read the mode live (not from the render closure) so a Tab press is always reflected.
-        const liveMode: AgentMode = sessionStore.getSnapshot()?.agentMode ?? agentMode ?? DEFAULT_AGENT_MODE;
+        const liveMode: AgentMode = sessionSnapshot?.agentMode ?? agentMode ?? DEFAULT_AGENT_MODE;
         const userMessage: ChatMessage = {
             role: 'user',
-            content: content.trim(),
+            content: trimmedContent,
             metadata: { time: new Date().toISOString(), modeContext: buildModeContext(liveMode, messages) }
         };
         const newHistory = [...messages, userMessage];
         onMessagesChange([...newHistory]);
-
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
 
         try {
             const tools = toolRegistry.getDefinitions();

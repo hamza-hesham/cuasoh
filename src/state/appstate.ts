@@ -6,7 +6,7 @@ import { loadConfig } from "../config.js";
 import { resolveModel } from "../helpers/models.js";
 import { ASCII_ART } from "../constants/asciiArt.js";
 
-export const getDefaultSession = async (sessionId: string, sessionRootPath: string): Promise<Session> => {
+export const getDefaultSession = async (sessionId: string, sessionRootPath: string, title?: string): Promise<Session> => {
     const SystemMessage: ChatMessage = {
         role: "system",
         content: await getSystemPrompt(sessionId, sessionRootPath),
@@ -42,6 +42,7 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
     }
     return {
         id: sessionId,
+        ...(title ? { title } : {}),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         messages: [AsciiArtMessage, SystemMessage],

@@ -41,6 +41,7 @@ export type SessionFlag = CompactionFlag | ContextLevelFlag;
 
 export type Session = {
     id: string;
+    title?: string | undefined;
     createdAt: string;
     updatedAt: string;
     tokensIn: number;
@@ -54,7 +55,6 @@ export type Session = {
     agentMode: AgentMode;
     rootPath: string;
     settings: SessionSettings;
-
 }
 
 export const SESSION_FOLDERS = [
@@ -101,15 +101,15 @@ export async function ensureSessionFolders(sessionId: string) {
  * @param rootPath - Root directory of the project workspace being worked on.
  * @returns The newly created `Session` instance, or `undefined` if creation failed.
  */
-export async function createSession(rootPath: string) {
+export async function createSession(rootPath: string, title?: string) {
     const sessionId = randomUUID().slice(0, 8);
     const sessionFile = getSessionPath(sessionId);
     const projectDirectory = path.join(getProjectsDir(), path.basename(rootPath));
     try {
         await ensureSessionFolders(sessionId);
         await fs.mkdir(projectDirectory, { recursive: true });
-        const newSession = await getDefaultSession(sessionId, rootPath);
-        await saveSession(newSession, sessionFile);
+        const newSession = await getDefaultSession(sessionId, rootPath, title);
+        await saveSession(newSession, sessionFile, { immediate: true });
         trackLiveSession(sessionId);
         return newSession;
     } catch (error) {
@@ -127,7 +127,7 @@ export async function createSession(rootPath: string) {
  * @returns Formatted JSON string representing the session metadata.
  */
 export function serializeSessionMetadata(session: Session): string {
-    const metadata = {
+    const metadata: Record<string, any> = {
         id: session.id,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
@@ -143,6 +143,9 @@ export function serializeSessionMetadata(session: Session): string {
         },
         tasks: session.tasks || [],
     };
+    if (session.title) {
+        metadata.title = session.title;
+    }
     return JSON.stringify(metadata, null, 2);
 }
 
@@ -308,6 +311,7 @@ export function getFlagsSignature(flags: SessionFlag[]): string {
  */
 export function isSessionEmpty(session: Session): boolean {
     if (session.tasks && session.tasks.length > 0) return false;
+    if (session.title) return false;
     return (session.messages ?? []).every(
         msg => msg.role === "system" || msg.metadata?.isAsciiArt === true
     );
@@ -344,6 +348,7 @@ export function isSessionDirEmpty(sessionDir: string): boolean {
     }
 
     return isSessionEmpty({
+        title: meta?.title,
         messages,
         tasks: Array.isArray(meta?.tasks) ? meta.tasks : [],
     } as Session);
@@ -510,6 +515,7 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
 
             const session: Session = {
                 id: parsedMeta.id,
+                ...(parsedMeta.title ? { title: parsedMeta.title } : {}),
                 createdAt: parsedMeta.createdAt || new Date().toISOString(),
                 updatedAt: parsedMeta.updatedAt || new Date().toISOString(),
                 tokensIn: parsedMeta.tokensIn ?? 0,
@@ -565,8 +571,11 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                     if (!tmpContent || tmpContent.trim().length === 0) continue;
 
                     if (tmpFile.includes("messages.jsonl")) {
-                        if (!messagesContent) messagesContent = tmpContent;
-                    } else {
+                        if (!messagesContent) {
+                            messagesContent = tmpContent;
+                            await writeAtomic(messagesFile, tmpContent).catch(() => {});
+                        }
+                    } else if (!parsedMeta) {
                         try {
                             const tmpMeta = JSON.parse(tmpContent);
                             if (tmpMeta && tmpMeta.id) {
@@ -574,11 +583,14 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                                 metaContent = tmpContent;
                                 console.warn(`[lite-code] Successfully recovered session metadata from temporary file ${tmpFile}`);
                                 await writeAtomic(metaFile, tmpContent).catch(() => {});
-                                break;
                             }
                         } catch {
                             // Not metadata — keep scanning.
                         }
+                    }
+
+                    if (parsedMeta && messagesContent) {
+                        break;
                     }
                 } catch {}
             }
@@ -592,6 +604,7 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
 
         const session: Session = {
             id: parsedMeta.id,
+            ...(parsedMeta.title ? { title: parsedMeta.title } : {}),
             createdAt: parsedMeta.createdAt || new Date().toISOString(),
             updatedAt: parsedMeta.updatedAt || new Date().toISOString(),
             tokensIn: parsedMeta.tokensIn ?? 0,
@@ -795,6 +808,7 @@ function writeSessionIndexSync(session: Session): void {
         const raw = fsSync.existsSync(out) ? fsSync.readFileSync(out, "utf-8") : "";
         const summary = normalizeSummary({
             id: session.id,
+            title: session.title,
             createdAt: session.createdAt,
             updatedAt: session.updatedAt,
             rootPath: session.rootPath,
@@ -1126,6 +1140,7 @@ export function getSessionPath(sessionId: string) {
  */
 export type SessionSummary = {
     id: string;
+    title?: string | undefined;
     createdAt: string;
     updatedAt: string;
     rootPath: string;
@@ -1219,6 +1234,7 @@ async function readSessionIndex(indexFile: string): Promise<SessionSummary[]> {
 function normalizeSummary(entry: any): SessionSummary {
     return {
         id: String(entry.id),
+        ...(entry.title ? { title: String(entry.title) } : {}),
         createdAt: entry.createdAt || "",
         updatedAt: entry.updatedAt || entry.createdAt || "",
         rootPath: entry.rootPath || "",
@@ -1326,6 +1342,7 @@ export async function updateSessionIndexEntry(
     const out = indexFile ?? getSessionsIndexFile();
     const summary = normalizeSummary({
         id: session.id,
+        title: session.title,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         rootPath: session.rootPath,
