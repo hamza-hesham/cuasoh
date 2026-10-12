@@ -44,6 +44,17 @@ export function useKeyboard(
             keyboardState.lastCtrlOTime = Date.now();
             setIsToolDetailsExpanded(prev => !prev);
         }
+        // Ctrl+Y: toggle auto-accept (independent of mode)
+        if (key.ctrl && input === 'y') {
+            const prev = sessionStore.getSnapshot();
+            if (!prev) return;
+            const auto = prev.settings?.autoAcceptEdits ?? false;
+            sessionStore.updateSession(p => ({
+                ...p!,
+                settings: { ...p!.settings, autoAcceptEdits: !auto },
+            }));
+            return;
+        }
         if (key.upArrow || key.pageUp) {
             scrollRef.current?.scrollBy(-1);
         }
@@ -56,8 +67,9 @@ export function useKeyboard(
                 onCycleEffort?.();
                 return;
             }
-            // The model learns about the change from the mode context on the next user message.
+            // Tab: toggle plan ↔ build mode
             sessionStore.updateSession(prev => ({ ...prev!, agentMode: otherMode(prev!.agentMode) }));
+            return;
         }
     }, [isActive, abort, isRunning, setIsToolDetailsExpanded, scrollRef, activeView, onCycleEffort]);
 

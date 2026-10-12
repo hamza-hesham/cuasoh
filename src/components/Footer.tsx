@@ -91,10 +91,14 @@ export function Footer({ model, provider, effort }: StatusBarProps) {
 
     const cwdDisplay = formatCwd(session.rootPath || process.cwd());
 
+    // Auto-accept state from the Tab cycle: shown as "auto" while on.
+    const isAuto = session.settings?.autoAcceptEdits ?? false;
+
     return (
         <Box width="100%" flexShrink={0} justifyContent="space-between">
             <Box paddingX={1} flexShrink={0}>
                 <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
+                {isAuto && <Text color="green" bold> · auto</Text>}
                 <Text color="gray"> · {cwdDisplay}</Text>
             </Box>
             <Box paddingX={1} flexShrink={1}>
