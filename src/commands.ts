@@ -1,5 +1,6 @@
 import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js";
 import { sessionStore } from "./state/SessionProvider.js";
+import { createSession } from "./state/sessions.js";
 import { compactSession } from "./helpers/compaction.js";
 
 export interface CommandResult {
@@ -15,7 +16,8 @@ export const commands = [
     { name: "/providers", description: "Open provider manager (view/edit all providers)" },
     { name: "/sessions", description: "Open sessions manager (resume/new/delete sessions)" },
     { name: "/auto", description: "Toggle auto accept edits" },
-    { name: "/clear", description: "Clears the current session" },
+    { name: "/clear", description: "Starts a new session" },
+    { name: "/new", description: "Starts a new session (alias of /clear)" },
     { name: "/compact", description: "Summarize and compress conversation history" },
 ];
 
@@ -35,14 +37,14 @@ export async function handleCommand(
 
     }
 
-    if (command === "/clear") {
-        const messages = sessionStore.getSnapshot()?.messages
-        if (messages && messages.length > 1) {
-            const systemMessages = messages.filter((m) => m.role === "system");
-            const keptMessages = systemMessages.length > 0 ? systemMessages : [messages[0]!];
-            sessionStore.updateSession((prev) => ({ ...prev!, messages: keptMessages }));
+    if (command === "/clear" || command === "/new") {
+        const currentRoot = sessionStore.getSnapshot()?.rootPath || process.cwd();
+        const created = await createSession(currentRoot);
+        if (!created) {
+            return { type: "error", message: "Failed to create a new session." };
         }
-        return { type: "success", message: "Chat history cleared." };
+        sessionStore._setSession(created);
+        return { type: "success", message: "New session started." };
     }
 
     if (command === "/compact") {
