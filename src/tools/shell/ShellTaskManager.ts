@@ -6,9 +6,6 @@ import { existsSync, statSync } from 'fs';
 /** Maximum output stored per task (1 MB). Older output is truncated. */
 export const MAX_OUTPUT_BYTES = 1024 * 1024;
 
-/** Maximum output returned by checkTask and execute (~100 KB) to avoid flooding LLM context. */
-export const MAX_CHECK_OUTPUT = 100 * 1024;
-
 /** Default time before backgrounding a command (5 seconds). */
 export const BACKGROUND_TIMEOUT_MS = 5000;
 
@@ -20,6 +17,9 @@ export const TASK_TTL_MS = 30 * 60 * 1000;
 
 /** Default maximum concurrent running tasks. */
 export const DEFAULT_MAX_CONCURRENT_TASKS = 10;
+
+/** UI update notification throttle interval for background streaming (200ms). */
+export const NOTIFY_THROTTLE_MS = 200;
 
 export interface ShellConfig {
     name: string;
@@ -44,6 +44,8 @@ interface InternalTask extends ShellTask {
     process: ChildProcess;
     timeoutTimer?: NodeJS.Timeout | undefined;
     backgroundTimer?: NodeJS.Timeout | undefined;
+    flushTimer?: NodeJS.Timeout | undefined;
+    outputBuffer?: HeadTailBuffer | undefined;
 }
 
 interface ActiveExecution {
@@ -51,6 +53,197 @@ interface ActiveExecution {
     owner?: string | undefined;
     timeoutTimer?: NodeJS.Timeout | undefined;
     backgroundTimer?: NodeJS.Timeout | undefined;
+    flushTimer?: NodeJS.Timeout | undefined;
+}
+
+function takePrefixBytes(str: string, maxBytes: number): { head: string; rest: string; bytes: number } {
+    if (maxBytes <= 0) return { head: '', rest: str, bytes: 0 };
+    const total = Buffer.byteLength(str, 'utf8');
+    if (total <= maxBytes) return { head: str, rest: '', bytes: total };
+
+    const buf = Buffer.from(str, 'utf8');
+    let end = maxBytes;
+    let i = end;
+    while (i > 0) {
+        const b = buf[i - 1];
+        if (b === undefined || (b & 0xC0) !== 0x80) break;
+        i--;
+    }
+    if (i > 0) {
+        const lead = buf[i - 1];
+        if (lead !== undefined) {
+            let needed = 1;
+            if ((lead & 0xE0) === 0xC0) needed = 2;
+            else if ((lead & 0xF0) === 0xE0) needed = 3;
+            else if ((lead & 0xF8) === 0xF0) needed = 4;
+
+            if ((end - (i - 1)) < needed) {
+                end = i - 1;
+            }
+        }
+    }
+    const headBuf = buf.subarray(0, end);
+    const restBuf = buf.subarray(end);
+    return {
+        head: headBuf.toString('utf8'),
+        rest: restBuf.toString('utf8'),
+        bytes: headBuf.byteLength,
+    };
+}
+
+function takeSuffixBytes(str: string, maxBytes: number): { tail: string; bytes: number } {
+    if (maxBytes <= 0) return { tail: '', bytes: 0 };
+    const total = Buffer.byteLength(str, 'utf8');
+    if (total <= maxBytes) return { tail: str, bytes: total };
+
+    const buf = Buffer.from(str, 'utf8');
+    let start = buf.byteLength - maxBytes;
+    while (start < buf.byteLength) {
+        const b = buf[start];
+        if (b === undefined || (b & 0xC0) !== 0x80) break;
+        start++;
+    }
+    const tailBuf = buf.subarray(start);
+    return {
+        tail: tailBuf.toString('utf8'),
+        bytes: tailBuf.byteLength,
+    };
+}
+
+interface TailChunk {
+    text: string;
+    bytes: number;
+}
+
+/**
+ * Streaming buffer that keeps the head and tail of output in O(limit) memory,
+ * regardless of how large the total output grows.
+ */
+export class HeadTailBuffer {
+    private head: string = '';
+    private headBytes = 0;
+    private headFull = false;
+
+    private tailChunks: TailChunk[] = [];
+    private tailHeadIndex = 0;
+    private tailBytes = 0;
+
+    private _totalBytes = 0;
+    private readonly headBudget: number;
+    private readonly tailBudget: number;
+    private cachedString: string | null = null;
+
+    constructor(maxBytes: number, headRatio = 0.25) {
+        const safeMax = Math.max(0, maxBytes);
+        this.headBudget = Math.floor(safeMax * headRatio);
+        this.tailBudget = safeMax - this.headBudget;
+        if (this.headBudget <= 0) {
+            this.headFull = true;
+        }
+    }
+
+    append(chunk: string): void {
+        if (!chunk) return;
+        const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+        this._totalBytes += chunkBytes;
+        this.cachedString = null;
+
+        let toTail = chunk;
+        let toTailBytes = chunkBytes;
+
+        if (!this.headFull) {
+            const headRemaining = this.headBudget - this.headBytes;
+            if (chunkBytes <= headRemaining) {
+                this.head += chunk;
+                this.headBytes += chunkBytes;
+                if (this.headBytes >= this.headBudget) {
+                    this.headFull = true;
+                }
+                return;
+            } else {
+                const { head: take, rest, bytes: takenBytes } = takePrefixBytes(chunk, headRemaining);
+                this.head += take;
+                this.headBytes += takenBytes;
+                this.headFull = true;
+                toTail = rest;
+                toTailBytes = chunkBytes - takenBytes;
+            }
+        }
+
+        if (toTailBytes <= 0 || this.tailBudget <= 0) return;
+
+        // If a single chunk is larger than tailBudget and total output exceeds budget, only keep its suffix
+        const totalBudget = this.headBudget + this.tailBudget;
+        if (this._totalBytes > totalBudget && toTailBytes > this.tailBudget) {
+            const { tail: keptTail, bytes: keptBytes } = takeSuffixBytes(toTail, this.tailBudget);
+            this.tailChunks = [{ text: keptTail, bytes: keptBytes }];
+            this.tailHeadIndex = 0;
+            this.tailBytes = keptBytes;
+            return;
+        }
+
+        this.tailChunks.push({ text: toTail, bytes: toTailBytes });
+        this.tailBytes += toTailBytes;
+
+        // Drop older chunks from the front while the remaining tail has at least tailBudget
+        while (this.tailHeadIndex < this.tailChunks.length) {
+            const oldest = this.tailChunks[this.tailHeadIndex];
+            if (!oldest || this.tailBytes - oldest.bytes < this.tailBudget) {
+                break;
+            }
+            this.tailBytes -= oldest.bytes;
+            this.tailHeadIndex++;
+        }
+
+        // Compact tailChunks array periodically to reclaim memory
+        if (this.tailHeadIndex > 1024) {
+            this.tailChunks = this.tailChunks.slice(this.tailHeadIndex);
+            this.tailHeadIndex = 0;
+        }
+    }
+
+    toString(): string {
+        if (this.cachedString !== null) return this.cachedString;
+
+        if (!this.headFull) {
+            this.cachedString = this.head;
+            return this.head;
+        }
+        if (this._totalBytes <= this.headBudget + this.tailBudget) {
+            const res = this.head + this.getTailString();
+            this.cachedString = res;
+            return res;
+        }
+
+        const fullTail = this.getTailString();
+        const { tail, bytes: actualTailBytes } = takeSuffixBytes(fullTail, this.tailBudget);
+        const omitted = this._totalBytes - this.headBytes - actualTailBytes;
+
+        const res = this.head
+            + `\n[… ${omitted.toLocaleString()} bytes omitted from middle …]\n`
+            + tail;
+        this.cachedString = res;
+        return res;
+    }
+
+    private getTailString(): string {
+        if (this.tailHeadIndex >= this.tailChunks.length) {
+            return '';
+        }
+        if (this.tailHeadIndex === 0 && this.tailChunks.length === 1) {
+            return this.tailChunks[0]?.text ?? '';
+        }
+        const parts: string[] = [];
+        for (let i = this.tailHeadIndex; i < this.tailChunks.length; i++) {
+            const chunk = this.tailChunks[i];
+            if (chunk) {
+                parts.push(chunk.text);
+            }
+        }
+        return parts.join('');
+    }
+
+    get totalBytes(): number { return this._totalBytes; }
 }
 
 export class ShellTaskManager {
@@ -127,20 +320,14 @@ export class ShellTaskManager {
         return this.resolveShell().name;
     }
 
-    /** Append output, truncating from the front if it exceeds MAX_OUTPUT_BYTES. */
+    /** Append output chunk to task, routing through HeadTailBuffer if present. */
     private appendOutput(task: InternalTask, chunk: string): void {
-        task.output += chunk;
-        if (Buffer.byteLength(task.output, 'utf8') > MAX_OUTPUT_BYTES) {
-            task.output = '[...truncated...]\n' + task.output.slice(-MAX_OUTPUT_BYTES);
+        if (task.outputBuffer) {
+            task.outputBuffer.append(chunk);
+            task.output = task.outputBuffer.toString();
+        } else {
+            task.output += chunk;
         }
-    }
-
-    /** Truncate output for returning to LLM / caller to prevent flooding context. */
-    private truncateForReturn(output: string): string {
-        if (output.length > MAX_CHECK_OUTPUT) {
-            return '[...earlier output truncated...]\n' + output.slice(-MAX_CHECK_OUTPUT);
-        }
-        return output;
     }
 
     /** Remove completed/failed/killed/timed_out tasks older than TASK_TTL_MS. */
@@ -200,15 +387,26 @@ export class ShellTaskManager {
             if (task.status === 'running') {
                 if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
                 if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
+                if (task.flushTimer) {
+                    clearTimeout(task.flushTimer);
+                    task.flushTimer = undefined;
+                }
                 this.killProcess(task.process, true);
                 task.status = 'killed';
                 task.exitCode = null;
                 task.completedAt = Date.now();
+                if (task.outputBuffer) {
+                    task.output = task.outputBuffer.toString();
+                }
             }
         }
         for (const exec of this.activeExecutions) {
             if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
             if (exec.backgroundTimer) clearTimeout(exec.backgroundTimer);
+            if (exec.flushTimer) {
+                clearTimeout(exec.flushTimer);
+                exec.flushTimer = undefined;
+            }
             this.killProcess(exec.process, true);
         }
         this.activeExecutions.clear();
@@ -248,6 +446,12 @@ export class ShellTaskManager {
                 const spawnOptions: SpawnOptions = {
                     detached: platform() !== 'win32',
                     stdio: ['pipe', 'pipe', 'pipe'],
+                    env: {
+                        ...process.env,
+                        NO_COLOR: '1',
+                        GIT_PAGER: 'cat',
+                        PAGER: 'cat',
+                    },
                 };
                 if (resolvedCwd) {
                     spawnOptions.cwd = resolvedCwd;
@@ -260,40 +464,73 @@ export class ShellTaskManager {
             }
 
             const startTime = Date.now();
+            const outputBuffer = new HeadTailBuffer(MAX_OUTPUT_BYTES);
             let output = '';
             let isResolved = false;
             let backgroundTask: InternalTask | null = null;
+
+            let lastNotifyTime = 0;
+            let flushTimer: NodeJS.Timeout | undefined;
 
             const execution: ActiveExecution = {
                 process: proc,
                 owner,
                 timeoutTimer: undefined,
                 backgroundTimer: undefined,
+                flushTimer: undefined,
             };
             this.activeExecutions.add(execution);
 
-            const appendChunk = (chunk: string) => {
-                output += chunk;
-                if (Buffer.byteLength(output, 'utf8') > MAX_OUTPUT_BYTES) {
-                    output = '[...truncated...]\n' + output.slice(-MAX_OUTPUT_BYTES);
+            const flushBackgroundOutput = () => {
+                if (flushTimer) {
+                    clearTimeout(flushTimer);
+                    flushTimer = undefined;
+                    execution.flushTimer = undefined;
+                    if (backgroundTask) backgroundTask.flushTimer = undefined;
                 }
                 if (backgroundTask) {
+                    output = outputBuffer.toString();
                     backgroundTask.output = output;
                     this.notify();
+                    lastNotifyTime = Date.now();
                 }
             };
 
-            proc.stdout?.on('data', (data) => appendChunk(data.toString()));
-            proc.stderr?.on('data', (data) => appendChunk(data.toString()));
+            const appendChunk = (chunk: string) => {
+                outputBuffer.append(chunk);
+                if (backgroundTask) {
+                    const now = Date.now();
+                    const elapsed = now - lastNotifyTime;
+                    if (elapsed >= NOTIFY_THROTTLE_MS) {
+                        flushBackgroundOutput();
+                    } else if (!flushTimer) {
+                        flushTimer = setTimeout(flushBackgroundOutput, NOTIFY_THROTTLE_MS - elapsed);
+                        flushTimer.unref?.();
+                        execution.flushTimer = flushTimer;
+                        backgroundTask.flushTimer = flushTimer;
+                    }
+                }
+            };
+
+            proc.stdout?.setEncoding('utf8');
+            proc.stderr?.setEncoding('utf8');
+            proc.stdout?.on('data', (data: string) => appendChunk(data));
+            proc.stderr?.on('data', (data: string) => appendChunk(data));
 
             // Hard timeout
             const timeoutTimer = setTimeout(() => {
+                if (flushTimer) {
+                    clearTimeout(flushTimer);
+                    flushTimer = undefined;
+                }
+                output = outputBuffer.toString();
                 if (!isResolved) {
                     isResolved = true;
                     this.activeExecutions.delete(execution);
 
                     const id = this.generateId();
-                    output += `\nCommand timed out after ${maxTimeoutMs}ms.`;
+                    outputBuffer.append(`\nCommand timed out after ${maxTimeoutMs}ms.`);
+                    output = outputBuffer.toString();
                     const task: InternalTask = {
                         id,
                         command,
@@ -306,15 +543,17 @@ export class ShellTaskManager {
                         exitCode: null,
                         startTime,
                         completedAt: Date.now(),
+                        outputBuffer,
                     };
                     this.tasks.set(id, task);
                     this.killProcess(proc, true);
                     this.notify();
-                    resolve(`Command timed out after ${maxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(output)}`);
+                    resolve(`Command timed out after ${maxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${output}`);
                 } else if (backgroundTask && backgroundTask.status === 'running') {
                     backgroundTask.status = 'timed_out';
                     backgroundTask.exitCode = null;
                     backgroundTask.completedAt = Date.now();
+                    backgroundTask.output = output;
                     this.appendOutput(backgroundTask, `\nCommand timed out after ${maxTimeoutMs}ms.`);
                     this.killProcess(proc, true);
                     this.notify();
@@ -335,6 +574,8 @@ export class ShellTaskManager {
                     if (!isResolved) {
                         isResolved = true;
                         const id = this.generateId();
+                        output = outputBuffer.toString();
+                        lastNotifyTime = Date.now();
                         backgroundTask = {
                             id,
                             command,
@@ -346,12 +587,14 @@ export class ShellTaskManager {
                             status: 'running',
                             startTime,
                             timeoutTimer,
+                            flushTimer,
+                            outputBuffer,
                         };
                         this.tasks.set(id, backgroundTask);
                         this.notify();
                         const msg = background === true
-                            ? `Command running in background.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(output)}`
-                            : `Command is taking longer than ${timeoutMs}ms and was sent to the background.\nTask ID: ${id}\nOutput so far:\n${this.truncateForReturn(output)}`;
+                            ? `Command running in background.\nTask ID: ${id}\nOutput so far:\n${output}`
+                            : `Command is taking longer than ${timeoutMs}ms and was sent to the background.\nTask ID: ${id}\nOutput so far:\n${output}`;
                         resolve(msg);
                     }
                 }, effectiveBgTimeout);
@@ -362,12 +605,18 @@ export class ShellTaskManager {
             proc.on('close', (code) => {
                 if (backgroundTimer) clearTimeout(backgroundTimer);
                 clearTimeout(timeoutTimer);
+                if (flushTimer) {
+                    clearTimeout(flushTimer);
+                    flushTimer = undefined;
+                }
                 this.activeExecutions.delete(execution);
 
+                output = outputBuffer.toString();
                 if (!isResolved) {
                     isResolved = true;
-                    resolve(`Exit Code: ${code}\nOutput:\n${this.truncateForReturn(output) || '(No output)'}`);
+                    resolve(`Exit Code: ${code}\nOutput:\n${output || '(No output)'}`);
                 } else if (backgroundTask) {
+                    backgroundTask.output = output;
                     if (backgroundTask.status !== 'killed' && backgroundTask.status !== 'timed_out') {
                         backgroundTask.status = code === 0 ? 'completed' : 'failed';
                         backgroundTask.exitCode = code;
@@ -380,12 +629,18 @@ export class ShellTaskManager {
             proc.on('error', (err) => {
                 if (backgroundTimer) clearTimeout(backgroundTimer);
                 clearTimeout(timeoutTimer);
+                if (flushTimer) {
+                    clearTimeout(flushTimer);
+                    flushTimer = undefined;
+                }
                 this.activeExecutions.delete(execution);
 
+                output = outputBuffer.toString();
                 if (!isResolved) {
                     isResolved = true;
-                    resolve(`Error: ${err.message}\nOutput:\n${this.truncateForReturn(output)}`);
+                    resolve(`Error: ${err.message}\nOutput:\n${output}`);
                 } else if (backgroundTask) {
+                    backgroundTask.output = output;
                     if (backgroundTask.status !== 'killed' && backgroundTask.status !== 'timed_out') {
                         backgroundTask.status = 'failed';
                         backgroundTask.completedAt = Date.now();
@@ -406,6 +661,9 @@ export class ShellTaskManager {
         if (callerOwner && callerOwner !== 'main' && task.owner && task.owner !== callerOwner) {
             return `Error: Permission denied: Task '${id}' belongs to '${task.owner}', not '${callerOwner}'.`;
         }
+        if (task.status === 'running' && task.outputBuffer) {
+            task.output = task.outputBuffer.toString();
+        }
         let result = `Status: ${task.status}\nShell: ${task.shell}\n`;
         if (task.owner) {
             result += `Owner: ${task.owner}\n`;
@@ -413,7 +671,7 @@ export class ShellTaskManager {
         if (task.cwd) {
             result += `Cwd: ${task.cwd}\n`;
         }
-        result += `Exit Code: ${task.exitCode ?? 'N/A'}\nOutput:\n${this.truncateForReturn(task.output)}`;
+        result += `Exit Code: ${task.exitCode ?? 'N/A'}\nOutput:\n${task.output || '(No output)'}`;
         return result;
     }
 
@@ -432,10 +690,17 @@ export class ShellTaskManager {
 
         if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
         if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
+        if (task.flushTimer) {
+            clearTimeout(task.flushTimer);
+            task.flushTimer = undefined;
+        }
         this.killProcess(task.process);
         task.status = 'killed';
         task.exitCode = null;
         task.completedAt = Date.now();
+        if (task.outputBuffer) {
+            task.output = task.outputBuffer.toString();
+        }
         this.notify();
         return `Successfully killed task '${id}'.`;
     }
@@ -495,6 +760,9 @@ export class ShellTaskManager {
             : Array.from(this.tasks.values());
 
         return tasks.map(task => {
+            if (task.status === 'running' && task.outputBuffer) {
+                task.output = task.outputBuffer.toString();
+            }
             const stripped: ShellTask = {
                 id: task.id,
                 command: task.command,
@@ -526,10 +794,17 @@ export class ShellTaskManager {
             if ((task.owner || 'main') === owner && task.status === 'running') {
                 if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
                 if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
+                if (task.flushTimer) {
+                    clearTimeout(task.flushTimer);
+                    task.flushTimer = undefined;
+                }
                 this.killProcess(task.process, true);
                 task.status = 'killed';
                 task.exitCode = null;
                 task.completedAt = Date.now();
+                if (task.outputBuffer) {
+                    task.output = task.outputBuffer.toString();
+                }
                 killedCount++;
             }
         }
@@ -537,6 +812,10 @@ export class ShellTaskManager {
             if ((exec.owner || 'main') === owner) {
                 if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
                 if (exec.backgroundTimer) clearTimeout(exec.backgroundTimer);
+                if (exec.flushTimer) {
+                    clearTimeout(exec.flushTimer);
+                    exec.flushTimer = undefined;
+                }
                 this.killProcess(exec.process, true);
             }
         }

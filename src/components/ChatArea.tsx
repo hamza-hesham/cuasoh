@@ -147,6 +147,9 @@ export const ChatArea = React.memo(function ChatArea({
                                                         status={toolMeta.status}
                                                         content={toolMsg?.content || ''}
                                                         durationMs={toolMeta.durationMs}
+                                                        truncated={Boolean(toolMeta.truncated)}
+                                                        originalLength={typeof toolMeta.originalLength === 'number' ? toolMeta.originalLength : undefined}
+                                                        spillPath={typeof toolMeta.spillPath === 'string' ? toolMeta.spillPath : undefined}
                                                     />
                                                 )}
                                             </React.Fragment>

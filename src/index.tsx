@@ -2,7 +2,7 @@
 import React from 'react';
 import { render, Box, Text } from 'ink';
 import * as fs from 'fs';
-import { loadConfig, saveConfig } from './config.js';
+import { loadConfig, saveConfig, validateToolOutputLimit } from './config.js';
 import { getConfigFile, migrateLayout } from './state/paths.js';
 import { SetupWizard } from './components/SetupWizard.js';
 import { App } from './components/App.js';
@@ -13,6 +13,7 @@ import { listProviders, registerProvider, getProvider } from './providers/regist
 import { initializeModelCache, syncModelsInBackground } from './helpers/modelsSync.js';
 import { captureStartupEnv } from './helpers/startupEnv.js';
 import { setupTools } from './tools/setup.js';
+import { toolRegistry } from './tools/registry.js';
 
 // Register all built-in tools before anything runs
 setupTools();
@@ -70,6 +71,12 @@ function Root() {
             }
             // Capture startup env asynchronously before rendering the app.
             await captureStartupEnv();
+            if (c?.settings?.toolOutputLimit) {
+                const validated = validateToolOutputLimit(c.settings.toolOutputLimit);
+                if (validated) {
+                    toolRegistry.setGlobalPolicy({ maxChars: validated });
+                }
+            }
             setConfig(c);
             setLoading(false);
         });
@@ -78,6 +85,12 @@ function Root() {
 
     const handleSetupComplete = async (newConfig: Awaited<ReturnType<typeof loadConfig>>) => {
         await saveConfig(newConfig);
+        if (newConfig?.settings?.toolOutputLimit) {
+            const validated = validateToolOutputLimit(newConfig.settings.toolOutputLimit);
+            if (validated) {
+                toolRegistry.setGlobalPolicy({ maxChars: validated });
+            }
+        }
         setConfig(newConfig);
     };
 

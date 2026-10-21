@@ -4,6 +4,8 @@ import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolRes
 import { applyModeContext, type AgentMode } from '../agents/modes.js';
 import { isRetryableError } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
+import { COMPACTION_THRESHOLD } from '../constants/defaults.js';
+import { truncate } from '../tools/output/truncate.js';
 
 export type AgentEvent =
     | { type: 'chunk', message: ChatMessage }
@@ -72,6 +74,18 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
         };
         signal?.addEventListener('abort', onAbort, { once: true });
     });
+}
+
+/** Binary-search for the largest cap where Σ min(sᵢ, cap) <= budget */
+function findFittingCap(sizes: number[], budget: number): number {
+    let lo = 0, hi = Math.max(...sizes, 0);
+    while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const total = sizes.reduce((s, x) => s + Math.min(x, mid), 0);
+        if (total <= budget) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
 }
 
 /**
@@ -246,6 +260,7 @@ export async function* runAgentLoop({
                         requestToolConfirmation
                     );
                     yield { type: 'tool_complete', toolName: toolCall.function.name, result };
+
                     const toolMessage: ChatMessage = {
                         role: 'tool',
                         content: result.content,
@@ -262,6 +277,35 @@ export async function* runAgentLoop({
                     newHistory.push(toolMessage);
                     effectiveMessages.push(toolMessage);
                     yield { type: 'history_update', messages: [...newHistory] };
+                }
+
+                // Enforce multi-tool per-turn budget ONLY when context approaches compaction threshold
+                const approachingCompaction = (currentUsageTokens / resolvedContextLength) >= (COMPACTION_THRESHOLD - 0.1);
+                if (approachingCompaction && toolCalls.length > 1) {
+                    const turnToolMessages = newHistory.slice(-toolCalls.length);
+                    const turnTotalChars = turnToolMessages.reduce(
+                        (sum, m) => sum + (m.content?.length ?? 0), 0
+                    );
+                    const PER_TURN_BUDGET = Math.floor(resolvedContextLength * 0.1 * 3); // ~10% of context in chars
+                    if (turnTotalChars > PER_TURN_BUDGET) {
+                        const sizes = turnToolMessages.map(m => m.content?.length ?? 0);
+                        const cap = findFittingCap(sizes, PER_TURN_BUDGET);
+                        let modified = false;
+                        for (const msg of turnToolMessages) {
+                            if (msg.content && msg.content.length > cap) {
+                                const { text } = truncate(msg.content, {
+                                    maxChars: cap,
+                                    strategy: 'head-tail',
+                                    hint: 'Truncated to fit per-turn budget when approaching context limit.',
+                                });
+                                msg.content = text;
+                                modified = true;
+                            }
+                        }
+                        if (modified) {
+                            yield { type: 'history_update', messages: [...newHistory] };
+                        }
+                    }
                 }
             } else {
                 if (!finalResponse.trim()) {

@@ -16,3 +16,9 @@ export const COMPACTION_SUMMARY_LIMIT = 2000;
 export const APP_VERSION = "1.0.0";
 export const APP_NAME = "Lite Code";
 
+/**
+ * Default maximum character budget for a single tool call output.
+ * Outputs exceeding this threshold are truncated to fit within this limit during finalization.
+*/
+export const TOOL_OUTPUT_LIMIT = 30_000;
+

@@ -197,6 +197,11 @@ export const grepTool: ToolSpec = defineTool({
         required: ['pattern']
     },
     tags: ["search", "read"],
+    output: {
+        maxChars: 30_000,
+        strategy: 'head',
+        hint: 'Results truncated. Narrow the search with a more specific pattern or target a specific directory/file.',
+    },
     handler: async ({ pattern, directory, recursive, caseInsensitive }): Promise<ToolResult> => {
         const isRecursive = recursive !== false;
         const isCaseInsensitive = caseInsensitive === true;

@@ -47,6 +47,11 @@ export const listDirectoryTool: ToolSpec = defineTool({
         required: ["dirPath"]
     },
     tags: ["file", "read"],
+    output: {
+        maxChars: 15_000,
+        strategy: 'head',
+        hint: 'Listing truncated. Target a subdirectory for a smaller listing.',
+    },
     handler: async (args) => {
         return listDirectory(args.dirPath);
     }
