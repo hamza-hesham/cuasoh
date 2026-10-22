@@ -64,6 +64,11 @@ Use the total line count in the header to plan subsequent range reads.`,
         required: ["filePath"],
     },
     tags: ["file", "read"],
+    output: {
+        maxChars: 60_000,
+        strategy: 'head',
+        hint: 'File content truncated. Use startLine/endLine to read specific sections. Total lines shown in the header.',
+    },
     handler: async (args) => {
         return readFile(args.filePath, args.startLine, args.endLine);
     }

@@ -5,14 +5,19 @@ import type {
     ToolResult,
     GuardVerdict,
     ConfirmationCallback,
+    OutputPolicy,
 } from "./types.js";
 import { ToolError } from "./types.js";
 import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
 import { sessionStore } from "../state/SessionProvider.js";
+import { sanitizeOutput } from "./output/sanitize.js";
+import { truncate } from "./output/truncate.js";
+import { spillToDisk } from "./output/spill.js";
+import { TOOL_OUTPUT_LIMIT } from "../constants/defaults.js";
 
 // ── Re-exports for backwards compatibility ─────────────────────
 // Consumers that imported these from registry.ts keep working.
-export type { ToolDefinition, ToolContext, ConfirmationCallback, ToolResult } from "./types.js";
+export type { ToolDefinition, ToolContext, ConfirmationCallback, ToolResult, OutputPolicy } from "./types.js";
 
 
 /**
@@ -54,6 +59,30 @@ function autoCoerce(
 
 export class ToolRegistry {
     private specs = new Map<string, ToolSpec>();
+    private globalPolicy: OutputPolicy = {
+        maxChars: TOOL_OUTPUT_LIMIT,
+        strategy: 'head',
+        hint: 'Output was truncated.',
+    };
+
+    /** Set or update the global output policy (called at startup or config reload) */
+    setGlobalPolicy(policy: Partial<OutputPolicy>): void {
+        this.globalPolicy = { ...this.globalPolicy, ...policy };
+    }
+
+    /** Get the current global output policy */
+    getGlobalPolicy(): OutputPolicy {
+        return { ...this.globalPolicy };
+    }
+
+    /** Resolve the effective policy for a tool: user per-tool > tool's own > user global > default */
+    policyFor(name: string): OutputPolicy {
+        const spec = this.specs.get(name);
+        return {
+            ...this.globalPolicy,
+            ...(spec?.output ?? {}),
+        };
+    }
 
     /** Register a single tool */
     register(spec: ToolSpec): void {
@@ -134,10 +163,23 @@ export class ToolRegistry {
 
     /**
      * Dispatch a tool call.
-     *
-     * Flow: parse → guard → confirm (if needed) → handler → normalize result
+     * Flow: run (parse → guard → confirm → handler) → finalize (sanitize → spill → truncate)
+     * Every exit path passes through finalize.
      */
     async dispatch(
+        name: string,
+        args: Record<string, any>,
+        ctx: ToolContext,
+        confirm?: ConfirmationCallback
+    ): Promise<ToolResult> {
+        const result = await this.run(name, args, ctx, confirm);
+        return this.finalize(name, result, ctx);
+    }
+
+    /**
+     * Execute the tool (success, throw, denied, bad-args all return a ToolResult).
+     */
+    private async run(
         name: string,
         args: Record<string, any>,
         ctx: ToolContext,
@@ -225,6 +267,44 @@ export class ToolRegistry {
                 },
             };
         }
+    }
+
+    /**
+     * Finalize: sanitize → spill → truncate.
+     * Runs on EVERY tool result — success, error, denied, thrown.
+     */
+    private async finalize(
+        name: string,
+        result: ToolResult,
+        ctx: ToolContext
+    ): Promise<ToolResult> {
+        const policy = this.policyFor(name);
+
+        // 1. Sanitize (toWellFormed, strip ANSI, CR collapse, dedup)
+        const sanitized = sanitizeOutput(result.content || '');
+
+        // 2. Spill to disk if over limit and sessionId is available
+        let spillPath: string | undefined;
+        const sessionId = ctx.sessionId ?? sessionStore.getSnapshot()?.id;
+        if (sanitized.length > policy.maxChars && sessionId) {
+            try {
+                spillPath = await spillToDisk(sanitized, name, sessionId);
+            } catch {
+                // Non-critical — truncation continues
+            }
+        }
+
+        // 3. Truncate per policy
+        const { text, truncated, originalLength } = truncate(sanitized, policy, spillPath);
+
+        return {
+            ...result,
+            content: text,
+            metadata: {
+                ...result.metadata,
+                ...(truncated ? { truncated, originalLength, ...(spillPath ? { spillPath } : {}) } : {}),
+            },
+        };
     }
 }
 

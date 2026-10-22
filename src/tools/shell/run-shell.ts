@@ -8,7 +8,7 @@ const FOREGROUND_TIMEOUT_MS = 5 * 60 * 1000;
 
 export const runShellTool: ToolSpec = defineTool({
     name: 'run_shell',
-    description: 'Executes a shell command. Uses bash if available; falls back to powershell or cmd on Windows, or sh on Unix. Specify background: true for long-running tasks (e.g. servers, watchers) to run in the background and return a task ID. Specify background: false for tasks where you must wait for the full output (hard timeout: 5 minutes). If background is omitted, the command runs in the foreground but auto-backgrounds after 5 seconds if still running. Specify cwd to run the command in a specific directory. Specify timeout to override the maximum execution time in milliseconds.',
+    description: 'Executes a shell command. Uses bash if available; falls back to powershell or cmd on Windows, or sh on Unix. Specify background: true for long-running tasks (e.g. servers, watchers) to run in the background and return a task ID. Specify background: false for tasks where you must wait for the full output (hard timeout: 5 minutes). If background is omitted, the command runs in the foreground but auto-backgrounds after 5 seconds if still running. Specify cwd to run the command in a specific directory. Specify timeout to override the maximum execution time in milliseconds.\n\nOutput is truncated to ~30K characters (head + tail preserved). For large outputs, the full result is saved to a file — use read_file or grep to examine it. Pipe through `head`, `tail`, or `grep` to get targeted output.',
     parameters: {
         type: 'object',
         properties: {
@@ -34,6 +34,11 @@ export const runShellTool: ToolSpec = defineTool({
     guard: alwaysConfirm("Shell command execution"),
     preview: (args) => getToolPreview('run_shell', args),
     tags: ["shell"],
+    output: {
+        maxChars: 30_000,
+        strategy: 'head-tail',
+        hint: 'Output was truncated. The full output is saved at {spillPath}. Use read_file or grep to examine it. Re-running the command will produce the same truncated result.',
+    },
     handler: async (args, ctx): Promise<ToolResult> => {
         const { command, background, cwd, timeout } = args;
         if (!command) {

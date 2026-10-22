@@ -111,7 +111,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 agentMode: liveMode,
                 thinking,
                 reasoningEffort,
-                dispatchContext: { agentId: 'main', agentRole: 'main' },
+                dispatchContext: { agentId: 'main', agentRole: 'main', sessionId: sessionSnapshot?.id },
                 requestToolConfirmation
             });
 

@@ -7,6 +7,8 @@ import { allTaskTools } from "./tasks-tools.js";
 import { allAgentTools } from "./agent-tools.js";
 import { waitTool } from "./wait-tool.js";
 import type { ToolDefinition } from "./types.js";
+import type { AppConfig } from "../config.js";
+import { validateToolOutputLimit } from "../config.js";
 
 /**
  * Registers all built-in tools with the global tool registry.
@@ -14,8 +16,10 @@ import type { ToolDefinition } from "./types.js";
  *
  * Subagent tools need a `getTools` closure to pass tool definitions
  * to spawned subagents, so we wire that up here.
+ *
+ * If `config` is provided, the global output policy is bound from it.
  */
-export function setupTools(): void {
+export function setupTools(config?: AppConfig): void {
     // getTools closure for subagent tools — reads from the registry itself
     const getTools = (): Promise<ToolDefinition[]> =>
         Promise.resolve(toolRegistry.getDefinitions());
@@ -31,4 +35,12 @@ export function setupTools(): void {
         ...allAgentTools,
         waitTool,
     ]);
+
+    // Bind output policy from config
+    if (config?.settings?.toolOutputLimit) {
+        const validated = validateToolOutputLimit(config.settings.toolOutputLimit);
+        if (validated) {
+            toolRegistry.setGlobalPolicy({ maxChars: validated });
+        }
+    }
 }

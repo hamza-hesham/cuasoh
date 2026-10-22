@@ -24,11 +24,14 @@ export interface ChatMessage {
         tool?: {
             name: string;
             status: "success" | "error" | "denied";
-            durationMs?: number;
-            guardVerdict?: { action: string; reason?: string };
-            filesModified?: string[];
-            filesRead?: string[];
-            exitCode?: number;
+            durationMs?: number | undefined;
+            guardVerdict?: { action: string; reason?: string | undefined } | undefined;
+            filesModified?: string[] | undefined;
+            filesRead?: string[] | undefined;
+            exitCode?: number | undefined;
+            truncated?: boolean | undefined;
+            originalLength?: number | undefined;
+            spillPath?: string | undefined;
             [key: string]: unknown;
         };
     };

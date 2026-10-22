@@ -14,6 +14,8 @@ export interface AppConfig {
     settings?: {
         autoCompact?: boolean;
         newChatAfterPlanning?: boolean;
+        /** Global output limit. Positive integer, clamped to [1000, 500_000]. */
+        toolOutputLimit?: number;
         [key: string]: any;
     };
 }
@@ -42,6 +44,17 @@ export async function loadConfig(): Promise<AppConfig> {
 export async function saveConfig(config: AppConfig): Promise<void> {
     await fs.mkdir(CONFIG_DIR, { recursive: true });
     await fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), "utf-8");
+}
+
+/**
+ * Validates and clamps a tool output limit value.
+ * Returns undefined if the value is invalid or not provided.
+ */
+export function validateToolOutputLimit(raw: unknown): number | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return undefined;
+    return Math.max(1_000, Math.min(500_000, Math.round(n)));
 }
 
 export async function isConfigured(): Promise<boolean> {

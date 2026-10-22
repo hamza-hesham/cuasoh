@@ -15,10 +15,25 @@ export interface ToolDefinition {
 }
 
 
+export interface OutputPolicy {
+    /** Maximum characters in the finalized tool output. */
+    maxChars: number;
+    /** Where the signal lives — determines what survives truncation. */
+    strategy: 'head' | 'tail' | 'head-tail';
+    /**
+     * The escape hatch THIS tool actually has.
+     * Must name a real recovery action. May reference `{spillPath}` placeholder.
+     */
+    hint: string;
+}
+
+
 export interface ToolContext {
-    agentId?: string;
-    agentRole?: string;
-    signal?: AbortSignal;
+    agentId?: string | undefined;
+    agentRole?: string | undefined;
+    signal?: AbortSignal | undefined;
+    /** Resolved session ID — used for spill-file directory. */
+    sessionId?: string | undefined;
 }
 
 
@@ -38,23 +53,30 @@ export type GuardVerdict =
 
 export interface ToolResultMetadata {
     /** Wall-clock execution time of the handler in ms */
-    durationMs?: number;
+    durationMs?: number | undefined;
 
     /** What the guard decided */
-    guardVerdict?: GuardVerdict;
+    guardVerdict?: GuardVerdict | undefined;
 
     // ── File tool metadata ──
-    filesRead?: string[];
-    filesModified?: string[];
-    bytesWritten?: number;
-    bytesRead?: number;
+    filesRead?: string[] | undefined;
+    filesModified?: string[] | undefined;
+    bytesWritten?: number | undefined;
+    bytesRead?: number | undefined;
 
     // ── Shell tool metadata ──
-    exitCode?: number;
-    taskId?: string;
+    exitCode?: number | undefined;
+    taskId?: string | undefined;
 
     // ── Subagent metadata ──
-    subagentId?: string;
+    subagentId?: string | undefined;
+
+    /** Set when the output was truncated by the finalize step. */
+    truncated?: boolean | undefined;
+    /** Original character count before truncation. */
+    originalLength?: number | undefined;
+    /** Path to the full output on disk (spill file), if written. */
+    spillPath?: string | undefined;
 
     /** Tools can attach any extra data */
     [key: string]: unknown;
@@ -109,6 +131,9 @@ export interface ToolSpec<TArgs extends Record<string, any> = Record<string, any
 
     /** Tags for filtering tools by context (e.g. subagent scoping) */
     tags?: string[];
+
+    /** Per-tool output policy. If omitted, the registry's global default applies. */
+    output?: Partial<OutputPolicy>;
 }
 
 
