@@ -105,6 +105,9 @@ export class OllamaProvider implements AIProvider {
 
         for await (const part of response) {
             const chunk: ChatChunk = {};
+            if (part.done && typeof part.done_reason === "string") {
+                chunk.stopReason = part.done_reason === "stop" ? "end_turn" : part.done_reason;
+            }
             if (part.message.thinking) {
                 chunk.thinking = part.message.thinking;
             }
@@ -122,7 +125,7 @@ export class OllamaProvider implements AIProvider {
                     cached_tokens: (part as any).prompt_tokens_details?.cached_tokens ?? (part as any).cached_tokens ?? 0,
                 };
             }
-            if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage) {
+            if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage || chunk.stopReason !== undefined) {
                 yield chunk;
             }
         }

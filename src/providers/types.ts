@@ -48,6 +48,7 @@ export interface ToolDefinition {
 }
 
 export interface ChatChunk {
+    stopReason?: string;
     content?: string;
     tool_calls?: ToolCall[];
     thinking?: string;

@@ -10,11 +10,13 @@ const ANTHROPIC_MODELS: ModelInfo[] = [
 
 function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
     const filtered = messages.filter((m) => m.role !== "system" && m.role !== "command");
-    return filtered.map((m) => {
+    const result: Anthropic.MessageParam[] = [];
+
+    for (const m of filtered) {
+        let param: Anthropic.MessageParam;
         if (m.role === "user") {
-            return { role: "user", content: m.content };
-        }
-        if (m.role === "assistant") {
+            param = { role: "user", content: m.content };
+        } else if (m.role === "assistant") {
             if (m.tool_calls && m.tool_calls.length > 0) {
                 const content: Anthropic.ContentBlockParam[] = [];
                 if (m.content) {
@@ -28,11 +30,11 @@ function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
                         input: tc.function.arguments,
                     });
                 }
-                return { role: "assistant", content };
+                param = { role: "assistant", content };
+            } else {
+                param = { role: "assistant", content: m.content };
             }
-            return { role: "assistant", content: m.content };
-        }
-        if (m.role === "tool") {
+        } else if (m.role === "tool") {
             let toolName = "tool_result";
             let toolContent = m.content;
             try {
@@ -42,7 +44,7 @@ function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
             } catch {
                 // use as-is
             }
-            return {
+            param = {
                 role: "user",
                 content: [
                     {
@@ -52,9 +54,24 @@ function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
                     },
                 ],
             };
+        } else {
+            param = { role: "user" as const, content: m.content };
         }
-        return { role: "user" as const, content: m.content };
-    });
+
+        if (param.role === "user" && result.length > 0 && result[result.length - 1]!.role === "user") {
+            const prev = result[result.length - 1]!;
+            const prevContent = typeof prev.content === "string"
+                ? [{ type: "text" as const, text: prev.content }]
+                : [...prev.content];
+            const newContent = typeof param.content === "string"
+                ? [{ type: "text" as const, text: param.content }]
+                : [...param.content];
+            prev.content = [...prevContent, ...newContent];
+        } else {
+            result.push(param);
+        }
+    }
+    return result;
 }
 
 function mapTools(tools?: ToolDefinition[]): Anthropic.Tool[] {
@@ -127,6 +144,10 @@ export class AnthropicProvider implements AIProvider {
                 hasUsage = true;
             }
 
+            if (event.type === "message_delta" && typeof event.delta?.stop_reason === "string") {
+                result.stopReason = event.delta.stop_reason;
+            }
+
             if (event.type === "message_delta" && event.usage) {
                 if (event.usage.output_tokens !== undefined) {
                     completionTokens = event.usage.output_tokens;
@@ -182,7 +203,7 @@ export class AnthropicProvider implements AIProvider {
                 }
             }
 
-            if (result.content || result.tool_calls || result.usage) {
+            if (result.content || result.tool_calls || result.usage || result.stopReason !== undefined) {
                 yield result;
             }
         }

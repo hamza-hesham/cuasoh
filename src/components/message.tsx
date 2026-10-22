@@ -1,5 +1,5 @@
 import path from "path";
-import React, { useState } from "react";
+import React from "react";
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import os from "os";
@@ -260,7 +260,6 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
     model?: string;
     compactedCount: number;
 }) {
-    const [expanded, setExpanded] = useState(false);
     const timeString = timestamp
         ? new Date(timestamp).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" })
         : "";
@@ -268,9 +267,8 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
     const summaryLines = summary.split("\n");
     const previewLineCount = 5;
     const needsTruncation = summaryLines.length > previewLineCount;
-    const displayedSummary = expanded
-        ? summary
-        : summaryLines.slice(0, previewLineCount).join("\n") + (needsTruncation ? "\n..." : "");
+    const displayedSummary =
+        summaryLines.slice(0, previewLineCount).join("\n") + (needsTruncation ? "\n..." : "");
 
     return (
         <Box flexDirection="column" marginBottom={1}>
@@ -298,7 +296,7 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
                 <Text color="gray" wrap="wrap">{displayedSummary}</Text>
                 {needsTruncation && (
                     <Text color="blackBright" italic>
-                        {expanded ? "(collapse with /compact-info)" : `(${summaryLines.length - previewLineCount} more lines)`}
+                        {`(${summaryLines.length - previewLineCount} more lines)`}
                     </Text>
                 )}
             </Box>

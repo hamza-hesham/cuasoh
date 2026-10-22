@@ -354,14 +354,16 @@ export class OpenAIProvider implements AIProvider {
 
             accumulator.processDeltas(delta?.tool_calls);
 
-            if (chunk.choices[0]?.finish_reason) {
+            const finishReason = chunk.choices[0]?.finish_reason;
+            if (typeof finishReason === "string") {
+                result.stopReason = finishReason === "stop" ? "end_turn" : finishReason;
                 const toolCalls = accumulator.finalize();
                 if (toolCalls) {
                     result.tool_calls = toolCalls;
                 }
             }
 
-            if (result.content || result.thinking || result.tool_calls || result.usage) {
+            if (result.content || result.thinking || result.tool_calls || result.usage || result.stopReason !== undefined) {
                 yield result;
             }
         }

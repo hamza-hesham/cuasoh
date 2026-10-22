@@ -9,14 +9,14 @@ const GEMINI_MODELS: ModelInfo[] = [
 ];
 
 function mapMessages(messages: ChatMessage[]): any[] {
-    return messages.filter(m => m.role !== "command").map((m) => {
+    const result: any[] = [];
+    for (const m of messages.filter(m => m.role !== "command")) {
+        let mapped: any;
         if (m.role === "system") {
-            return { role: "system", parts: [{ text: m.content }] };
-        }
-        if (m.role === "user") {
-            return { role: "user", parts: [{ text: m.content }] };
-        }
-        if (m.role === "assistant") {
+            mapped = { role: "system", parts: [{ text: m.content }] };
+        } else if (m.role === "user") {
+            mapped = { role: "user", parts: [{ text: m.content }] };
+        } else if (m.role === "assistant") {
             const parts: any[] = [];
             if (m.content) {
                 parts.push({ text: m.content });
@@ -31,9 +31,8 @@ function mapMessages(messages: ChatMessage[]): any[] {
                     });
                 }
             }
-            return { role: "model", parts };
-        }
-        if (m.role === "tool") {
+            mapped = { role: "model", parts };
+        } else if (m.role === "tool") {
             let functionName = "tool_result";
             let functionResponse: any;
             try {
@@ -43,7 +42,7 @@ function mapMessages(messages: ChatMessage[]): any[] {
             } catch {
                 functionResponse = m.content;
             }
-            return {
+            mapped = {
                 role: "function",
                 parts: [{
                     functionResponse: {
@@ -52,9 +51,17 @@ function mapMessages(messages: ChatMessage[]): any[] {
                     },
                 }],
             };
+        } else {
+            mapped = { role: m.role, parts: [{ text: m.content }] };
         }
-        return { role: m.role, parts: [{ text: m.content }] };
-    });
+
+        if (mapped.role === "user" && result.length > 0 && result[result.length - 1].role === "user") {
+            result[result.length - 1].parts.push(...mapped.parts);
+        } else {
+            result.push(mapped);
+        }
+    }
+    return result;
 }
 
 function mapTools(tools?: ToolDefinition[]): any[] {
@@ -109,6 +116,10 @@ export class GeminiProvider implements AIProvider {
 
         for await (const chunk of stream) {
             const result: ChatChunk = {};
+            const finishReason = chunk.candidates?.[0]?.finishReason;
+            if (typeof finishReason === "string") {
+                result.stopReason = finishReason === "STOP" ? "end_turn" : finishReason;
+            }
 
             const text = chunk.text;
             if (text) {
@@ -135,7 +146,7 @@ export class GeminiProvider implements AIProvider {
                 };
             }
 
-            if (result.content || result.tool_calls || result.usage) {
+            if (result.content || result.tool_calls || result.usage || result.stopReason !== undefined) {
                 yield result;
             }
         }

@@ -7,8 +7,15 @@ import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../
 import { sessionStore } from '../state/SessionProvider.js';
 import { getSessionDir } from '../state/paths.js';
 import { setGlobalStatus, setGlobalIsStreaming } from '../state/UIProvider.js';
-import { compactSystemPrompt, getCompactUserPrompt } from '../constants/compactPrompts.js';
+import { compactSystemPrompt, buildCompactUserPrompt, buildCacheCompactUserPrompt, extractSummary } from '../constants/compactPrompts.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
+import { taskManager, type ShellTask } from '../tools/shell/ShellTaskManager.js';
+import { subAgentManager } from '../tools/subagent/manager.js';
+import type { SubAgentInfo } from '../tools/subagent/types.js';
+import { applyModeContext } from '../agents/modes.js';
+import type { Task } from './types.js';
+
+export type CompactionStrategy = "transcript" | "cache";
 
 export interface CompactOptions {
     session?: Session | undefined;
@@ -19,6 +26,15 @@ export interface CompactOptions {
     onChunk?: ((chunk: string) => void) | undefined;
     trigger?: "user" | "system";
     maxTokens?: number | undefined;
+    currentTokens?: number | undefined;
+    shellTasks?: ShellTask[] | undefined;
+    tasks?: Task[] | undefined;
+    subagents?: SubAgentInfo[] | undefined;
+    retentionFocus?: string | undefined;
+    maxAttempts?: number | undefined;
+    baseDelayMs?: number | undefined;
+    strategy?: CompactionStrategy | undefined;
+    effectiveMessages?: ChatMessage[] | undefined;
 }
 
 export interface CompactResult {
@@ -29,6 +45,8 @@ export interface CompactResult {
     preservedRecentCount: number;
     message?: string | undefined;
     error?: string | undefined;
+    tokenCount?: number | undefined;
+    session?: Session | undefined;
 }
 
 let isCompacting = false;
@@ -113,16 +131,31 @@ export function extractFileActivity(messages: ChatMessage[]): string {
                 if (!tc.function || !tc.function.arguments) continue;
                 try {
                     const args = typeof tc.function.arguments === 'string' ? JSON.parse(tc.function.arguments) : tc.function.arguments;
-                    
-                    if (['default_api:write_to_file', 'default_api:multi_replace_file_content', 'default_api:replace_file_content'].includes(tc.function.name)) {
-                        if (args.TargetFile) modifiedFiles.add(path.basename(args.TargetFile));
-                    }
-                    if (['default_api:view_file', 'default_api:list_dir'].includes(tc.function.name)) {
-                        if (args.AbsolutePath) viewedFiles.add(path.basename(args.AbsolutePath));
-                        if (args.DirectoryPath) viewedFiles.add(path.basename(args.DirectoryPath));
+                    if (args && typeof args === 'object') {
+                        if (['write_file', 'edit_file', 'delete_file'].includes(tc.function.name)) {
+                            const file = args.filePath || args.path;
+                            if (typeof file === 'string' && file) modifiedFiles.add(path.basename(file));
+                        }
+                        if (['read_file', 'list_directory'].includes(tc.function.name)) {
+                            const file = args.filePath || args.dirPath || args.path;
+                            if (typeof file === 'string' && file) viewedFiles.add(path.basename(file));
+                        }
                     }
                 } catch (e) {
                     // Ignore parse errors from malformed arguments
+                }
+            }
+        }
+
+        if (m.role === 'tool' && m.metadata?.tool) {
+            if (Array.isArray(m.metadata.tool.filesModified)) {
+                for (const f of m.metadata.tool.filesModified) {
+                    if (typeof f === 'string' && f) modifiedFiles.add(path.basename(f));
+                }
+            }
+            if (Array.isArray(m.metadata.tool.filesRead)) {
+                for (const f of m.metadata.tool.filesRead) {
+                    if (typeof f === 'string' && f) viewedFiles.add(path.basename(f));
                 }
             }
         }
@@ -143,7 +176,68 @@ export function extractFileActivity(messages: ChatMessage[]): string {
     return activity;
 }
 
-export function buildHeuristicSummary(messages: ChatMessage[]): string {
+export interface ActiveCompactionStateOptions {
+    shellTasks?: ShellTask[] | undefined;
+    tasks?: Task[] | undefined;
+    subagents?: SubAgentInfo[] | undefined;
+    session?: Session | null | undefined;
+}
+
+export function extractRunningShellTasks(tasks?: ShellTask[]): string {
+    const allTasks = tasks ?? taskManager.getAllTasks();
+    if (!Array.isArray(allTasks)) return '';
+    const running = allTasks.filter(t => t.status === 'running');
+    if (running.length === 0) return '';
+
+    let text = '\n\nRunning Shell Tasks:\n';
+    for (const t of running) {
+        const cmdPreview = t.command ? t.command.replace(/\s+/g, ' ').trim() : '';
+        const cwdInfo = t.cwd ? ` | Cwd: ${t.cwd}` : '';
+        const ownerInfo = t.owner && t.owner !== 'main' ? ` | Owner: ${t.owner}` : '';
+        text += `- ID: ${t.id} | Command: '${cmdPreview}'${ownerInfo}${cwdInfo} | Status: running\n`;
+    }
+    return text;
+}
+
+export function extractTodos(tasks?: Task[], session?: Session | null): string {
+    const todoList = tasks ?? session?.tasks ?? sessionStore.getSnapshot()?.tasks ?? [];
+    if (!Array.isArray(todoList) || todoList.length === 0) return '';
+
+    let text = '\n\nTodos (Tasks):\n';
+    for (const t of todoList) {
+        const namePreview = t.name ? t.name.replace(/\s+/g, ' ').trim() : '';
+        const descPreview = t.description ? t.description.replace(/\s+/g, ' ').trim() : '';
+        const desc = descPreview && descPreview !== namePreview ? `: ${descPreview}` : '';
+        text += `- ID: ${t.id} | [${t.status}] ${namePreview}${desc}\n`;
+    }
+    return text;
+}
+
+export function extractRunningSubagents(agents?: SubAgentInfo[]): string {
+    const allAgents = agents ?? subAgentManager.getAll();
+    if (!Array.isArray(allAgents)) return '';
+    const running = allAgents.filter(a => a.status === 'running');
+    if (running.length === 0) return '';
+
+    let text = '\n\nRunning Subagents:\n';
+    for (const a of running) {
+        const toolInfo = a.currentTool ? ` | Current Tool: ${a.currentTool}` : '';
+        const promptPreview = a.prompt ? a.prompt.replace(/\s+/g, ' ').trim() : '';
+        const truncatedPrompt = promptPreview.length > 100 ? promptPreview.slice(0, 97) + '...' : promptPreview;
+        text += `- ID: ${a.id} | Role: ${a.role}${toolInfo} | Status: running | Prompt: "${truncatedPrompt}"\n`;
+    }
+    return text;
+}
+
+export function extractActiveTasksAndSubagents(options?: ActiveCompactionStateOptions): string {
+    let result = '';
+    result += extractRunningShellTasks(options?.shellTasks);
+    result += extractTodos(options?.tasks, options?.session);
+    result += extractRunningSubagents(options?.subagents);
+    return result;
+}
+
+export function buildHeuristicSummary(messages: ChatMessage[], activeOptions?: ActiveCompactionStateOptions): string {
     const userQueries: string[] = [];
 
     for (const m of messages) {
@@ -164,6 +258,11 @@ export function buildHeuristicSummary(messages: ChatMessage[]): string {
     }
 
     summary += extractFileActivity(messages);
+
+    const activeTasksAndSubagents = extractActiveTasksAndSubagents(activeOptions);
+    if (activeTasksAndSubagents) {
+        summary += activeTasksAndSubagents;
+    }
     
     summary += `\n\nIf the user references past context, you may need to ask for clarification, but you can assume the active work was focused on the files listed above.]`;
 
@@ -173,12 +272,12 @@ export function buildHeuristicSummary(messages: ChatMessage[]): string {
 export async function compactMessages(
     messages: ChatMessage[],
     flags: SessionFlag[],
-    options: Omit<CompactOptions, 'session'>
+    options: CompactOptions
 ): Promise<{ success: boolean; summary?: string | undefined; messageIndex?: number; error?: string | undefined, tokenCount?: number}> {
 
-    const { provider, model, providerConfig, keepRecentCount = 10, onChunk, maxTokens } = options;
-    const session = sessionStore.getSnapshot();
-    const currentTokens = session?.lastPromptTokens;
+    const { provider, model, providerConfig, keepRecentCount = 10, onChunk, maxTokens, currentTokens: explicitTokens } = options;
+    const session = options.session ?? sessionStore.getSnapshot();
+    const currentTokens = explicitTokens ?? session?.lastPromptTokens;
 
     // Scope all work to the tail after the latest compaction, so we never
     // re-summarize content already covered by a prior summary.
@@ -265,31 +364,82 @@ export async function compactMessages(
         historyToCompact = rawHistory.filter(m => m.role !== 'system' && m.role !== 'command');
     }
 
+    const strategy: CompactionStrategy = options.strategy ?? 'cache';
+    const isCacheStrategy = strategy === 'cache';
+
     if (historyToCompact.length === 0) {
         return { success: false, error: 'No messages to compact after calculating split point.' };
     }
 
-    const formattedHistory = formatMessagesForCompaction(historyToCompact);
-    const userPrompt = getCompactUserPrompt(formattedHistory, latestCompaction?.summary, maxTokens);
+    const activeTasksAndSubagents = extractActiveTasksAndSubagents({
+        session,
+        shellTasks: options.shellTasks,
+        tasks: options.tasks,
+        subagents: options.subagents,
+    });
 
-    const maxAttempts = 3;
+    let messagesToSend: ChatMessage[];
+    let formattedHistoryLength = 0;
+    let promptLength = 0;
+
+    if (isCacheStrategy) {
+        let runningMessages: ChatMessage[];
+        if (options.effectiveMessages && options.effectiveMessages.length > 0) {
+            runningMessages = [...options.effectiveMessages];
+        } else {
+            const slicedMessages = messages.slice(0, originalSplitIndex);
+            runningMessages = buildEffectiveMessages(slicedMessages, flags);
+            if (session?.agentMode) {
+                runningMessages = applyModeContext(runningMessages);
+            }
+        }
+
+        const promptText = buildCacheCompactUserPrompt({
+            runtimeState: activeTasksAndSubagents || 'No running shell tasks, todos, or running subagents.',
+            ...(options.retentionFocus !== undefined ? { retentionFocus: options.retentionFocus } : {}),
+            ...(maxTokens !== undefined ? { maxTokens } : {}),
+        });
+        promptLength = promptText.length;
+
+        messagesToSend = [
+            ...runningMessages,
+            { role: 'user', content: promptText }
+        ];
+    } else {
+        const formattedHistory = formatMessagesForCompaction(historyToCompact);
+        formattedHistoryLength = formattedHistory.length;
+        const userPrompt = buildCompactUserPrompt({
+            conversationText: formattedHistory,
+            ...(latestCompaction ? { previousSummary: latestCompaction.summary } : {}),
+            // Explicit empty state prevents stale runtime entries surviving from the prior summary.
+            runtimeState: activeTasksAndSubagents || 'No running shell tasks, todos, or running subagents.',
+            ...(options.retentionFocus !== undefined ? { retentionFocus: options.retentionFocus } : {}),
+            ...(maxTokens !== undefined ? { maxTokens } : {}),
+        });
+        promptLength = userPrompt.length;
+
+        messagesToSend = [
+            { role: 'system', content: compactSystemPrompt },
+            { role: 'user', content: userPrompt }
+        ];
+    }
+
+    const maxAttempts = options.maxAttempts ?? 3;
     let attempt = 0;
-    let baseDelayMs = 1000;
+    const baseDelayMs = options.baseDelayMs ?? 1000;
 
     while (attempt < maxAttempts) {
         try {
             const stream = await provider.chat({
             model,
-            messages: [
-                { role: 'system', content: compactSystemPrompt },
-                { role: 'user', content: userPrompt }
-            ],
+            messages: messagesToSend,
             ...(maxTokens !== undefined ? { maxTokens } : {}),
             ...(providerConfig ? { config: providerConfig } : {})
         });
 
         let fullResponse = '';
         let summaryTokens = 0;
+        let stopReason = '';
 
         for await (const chunk of stream) {
             if (chunk.content) {
@@ -299,27 +449,37 @@ export async function compactMessages(
             if (chunk.usage) {
                 summaryTokens = chunk.usage.completion_tokens;
             }
+            if (chunk.stopReason) {
+                stopReason = chunk.stopReason;
+            }
         }
 
         if (!fullResponse.trim()) {
-            return { success: false, error: 'Failed to generate a compact summary: empty response from AI provider.' };
+            const err = new Error('Failed to generate a compact summary: empty response from AI provider.');
+            (err as any).retryable = true;
+            throw err;
         }
 
-        const fileActivity = extractFileActivity(historyToCompact);
-        if (fileActivity) {
-            fullResponse += `\n\n[System Note: The following files were actively being worked on in the summarized period:]${fileActivity}`;
+        const summary = extractSummary(fullResponse, stopReason);
+        if (summary === null) {
+            const err = new Error(`Failed to generate a compact summary: invalid summary or incomplete response (stop reason: ${stopReason || 'missing'}).`);
+            (err as any).retryable = true;
+            throw err;
         }
+        fullResponse = summary;
 
         try {
             const debugData = {
                 timestamp: new Date().toISOString(),
+                strategy: isCacheStrategy ? 'cache' : 'transcript',
                 originalSplitIndex,
                 compactionOffset,
                 compactedMessagesCount: historyToCompact.length,
                 scopedMessagesCount: scopedMessages.length,
                 totalMessagesCount: messages.length,
-                formattedHistoryLength: formattedHistory.length,
-                promptLength: userPrompt.length,
+                messagesSentCount: messagesToSend.length,
+                formattedHistoryLength,
+                promptLength,
                 summaryLength: fullResponse.length,
                 summaryTokens,
                 summary: fullResponse,
@@ -355,22 +515,17 @@ export async function compactMessages(
     } catch (err: any) {
         attempt++;
         if (!isRetryableError(err) || attempt >= maxAttempts) {
-            console.error(`Compaction failed completely. Falling back to heuristic summary. Error: ${err.message}`);
-            const fallbackSummary = buildHeuristicSummary(historyToCompact);
-            
-            const fallbackTokens = 150;
-            const preservedTokenCount = targetFlag && currentTokens != null
-                ? (currentTokens - targetFlag.tokens) + fallbackTokens
-                : fallbackTokens;
-
-            setGlobalStatus("Compaction failed. Older history truncated.");
-            return { success: true, summary: fallbackSummary, messageIndex: originalSplitIndex, tokenCount: preservedTokenCount };
+            return { success: false, error: `Compaction failed; history preserved: ${err.message}` };
         }
 
         setGlobalStatus(`Compaction failed (attempt ${attempt}). Retrying...`);
 
-        const delay = (baseDelayMs * Math.pow(2, attempt - 1)) + (Math.random() * 500);
-        await new Promise(r => setTimeout(r, delay));
+        const delay = baseDelayMs > 0
+            ? (baseDelayMs * Math.pow(2, attempt - 1)) + (Math.random() * 500)
+            : 0;
+        if (delay > 0) {
+            await new Promise(r => setTimeout(r, delay));
+        }
     }
     }
 
@@ -415,7 +570,12 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
 
     try {
         const flags = session.flags || [];
-        const result = await compactMessages(session.messages, flags, options);
+        const strategy = options.strategy ?? session?.settings?.compactionStrategy ?? 'cache';
+        const result = await compactMessages(session.messages, flags, {
+            ...options,
+            strategy,
+            session,
+        });
         if (!result.success) {
             return {
                 success: false,
@@ -444,19 +604,37 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
             tokens: result.tokenCount!,
         }
 
+        let updatedSession: Session | undefined;
+
         sessionStore.updateSession((prev) => {
             if (!prev) return prev!;
+            if (options.session?.id && prev.id && prev.id !== options.session.id) return prev;
             
             const filteredFlags = (prev.flags || []).filter(f => 
                 f.subtype !== 'context_level' || f.messageIndex <= result.messageIndex!
             );
             
-            return {
+            const next: Session = {
                 ...prev,
+                lastPromptTokens: result.tokenCount ?? prev.lastPromptTokens,
                 flags: [...filteredFlags, compactionFlag, contextFlag],
-                updatedAt: new Date().toISOString()
+                updatedAt: updateTime
             };
+            updatedSession = next;
+            return next;
         });
+
+        if (!updatedSession) {
+            const filteredFlags = (session.flags || []).filter(f => 
+                f.subtype !== 'context_level' || f.messageIndex <= result.messageIndex!
+            );
+            updatedSession = {
+                ...session,
+                lastPromptTokens: result.tokenCount ?? session.lastPromptTokens,
+                flags: [...filteredFlags, compactionFlag, contextFlag],
+                updatedAt: updateTime
+            };
+        }
 
         return {
             success: true,
@@ -464,7 +642,9 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
             originalCount: session.messages.length,
             compactedCount: session.messages.length,
             preservedRecentCount: session.messages.length - result.messageIndex!,
-            message: `Successfully compacted conversation history up to message ${result.messageIndex!}.`
+            message: `Successfully compacted conversation history up to message ${result.messageIndex!}.`,
+            tokenCount: result.tokenCount,
+            session: updatedSession,
         };
     } catch (error: any) {
         return {
@@ -484,6 +664,27 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
     }
 }
 
+/**
+ * Compacts conversation history using the second path (cache-based),
+ * reusing the current running messages sent to the model with an attached compact prompt.
+ */
+export async function compactMessagesWithCache(
+    messages: ChatMessage[],
+    flags: SessionFlag[],
+    options: Omit<CompactOptions, 'strategy'>
+): Promise<{ success: boolean; summary?: string | undefined; messageIndex?: number; error?: string | undefined; tokenCount?: number }> {
+    return compactMessages(messages, flags, { ...options, strategy: 'cache' });
+}
+
+/**
+ * Compacts the session history using the cache-based compaction path.
+ */
+export async function compactSessionWithCache(
+    options: Omit<CompactOptions, 'strategy'>
+): Promise<CompactResult> {
+    return compactSession({ ...options, strategy: 'cache' });
+}
+
 export interface PrepareEffectiveMessagesOptions {
     history: ChatMessage[];
     flags: SessionFlag[];
@@ -492,37 +693,69 @@ export interface PrepareEffectiveMessagesOptions {
     model: string;
     providerConfig?: ProviderConnectionConfig | undefined;
     maxTokens?: number | undefined;
+    currentTokens?: number | undefined;
+    session?: Session | undefined;
+    shellTasks?: ShellTask[] | undefined;
+    tasks?: Task[] | undefined;
+    subagents?: SubAgentInfo[] | undefined;
+    strategy?: CompactionStrategy | undefined;
+    effectiveMessages?: ChatMessage[] | undefined;
 }
 
-export async function prepareEffectiveMessages(options: PrepareEffectiveMessagesOptions): Promise<{
+export interface PrepareEffectiveMessagesResult {
     effectiveMessages: ChatMessage[];
     newCompactionFlag?: CompactionFlag | undefined;
-}> {
-    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens } = options;
+    compactedTokens?: number | undefined;
+}
+
+export async function prepareEffectiveMessages(options: PrepareEffectiveMessagesOptions): Promise<PrepareEffectiveMessagesResult> {
+    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages } = options;
     let newCompactionFlag: CompactionFlag | undefined;
+    let compactedTokens: number | undefined;
+    const activeFlags: SessionFlag[] = flags ? [...flags] : [];
 
     if (!isCompactingSession() && usageRatio >= COMPACTION_THRESHOLD) {
-        await compactSession({model, provider, providerConfig, maxTokens, keepRecentCount: 10, trigger: "system"});
+        isCompacting = true;
+        setGlobalStatus('auto-compacting session...');
+        try {
+            const resolvedStrategy = strategy ?? session?.settings?.compactionStrategy ?? sessionStore.getSnapshot()?.settings?.compactionStrategy;
+            const result = await compactMessages(history, activeFlags, {
+                model,
+                provider,
+                providerConfig,
+                maxTokens,
+                keepRecentCount: 10,
+                currentTokens,
+                session,
+                shellTasks,
+                tasks,
+                subagents,
+                strategy: resolvedStrategy,
+                effectiveMessages: customEffectiveMessages,
+            });
 
-        // compactSession updates the session store with new compaction + context
-        // flags.  Re-read the snapshot so buildEffectiveMessages sees them.
-        const freshSession = sessionStore.getSnapshot();
-        if (freshSession) {
-            history = freshSession.messages;
-            flags = freshSession.flags || [];
-
-            // Surface the new compaction flag to the caller so it can sync its
-            // own local state (e.g. effectiveFlags in agentLoop).
-            const latest = [...flags].reverse().find(f => f.subtype === 'compaction') as CompactionFlag | undefined;
-            if (latest) {
-                newCompactionFlag = latest;
+            if (result.success && result.summary) {
+                const createdFlag: CompactionFlag = {
+                    subtype: "compaction",
+                    timestamp: new Date().toISOString(),
+                    model,
+                    messageIndex: result.messageIndex!,
+                    summary: result.summary,
+                    trigger: "system",
+                    tokens: result.tokenCount,
+                };
+                newCompactionFlag = createdFlag;
+                compactedTokens = result.tokenCount;
+                activeFlags.push(createdFlag);
             }
+        } finally {
+            isCompacting = false;
         }
     }
     
-    const effectiveMessages = buildEffectiveMessages(history, flags);
+    const effectiveMessages = buildEffectiveMessages(history, activeFlags);
 
-    return { effectiveMessages, newCompactionFlag };
+    return { effectiveMessages, newCompactionFlag, compactedTokens };
 }
 
 /**

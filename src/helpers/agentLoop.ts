@@ -3,7 +3,7 @@ import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolResult } from '../tools/registry.js';
 import { applyModeContext, type AgentMode } from '../agents/modes.js';
 import { isRetryableError } from './retryErrors.js';
-import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
+import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag, type CompactionStrategy } from './compaction.js';
 
 export type AgentEvent =
     | { type: 'chunk', message: ChatMessage }
@@ -29,6 +29,7 @@ export interface RunAgentLoopOptions {
     reasoningEffort?: ReasoningEffortLevel | undefined;
     lastUsageTokens?: number | undefined;
     contextLength?: number | undefined;
+    compactionStrategy?: CompactionStrategy | undefined;
 
     // Tool Context
     dispatchContext?: ToolContext;
@@ -96,6 +97,7 @@ export async function* runAgentLoop({
     reasoningEffort,
     lastUsageTokens,
     contextLength,
+    compactionStrategy,
     dispatchContext = {},
     requestToolConfirmation,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
@@ -109,23 +111,34 @@ export async function* runAgentLoop({
     
     let highestContextTokens = getHighestContextTokens(effectiveFlags);
 
-    const usageRatio = currentUsageTokens / resolvedContextLength;
+    let effectiveMessages: ChatMessage[] = [];
 
-    const prepResult = await prepareEffectiveMessages({
-        history: newHistory,
-        flags: effectiveFlags,
-        usageRatio,
-        provider,
-        model,
-        providerConfig
-    });
+    async function* checkAndApplyCompaction(): AsyncGenerator<AgentEvent, void, unknown> {
+        const usageRatio = currentUsageTokens / resolvedContextLength;
+        const prepResult = await prepareEffectiveMessages({
+            history: [...newHistory],
+            flags: effectiveFlags,
+            usageRatio,
+            currentTokens: currentUsageTokens,
+            provider,
+            model,
+            providerConfig,
+            strategy: compactionStrategy ?? 'cache',
+        });
 
-    // Append per-message mode context (stored, so earlier messages never change between requests).
-    let effectiveMessages = applyModeContext(prepResult.effectiveMessages);
-    if (prepResult.newCompactionFlag) {
-        effectiveFlags.push(prepResult.newCompactionFlag);
-        yield { type: 'flag', flag: prepResult.newCompactionFlag };
+        effectiveMessages = applyModeContext(prepResult.effectiveMessages);
+        if (prepResult.newCompactionFlag) {
+            effectiveFlags.push(prepResult.newCompactionFlag);
+            if (prepResult.compactedTokens != null) {
+                currentUsageTokens = prepResult.compactedTokens;
+            }
+            highestContextTokens = getHighestContextTokens(effectiveFlags) || currentUsageTokens;
+            yield { type: 'flag', flag: prepResult.newCompactionFlag };
+        }
     }
+
+    // Run compaction check before the user message is sent to the model
+    yield* checkAndApplyCompaction();
 
     while (keepLooping && !signal?.aborted) {
         const startTime = Date.now();
@@ -237,6 +250,9 @@ export async function* runAgentLoop({
 
                 for (const toolCall of toolCalls) {
                     if (signal?.aborted) break;
+
+                    // Run compaction check before every agent-tool
+                    yield* checkAndApplyCompaction();
 
                     yield { type: 'tool_start', toolName: toolCall.function.name };
                     const result = await toolRegistry.dispatch(

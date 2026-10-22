@@ -105,6 +105,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 flags: sessionSnapshot?.flags,
                 lastUsageTokens: sessionSnapshot?.lastPromptTokens,
                 contextLength: sessionSnapshot?.contextLength,
+                compactionStrategy: sessionSnapshot?.settings?.compactionStrategy,
                 tools,
                 signal: controller.signal,
                 agentMode: liveMode,
@@ -161,9 +162,22 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                     case 'flag':
                         sessionStore.updateSession((prev) => {
                             if (!prev) return prev!;
+                            const existing = prev.flags || [];
+                            const isDuplicate = existing.some(f =>
+                                (f.subtype === event.flag.subtype &&
+                                 f.messageIndex === event.flag.messageIndex &&
+                                 f.timestamp === event.flag.timestamp) ||
+                                (f.subtype === 'compaction' &&
+                                 event.flag.subtype === 'compaction' &&
+                                 f.messageIndex === event.flag.messageIndex)
+                            );
+                            if (isDuplicate) return prev;
                             return {
                                 ...prev,
-                                flags: [...(prev.flags || []), event.flag],
+                                flags: [...existing, event.flag],
+                                ...(event.flag.subtype === 'compaction' && event.flag.tokens != null
+                                    ? { lastPromptTokens: event.flag.tokens }
+                                    : {}),
                                 updatedAt: new Date().toISOString()
                             };
                         });

@@ -637,5 +637,39 @@ describe('OpenAIProvider', () => {
                 },
             });
         });
+
+        it('yields token usage including cached_tokens from prompt_tokens_details', async () => {
+            const provider = new OpenAIProvider();
+            const mockStream = (async function* () {
+                yield {
+                    choices: [{ delta: { content: 'Hello' } }]
+                };
+                yield {
+                    choices: [],
+                    usage: {
+                        prompt_tokens: 1500,
+                        completion_tokens: 200,
+                        total_tokens: 1700,
+                        prompt_tokens_details: {
+                            cached_tokens: 1024
+                        }
+                    }
+                };
+            })();
+
+            mockChatCompletionsCreate.mockResolvedValueOnce(mockStream);
+
+            const messages: ChatMessage[] = [{ role: 'user', content: 'Hi' }];
+            const chunks = await collectChunks(provider.chat({ model: 'gpt-4o', messages }));
+
+            const usageChunk = chunks.find(c => c.usage);
+            expect(usageChunk).toBeDefined();
+            expect(usageChunk?.usage).toEqual({
+                prompt_tokens: 1500,
+                completion_tokens: 200,
+                total_tokens: 1700,
+                cached_tokens: 1024,
+            });
+        });
     });
 });

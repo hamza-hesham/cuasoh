@@ -14,6 +14,7 @@ type SessionSettings = {
     autoAcceptEdits: boolean;
     /** Optional so session files written before this field existed still parse. */
     reasoningEffort?: string | undefined;
+    compactionStrategy?: "transcript" | "cache" | undefined;
 }
 
 // --- Session Flag Types ---
@@ -21,11 +22,12 @@ type SessionSettings = {
 export type CompactionFlag = {
     subtype: "compaction";
     timestamp: string;
-    model?: string;
+    model?: string | undefined;
     /** Derived from position in the JSONL file — number of messages before this flag */
     messageIndex: number;
     summary: string;
-    trigger?: "user" | "system";
+    trigger?: "user" | "system" | undefined;
+    tokens?: number | undefined;
 };
 
 export type ContextLevelFlag = {
