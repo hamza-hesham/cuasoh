@@ -92,6 +92,12 @@ export async function executeSubAgent(
                 case 'tool_start':
                     subAgentManager.update(id, { currentTool: event.toolName });
                     break;
+                case 'tool_complete':
+                case 'loading':
+                case 'thinking':
+                case 'generating':
+                    subAgentManager.update(id, { currentTool: null });
+                    break;
                 case 'retry':
                     subAgentManager.update(id, {
                         lastMessage: `Retrying (${event.attempt}/${event.maxRetries}): ${event.error.slice(0, 80)}`,

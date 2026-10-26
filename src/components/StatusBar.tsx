@@ -6,6 +6,20 @@ import Spinner from "./ui/Spinner.js";
 import { useSubAgents } from "../hooks/useSubAgents.js";
 import { useShellTasks } from "../hooks/useShellTasks.js";
 
+export function formatDuration(totalSeconds: number): string {
+    if (totalSeconds < 0 || isNaN(totalSeconds)) return '0s';
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (hours > 0) {
+        return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`;
+    }
+    if (minutes > 0) {
+        return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+    }
+    return `${seconds}s`;
+}
+
 export default function StatusBar() {
     const { isStreaming, status } = useUI();
     const exitHint = useSyncExternalStore(exitHintStore.subscribe, exitHintStore.getSnapshot, exitHintStore.getSnapshot);
@@ -65,9 +79,7 @@ export default function StatusBar() {
                     isStreaming && (
                         <>
                             <Text>
-                                {
-                                    `${Math.floor(duration / 3600)}h ${Math.floor((duration % 3600) / 60)}m ${duration % 60}s`
-                                }
+                                {formatDuration(duration)}
                             </Text>
                             <Text color={"gray"}>
                                 Press Esc to Interrupt.

@@ -46,7 +46,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         if (isStreaming || !content.trim() || isCompactingSession()) return;
 
         setIsStreaming(true);
-        setStatus('Thinking...');
+        setStatus('Loading...');
 
         const trimmedContent = content.trim();
         const sessionSnapshot = sessionStore.getSnapshot();
@@ -138,12 +138,22 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         setStreamingMessage(null);
                         onMessagesChange(event.messages);
                         break;
+                    case 'loading':
+                        setStatus('Loading...');
+                        break;
+                    case 'thinking':
+                        setStatus('Thinking...');
+                        break;
+                    case 'generating':
+                        setStatus('Generating...');
+                        break;
                     case 'tool_start':
                         setStatus(`Running: ${event.toolName}`);
                         setRunningTool({ toolName: event.toolName });
                         break;
                     case 'tool_complete':
                         setRunningTool(null);
+                        setStatus('Loading...');
                         break;
                     case 'retry':
                         setStreamingMessage(null);
@@ -198,7 +208,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         } finally {
             setStreamingMessage(null);
             setIsStreaming(false);
-            setStatus("ready");
+            setStatus("Ready");
             setRunningTool(null);
             abortControllerRef.current = null;
         }
