@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { TextInput } from '@inkjs/ui';
 import { listProviders, isProviderConfigured, getProvider, registerProvider } from '../providers/registry.js';
@@ -6,6 +6,9 @@ import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
 import { defaultBaseUrlFor, withProviderEntry } from '../helpers/providerSetup.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
+import { useListSearch } from '../hooks/useListSearch.js';
+import { SearchField } from './ui/SearchField.js';
+import { ModelSelector } from './ModelSelector.js';
 
 interface SetupWizardProps {
     existingConfig?: AppConfig | null;
@@ -13,6 +16,13 @@ interface SetupWizardProps {
 }
 
 type Step = 'provider' | 'providerName' | 'apiKey' | 'baseUrl' | 'customModels' | 'model' | 'done';
+
+type SetupModel = { name: string; displayName?: string };
+
+const setupProviderSearchTerms = (p: { name: string; displayName: string }): readonly (string | undefined)[] => [
+    p.name,
+    p.displayName,
+];
 
 export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
     const [step, setStep] = useState<Step>('provider');
@@ -22,24 +32,40 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
     const [baseUrl, setBaseUrl] = useState('');
     const [customModelsInput, setCustomModelsInput] = useState('');
     const [providers] = useState(listProviders());
-    const [models, setModels] = useState<{ name: string; displayName?: string }[]>([]);
+    const [models, setModels] = useState<SetupModel[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [providerIndex, setProviderIndex] = useState(0);
-    const [modelIndex, setModelIndex] = useState(0);
 
     const { columns: termWidth, rows: termHeight } = useTerminalSize();
 
-    useInput((_input, key) => {
+    const providerSearch = useListSearch(providers, setupProviderSearchTerms);
+    const filteredProviders = providerSearch.filteredItems;
+
+    // Keep the selection valid when the filter changes.
+    useEffect(() => {
+        setProviderIndex((prev) => Math.min(prev, Math.max(0, filteredProviders.length - 1)));
+    }, [filteredProviders.length]);
+
+    useInput((input, key) => {
+        if (step === 'model') return;
         if (step === 'provider') {
+            const outcome = providerSearch.handleSearchKey(input, key);
+            if (outcome === 'query_changed') {
+                setProviderIndex(0);
+                return;
+            }
+            if (outcome === 'handled') {
+                return;
+            }
             if (key.upArrow && providerIndex > 0) {
                 setProviderIndex(providerIndex - 1);
             }
-            if (key.downArrow && providerIndex < providers.length - 1) {
+            if (key.downArrow && providerIndex < filteredProviders.length - 1) {
                 setProviderIndex(providerIndex + 1);
             }
             if (key.return) {
-                const provider = providers[providerIndex];
+                const provider = filteredProviders[providerIndex];
                 if (!provider) return;
                 setSelectedProvider(provider.name);
                 const configured = isProviderConfigured(provider.name);
@@ -52,30 +78,6 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                 } else {
                     setStep('apiKey');
                 }
-            }
-        }
-
-        if (step === 'model') {
-            if (key.upArrow && modelIndex > 0) {
-                setModelIndex(modelIndex - 1);
-            }
-            if (key.downArrow && modelIndex < models.length - 1) {
-                setModelIndex(modelIndex + 1);
-            }
-            if (key.return) {
-                const model = models[modelIndex];
-                if (!model) return;
-                setStep('done');
-                const config = withProviderEntry(existingConfig, selectedProvider);
-                config.activeProvider = selectedProvider;
-                config.model = model.name;
-                config.providers[selectedProvider] = {
-                    ...config.providers[selectedProvider],
-                    ...(apiKey ? { apiKey } : {}),
-                    ...(baseUrl ? { baseUrl } : {}),
-                    ...(customModelsInput ? { customModels: customModelsInput } : {}),
-                };
-                onComplete(config);
             }
         }
     });
@@ -173,12 +175,27 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                 {step === 'provider' && (
                     <Box flexDirection="column">
                         <Text bold color="green">Select a provider:</Text>
-                        {providers.map((p, i) => (
-                            <Text key={p.name} color={i === providerIndex ? 'green' : 'gray'} bold={i === providerIndex}>
-                                {i === providerIndex ? '> ' : '  '}{p.displayName}
-                            </Text>
-                        ))}
-                        <Text color="gray">Use up/down arrows and Enter to select</Text>
+                        <SearchField
+                            query={providerSearch.query}
+                            isSearching={providerSearch.isSearching}
+                            placeholder="search providers"
+                            matchCount={filteredProviders.length}
+                            totalCount={providers.length}
+                        />
+                        {filteredProviders.length === 0 ? (
+                            <Text color="yellow">No providers match "{providerSearch.query}".</Text>
+                        ) : (
+                            filteredProviders.map((p, i) => (
+                                <Text key={p.name} color={i === providerIndex ? 'green' : 'gray'} bold={i === providerIndex}>
+                                    {i === providerIndex ? '> ' : '  '}{p.displayName}
+                                </Text>
+                            ))
+                        )}
+                        {filteredProviders.length > 0 ? (
+                            <Text color="gray">Use up/down arrows and Enter to select · / to search</Text>
+                        ) : (
+                            <Text color="gray">{providerSearch.query ? 'Esc to clear search' : ''}</Text>
+                        )}
                     </Box>
                 )}
 
@@ -247,35 +264,29 @@ export function SetupWizard({ existingConfig, onComplete }: SetupWizardProps) {
                 )}
 
                 {step === 'model' && !loading && (
-                    <Box flexDirection="column" paddingY={1}>
-                        <Text bold color="green">Select a model:</Text>
-                        <Box flexDirection="column" paddingY={1}>
-                            {models.length > 0 && (() => {
-                                const visibleCount = Math.max(5, termHeight - 12);
-                                const maxModelWidth = Math.max(16, termWidth - 14);
-                                const modelLabel = (m: { name: string; displayName?: string }) => {
-                                    const s = m.displayName || m.name;
-                                    return s.length > maxModelWidth ? s.slice(0, maxModelWidth - 1) + '…' : s;
-                                };
-                                let startIndex = 0;
-                                if (models.length > visibleCount) {
-                                    startIndex = modelIndex - Math.floor(visibleCount / 2);
-                                    if (startIndex < 0) startIndex = 0;
-                                    if (startIndex > models.length - visibleCount) startIndex = models.length - visibleCount;
-                                }
-                                const visibleModels = models.slice(startIndex, startIndex + visibleCount);
-                                return visibleModels.map((m, idx) => {
-                                    const actualIndex = startIndex + idx;
-                                    return (
-                                        <Text key={`${actualIndex}-${m.name}`} color={actualIndex === modelIndex ? 'green' : 'gray'} bold={actualIndex === modelIndex}>
-                                            {actualIndex === modelIndex ? '> ' : '  '}{modelLabel(m)}
-                                        </Text>
-                                    );
-                                });
-                            })()}
-                        </Box>
-                        <Text color="gray">Use up/down arrows and Enter to select ({modelIndex + 1}/{models.length})</Text>
-                    </Box>
+                    <ModelSelector
+                        models={models}
+                        terminalHeight={termHeight}
+                        terminalWidth={width - 4}
+                        title="Select a model:"
+                        borderStyle="none"
+                        paddingX={0}
+                        paddingY={1}
+                        onSelect={(model) => {
+                            setStep('done');
+                            const config = withProviderEntry(existingConfig, selectedProvider);
+                            config.activeProvider = selectedProvider;
+                            config.model = model.name;
+                            config.providers[selectedProvider] = {
+                                ...config.providers[selectedProvider],
+                                ...(apiKey ? { apiKey } : {}),
+                                ...(baseUrl ? { baseUrl } : {}),
+                                ...(customModelsInput ? { customModels: customModelsInput } : {}),
+                            };
+                            onComplete(config);
+                        }}
+                        onCancel={() => setStep('provider')}
+                    />
                 )}
 
                 {error && (

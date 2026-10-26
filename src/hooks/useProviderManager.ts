@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, type Dispatch, type SetStateAction } from 'react';
 import { loadConfig, saveConfig, type AppConfig } from '../config.js';
 import { listProviders, getProvider, registerProvider, unregisterProvider } from '../providers/registry.js';
 import type { ProviderConnectionConfig, ModelInfo, AIProvider } from '../providers/types.js';
@@ -24,7 +24,7 @@ interface UseProviderManagerOptions {
 interface UseProviderManagerReturn {
     providers: ManagedProvider[];
     selectedIndex: number;
-    setSelectedIndex: (index: number) => void;
+    setSelectedIndex: Dispatch<SetStateAction<number>>;
     editingProvider: string | null;
     setEditingProvider: (name: string | null) => void;
     testingProvider: string | null;

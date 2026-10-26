@@ -6,6 +6,7 @@ import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
 import type { ProviderConnectionConfig } from '../providers/types.js';
 import { defaultBaseUrlFor } from '../helpers/providerSetup.js';
+import { ModelSelector, type Model } from './ModelSelector.js';
 
 export interface AddProviderResult {
     providerName: string;
@@ -37,8 +38,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
     const [resolvedDisplayName, setResolvedDisplayName] = useState('');
     const [resolvedBaseUrl, setResolvedBaseUrl] = useState('');
     const [resolvedApiKey, setResolvedApiKey] = useState('');
-    const [models, setModels] = useState<{ name: string; displayName?: string }[]>([]);
-    const [modelIndex, setModelIndex] = useState(0);
+    const [models, setModels] = useState<Model[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
 
@@ -130,22 +130,9 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
     }, [customModelsInput]);
 
     useInput((_input, key) => {
+        if (step === 'done') return;
         if (key.escape) {
             onCancel();
-            return;
-        }
-        if (step === 'done' && key.return) {
-            const m = models[modelIndex];
-            if (m) finalize(m.name);
-            return;
-        }
-        if (step === 'done' && key.upArrow && modelIndex > 0) {
-            setModelIndex(modelIndex - 1);
-            return;
-        }
-        if (step === 'done' && key.downArrow && modelIndex < models.length - 1) {
-            setModelIndex(modelIndex + 1);
-            return;
         }
     });
 
@@ -230,35 +217,15 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
             )}
 
             {step === 'done' && (
-                <Box flexDirection="column" paddingY={1}>
-                    <Text bold color="green">Select a default model:</Text>
-                    <Box flexDirection="column" paddingY={1}>
-                        {(() => {
-                            const visibleCount = Math.max(5, terminalHeight - 10);
-                            const maxModelWidth = Math.max(16, terminalWidth - 16);
-                            const modelLabel = (m: { name: string; displayName?: string }) => {
-                                const s = m.displayName || m.name;
-                                return s.length > maxModelWidth ? s.slice(0, maxModelWidth - 1) + '…' : s;
-                            };
-                            let startIndex = 0;
-                            if (models.length > visibleCount) {
-                                startIndex = modelIndex - Math.floor(visibleCount / 2);
-                                if (startIndex < 0) startIndex = 0;
-                                if (startIndex > models.length - visibleCount) startIndex = models.length - visibleCount;
-                            }
-                            const visible = models.slice(startIndex, startIndex + visibleCount);
-                            return visible.map((m, idx) => {
-                                const actual = startIndex + idx;
-                                return (
-                                    <Text key={`${actual}-${m.name}`} color={actual === modelIndex ? 'green' : 'gray'} bold={actual === modelIndex}>
-                                        {actual === modelIndex ? '> ' : '  '}{modelLabel(m)}
-                                    </Text>
-                                );
-                            });
-                        })()}
-                    </Box>
-                    <Text color="gray">Up/down + Enter to pick. Esc to cancel.</Text>
-                </Box>
+                <ModelSelector
+                    models={models}
+                    terminalHeight={terminalHeight}
+                    terminalWidth={terminalWidth - 8}
+                    title="Select a default model:"
+                    borderStyle="none"
+                    onSelect={(m) => finalize(m.name)}
+                    onCancel={onCancel}
+                />
             )}
 
             {error && (

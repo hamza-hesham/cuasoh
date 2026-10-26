@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { useListSearch } from '../hooks/useListSearch.js';
+import { SearchField } from './ui/SearchField.js';
 
 export interface ProviderItem {
     name: string;
@@ -13,18 +15,35 @@ interface ProviderSelectorProps {
     onCancel: () => void;
 }
 
+const providerSearchTerms = (p: ProviderItem): readonly (string | undefined)[] => [p.name, p.displayName];
+
 export function ProviderSelector({ providers, terminalHeight, onSelect, onCancel }: ProviderSelectorProps) {
     const [providerIndex, setProviderIndex] = useState(0);
+    const search = useListSearch<ProviderItem>(providers, providerSearchTerms);
+    const filteredProviders = search.filteredItems;
 
-    useInput((_input, key) => {
+    // Keep the selection valid when the filter changes.
+    useEffect(() => {
+        setProviderIndex((prev) => Math.min(prev, Math.max(0, filteredProviders.length - 1)));
+    }, [filteredProviders.length]);
+
+    useInput((input, key) => {
+        const outcome = search.handleSearchKey(input, key);
+        if (outcome === 'query_changed') {
+            setProviderIndex(0);
+            return;
+        }
+        if (outcome === 'handled') {
+            return;
+        }
         if (key.upArrow && providerIndex > 0) {
             setProviderIndex(providerIndex - 1);
         }
-        if (key.downArrow && providerIndex < providers.length - 1) {
+        if (key.downArrow && providerIndex < filteredProviders.length - 1) {
             setProviderIndex(providerIndex + 1);
         }
         if (key.return) {
-            const provider = providers[providerIndex];
+            const provider = filteredProviders[providerIndex];
             if (provider) {
                 onSelect(provider);
             }
@@ -36,19 +55,28 @@ export function ProviderSelector({ providers, terminalHeight, onSelect, onCancel
 
     const visibleCount = Math.max(5, (terminalHeight || 24) - 10);
     let startIndex = 0;
-    if (providers.length > visibleCount) {
+    if (filteredProviders.length > visibleCount) {
         startIndex = providerIndex - Math.floor(visibleCount / 2);
         if (startIndex < 0) startIndex = 0;
-        if (startIndex > providers.length - visibleCount) startIndex = providers.length - visibleCount;
+        if (startIndex > filteredProviders.length - visibleCount) startIndex = filteredProviders.length - visibleCount;
     }
-    const visibleProviders = providers.slice(startIndex, startIndex + visibleCount);
+    const visibleProviders = filteredProviders.slice(startIndex, startIndex + visibleCount);
 
     return (
         <Box borderStyle="single" flexDirection="column" borderColor="cyan" width="100%" paddingX={1}>
             <Text bold color="green">Select a provider:</Text>
+            <SearchField
+                query={search.query}
+                isSearching={search.isSearching}
+                placeholder="search providers"
+                matchCount={filteredProviders.length}
+                totalCount={providers.length}
+            />
             <Box flexDirection="column" paddingY={1}>
                 {providers.length === 0 ? (
                     <Text color="yellow">No providers found.</Text>
+                ) : filteredProviders.length === 0 ? (
+                    <Text color="yellow">No providers match "{search.query}".</Text>
                 ) : (
                     visibleProviders.map((p, idx) => {
                         const actualIndex = startIndex + idx;
@@ -60,8 +88,10 @@ export function ProviderSelector({ providers, terminalHeight, onSelect, onCancel
                     })
                 )}
             </Box>
-            {providers.length > 0 && (
-                <Text color="gray">Use up/down arrows and Enter to select ({providerIndex + 1}/{providers.length}). Esc to cancel.</Text>
+            {filteredProviders.length > 0 ? (
+                <Text color="gray">Use up/down arrows and Enter to select ({providerIndex + 1}/{filteredProviders.length}). / to search. Esc to cancel.</Text>
+            ) : (
+                <Text color="gray">{search.query ? 'Esc to clear search · Esc to cancel' : 'Esc to cancel'}</Text>
             )}
         </Box>
     );

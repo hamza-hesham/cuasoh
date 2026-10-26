@@ -2,7 +2,10 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { AddProviderWizard } from './AddProviderWizard.js';
+import { ModelSelector } from './ModelSelector.js';
 import { useProviderManager, type ManagedProvider } from '../hooks/useProviderManager.js';
+import { useListSearch } from '../hooks/useListSearch.js';
+import { SearchField } from './ui/SearchField.js';
 import type { ModelInfo } from '../providers/types.js';
 
 interface ProviderManagerProps {
@@ -18,7 +21,6 @@ interface ProviderManagerProps {
 interface ActivationState {
     provider: ManagedProvider;
     models: ModelInfo[];
-    index: number;
     fetchFailed?: boolean;
 }
 
@@ -26,6 +28,12 @@ interface ActivationErrorState {
     provider: ManagedProvider;
     message: string;
 }
+
+const providerSearchTerms = (p: ManagedProvider): readonly (string | undefined)[] => [
+    p.displayName,
+    p.name,
+    p.config.baseUrl,
+];
 
 export function ProviderManager({
     activeProvider,
@@ -71,6 +79,12 @@ export function ProviderManager({
     const [activationLoading, setActivationLoading] = useState<string | null>(null);
     const [activationError, setActivationError] = useState<ActivationErrorState | null>(null);
 
+    const providerSearch = useListSearch<ManagedProvider>(providers, providerSearchTerms, { exitOnReturn: true });
+    const filteredProviders = providerSearch.filteredItems;
+
+    // The selection always points at an entry of the filtered list.
+    const selectedProvider = filteredProviders[selectedIndex];
+
     // Re-measure on terminal resize
     useEffect(() => {
         scrollRef.current?.remeasure();
@@ -89,11 +103,16 @@ export function ProviderManager({
         } else if (pos.top + pos.height > current + vh) {
             ref.scrollTo(pos.top + pos.height - vh);
         }
-    }, [selectedIndex, providers.length]);
+    }, [selectedIndex, filteredProviders.length]);
+
+    // Keep the selection valid when the provider filter changes.
+    useEffect(() => {
+        setSelectedIndex((prev) => Math.min(prev, Math.max(0, filteredProviders.length - 1)));
+    }, [filteredProviders.length, setSelectedIndex]);
 
     // Handle keyboard input
     useInput((input, key) => {
-        if (editingProvider || showAddProvider) return; // Sub-views handle their own input
+        if (editingProvider || showAddProvider || activation) return; // Sub-views handle their own input
         if (deleteConfirm) {
             if (input === 'y' || input === 'Y') {
                 deleteProvider(deleteConfirm);
@@ -117,25 +136,17 @@ export function ProviderManager({
             }
             return;
         }
-        if (activation) {
-            if (key.upArrow && activation.index > 0) {
-                setActivation({ ...activation, index: activation.index - 1 });
-            } else if (key.downArrow && activation.index < activation.models.length - 1) {
-                setActivation({ ...activation, index: activation.index + 1 });
-            } else if (key.return) {
-                const m = activation.models[activation.index];
-                if (m) {
-                    const name = activation.provider.name;
-                    setActivation(null);
-                    void setActiveProvider(name, m.name);
-                }
-            } else if (key.escape) {
-                setActivation(null);
-            }
-            return;
-        }
         if (activationLoading) {
             // Fetch in progress — swallow keys until the picker opens
+            return;
+        }
+        // The search field swallows its own keys so hotkeys stay inert while typing.
+        const outcome = providerSearch.handleSearchKey(input, key);
+        if (outcome === 'query_changed') {
+            setSelectedIndex(0);
+            return;
+        }
+        if (outcome === 'handled') {
             return;
         }
         if (input === 'n') {
@@ -146,27 +157,27 @@ export function ProviderManager({
         if (key.upArrow && selectedIndex > 0) {
             setSelectedIndex(selectedIndex - 1);
         }
-        if (key.downArrow && selectedIndex < providers.length - 1) {
+        if (key.downArrow && selectedIndex < filteredProviders.length - 1) {
             setSelectedIndex(selectedIndex + 1);
         }
-        if (key.return && providers[selectedIndex]) {
-            setEditingProvider(providers[selectedIndex].name);
+        if (key.return && selectedProvider) {
+            setEditingProvider(selectedProvider.name);
         }
         if (key.escape) {
             onClose();
         }
         // Hotkeys - use input for character keys
-        if (input === 't' && providers[selectedIndex]) {
-            testProvider(providers[selectedIndex].name);
+        if (input === 't' && selectedProvider) {
+            testProvider(selectedProvider.name);
         }
-        if (input === 'a' && providers[selectedIndex]) {
-            void startActivation(providers[selectedIndex]);
+        if (input === 'a' && selectedProvider) {
+            void startActivation(selectedProvider);
         }
-        if (input === 'd' && providers[selectedIndex] && !providers[selectedIndex].isBuiltIn) {
-            setDeleteConfirm(providers[selectedIndex].name);
+        if (input === 'd' && selectedProvider && !selectedProvider.isBuiltIn) {
+            setDeleteConfirm(selectedProvider.name);
         }
-        if (input === 'e' && providers[selectedIndex]) {
-            setEditingProvider(providers[selectedIndex].name);
+        if (input === 'e' && selectedProvider) {
+            setEditingProvider(selectedProvider.name);
         }
     });
 
@@ -200,7 +211,7 @@ export function ProviderManager({
                 });
                 return;
             }
-            setActivation({ provider, models, index: 0, fetchFailed: !!fetchError });
+            setActivation({ provider, models, fetchFailed: !!fetchError });
         } finally {
             setActivationLoading(null);
         }
@@ -273,37 +284,30 @@ export function ProviderManager({
 
     // Render activation model picker
     if (activation) {
-        const visibleCount = Math.max(5, termHeight - 10);
-        const maxModelWidth = Math.max(16, termWidth - 12);
-        const modelLabel = (m: ModelInfo) => {
-            const s = m.displayName || m.name;
-            return s.length > maxModelWidth ? s.slice(0, maxModelWidth - 1) + '…' : s;
-        };
-        let startIndex = 0;
-        if (activation.models.length > visibleCount) {
-            startIndex = activation.index - Math.floor(visibleCount / 2);
-            if (startIndex < 0) startIndex = 0;
-            if (startIndex > activation.models.length - visibleCount) startIndex = activation.models.length - visibleCount;
-        }
-        const visible = activation.models.slice(startIndex, startIndex + visibleCount);
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={2} paddingY={1}>
-                <Text bold color="cyan">Select a model for {activation.provider.displayName}:</Text>
-                {activation.fetchFailed && (
+            <ModelSelector
+                models={activation.models}
+                terminalHeight={termHeight}
+                terminalWidth={termWidth}
+                title={`Select a model for ${activation.provider.displayName}:`}
+                titleColor="cyan"
+                actionVerb="activate"
+                subtitle={activation.fetchFailed ? (
                     <Text color="yellow">Endpoint unreachable — showing configured models.</Text>
-                )}
-                <Box flexDirection="column" paddingY={1}>
-                    {visible.map((m, idx) => {
-                        const actual = startIndex + idx;
-                        return (
-                            <Text key={`${actual}-${m.name}`} color={actual === activation.index ? 'green' : 'gray'} bold={actual === activation.index}>
-                                {actual === activation.index ? '> ' : '  '}{modelLabel(m)}
-                            </Text>
-                        );
-                    })}
-                </Box>
-                <Text color="gray">Up/down + Enter to activate ({activation.index + 1}/{activation.models.length}). Esc to cancel.</Text>
-            </Box>
+                ) : undefined}
+                borderStyle="single"
+                borderLeft={false}
+                borderRight={false}
+                borderColor="cyan"
+                paddingX={2}
+                paddingY={1}
+                onSelect={(m) => {
+                    const name = activation.provider.name;
+                    setActivation(null);
+                    void setActiveProvider(name, m.name);
+                }}
+                onCancel={() => setActivation(null)}
+            />
         );
     }
 
@@ -346,6 +350,14 @@ export function ProviderManager({
                 </Box>
             </Box>
 
+            <SearchField
+                query={providerSearch.query}
+                isSearching={providerSearch.isSearching}
+                placeholder="search providers"
+                matchCount={filteredProviders.length}
+                totalCount={providers.length}
+            />
+
             <Box flexDirection="column" overflow="hidden" height={Math.max(5, termHeight - 12)}>
                 <ScrollView
                     ref={scrollRef}
@@ -355,8 +367,10 @@ export function ProviderManager({
                 >
                     {providers.length === 0 ? (
                         <Text color="yellow">No providers found.</Text>
+                    ) : filteredProviders.length === 0 ? (
+                        <Text color="yellow">No providers match "{providerSearch.query}".</Text>
                     ) : (
-                        providers.map((p, idx) => {
+                        filteredProviders.map((p, idx) => {
                             const isSelected = idx === selectedIndex;
                             const testing = testingProvider === p.name;
                             const editing = editingProvider === p.name;
@@ -411,13 +425,7 @@ export function ProviderManager({
             )}
 
             <Box flexDirection="row">
-                <Text color="gray">↑↓ navigate · </Text>
-                <Text bold color="green">Enter</Text><Text color="gray"> edit · </Text>
-                <Text bold color="cyan">t</Text><Text color="gray"> test · </Text>
-                <Text bold color="green">a</Text><Text color="gray"> activate · </Text>
-                <Text bold color="cyan">n</Text><Text color="gray"> add · </Text>
-                <Text bold color="red">d</Text><Text color="gray"> delete · </Text>
-                <Text bold color="red">Esc</Text><Text color="gray"> close</Text>
+                <Text color="gray" wrap="truncate-end">↑↓ navigate · <Text bold color="green">Enter</Text> edit · <Text bold color="cyan">t</Text> test · <Text bold color="green">a</Text> activate · <Text bold color="cyan">n</Text> add · <Text bold color="red">d</Text> delete · <Text bold color="green">/</Text> search · <Text bold color="red">Esc</Text> close</Text>
             </Box>
         </Box>
     );
