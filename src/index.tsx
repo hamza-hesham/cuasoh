@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import React from 'react';
-import { render, Box, Text } from 'ink';
+import { render, Box, Text, useInput } from 'ink';
 import * as fs from 'fs';
 import { loadConfig, saveConfig, validateToolOutputLimit } from './config.js';
 import { getConfigFile, migrateLayout } from './state/paths.js';
 import { SetupWizard } from './components/SetupWizard.js';
 import { App } from './components/App.js';
 import { SessionProvider } from "./state/SessionProvider.js"
-import { UIProvider } from "./state/UIProvider.js"
+import { UIProvider, exitHintStore } from "./state/UIProvider.js"
 import { OpenAIProvider } from './providers/openai.js';
 import { listProviders, registerProvider, getProvider } from './providers/registry.js';
 import { initializeModelCache, syncModelsInBackground } from './helpers/modelsSync.js';
@@ -129,6 +129,39 @@ function Root() {
     );
 }
 
+/**
+ * Two Ctrl+C presses within this window quit the app. A single Ctrl+C is
+ * swallowed (see `exitOnCtrlC: false` below) and just arms the hint, so an
+ * accidental double-tap of the terminal's interrupt key doesn't lose the
+ * session — you have to mean it.
+ */
+const DOUBLE_CTRL_C_WINDOW_MS = 1500;
+
+/**
+ * Rendered as a sibling of Root so the interceptor is mounted across every
+ * state (loading, setup wizard, chat). It renders nothing itself — the hint
+ * is pushed into the status bar, so nothing here disturbs Root's layout.
+ */
+function CtrlCExitGuard() {
+    const lastCtrlCRef = React.useRef<number>(0);
+    const timerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+    React.useEffect(() => () => clearTimeout(timerRef.current), []);
+
+    useInput((input, key) => {
+        if (!key.ctrl || (input !== 'c' && input !== '\u0003')) return;
+        if (Date.now() - lastCtrlCRef.current < DOUBLE_CTRL_C_WINDOW_MS) {
+            process.exit(0);
+        }
+        lastCtrlCRef.current = Date.now();
+        exitHintStore.set('Press Ctrl+C again to exit.');
+        clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => exitHintStore.set(null), DOUBLE_CTRL_C_WINDOW_MS);
+    });
+
+    return null;
+}
+
 const enterAltScreenCommand = '\x1b[?1049h';
 const leaveAltScreenCommand = '\x1b[?1049l';
 process.stdout.write(enterAltScreenCommand);
@@ -136,7 +169,8 @@ process.on('exit', () => {
     process.stdout.write(leaveAltScreenCommand);
 });
 
-render(<Root />, {
+render(<><CtrlCExitGuard /><Root /></>, {
     patchConsole: true,
-    kittyKeyboard: { mode: 'auto' }
+    kittyKeyboard: { mode: 'auto' },
+    exitOnCtrlC: false
 });

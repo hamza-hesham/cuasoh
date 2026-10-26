@@ -36,6 +36,29 @@ const UIContext = createContext<UIContextValue | undefined>(undefined);
 export let setGlobalStatus: (status: string) => void = () => {};
 export let setGlobalIsStreaming: (is: boolean) => void = () => {};
 
+/**
+ * Transient hint shown in the status bar, e.g. "Press Ctrl+C again to exit".
+ *
+ * Lives outside the React context because the Ctrl+C guard is rendered as a
+ * sibling of the provider tree and still needs to reach the status bar.
+ */
+type HintListener = () => void;
+let exitHint: string | null = null;
+const hintListeners = new Set<HintListener>();
+
+export const exitHintStore = {
+    getSnapshot: () => exitHint,
+    subscribe: (listener: HintListener) => {
+        hintListeners.add(listener);
+        return () => hintListeners.delete(listener);
+    },
+    set: (hint: string | null) => {
+        if (exitHint === hint) return;
+        exitHint = hint;
+        hintListeners.forEach(l => l());
+    },
+};
+
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
     const [isStreaming, setIsStreaming] = useState(false);

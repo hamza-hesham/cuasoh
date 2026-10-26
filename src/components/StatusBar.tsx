@@ -1,13 +1,14 @@
 import { Box, Text } from "ink";
-import { useUI } from "../state/UIProvider.js";
+import { useUI, exitHintStore } from "../state/UIProvider.js";
 import { useSession } from "../state/SessionProvider.js";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Spinner from "./ui/Spinner.js";
 import { useSubAgents } from "../hooks/useSubAgents.js";
 import { useShellTasks } from "../hooks/useShellTasks.js";
 
 export default function StatusBar() {
     const { isStreaming, status } = useUI();
+    const exitHint = useSyncExternalStore(exitHintStore.subscribe, exitHintStore.getSnapshot, exitHintStore.getSnapshot);
     const agents = useSubAgents();
     const shellTasks = useShellTasks();
     const { session } = useSession();
@@ -45,7 +46,7 @@ export default function StatusBar() {
     const spinnerColor = isRetry ? 'yellow' : isTool ? 'cyan' : 'green';
     const spinnerInterval = isTool ? 120 : 150;
 
-    const displayStatus = isReady ? 'Ready' : status;
+    const displayStatus = exitHint ?? (isReady ? 'Ready' : status);
 
     return (
         <Box width="100%" flexDirection="row" justifyContent="space-between" flexShrink={0}>
@@ -59,7 +60,7 @@ export default function StatusBar() {
                 ) : (
                     <Text color="green" bold>●</Text>
                 )}
-                <Text color={isAborted ? "yellow" : "gray"}>{displayStatus}</Text>
+                <Text color={exitHint ? "yellow" : isAborted ? "yellow" : "gray"}>{displayStatus}</Text>
                 {
                     isStreaming && (
                         <>
