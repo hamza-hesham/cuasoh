@@ -6,7 +6,7 @@ import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
 import { runAgentLoop } from '../helpers/agentLoop.js';
 import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../agents/modes.js';
-import { isCompactingSession } from '../helpers/compaction.js';
+import { buildEffectiveMessages, isCompactingSession } from '../helpers/compaction.js';
 import { generateSessionTitle, shouldGenerateTitle } from '../agents/titleAgent.js';
 import { getSessionPath, loadSession, saveSession } from '../state/sessions.js';
 
@@ -86,10 +86,12 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
         // Read the mode live (not from the render closure) so a Tab press is always reflected.
         const liveMode: AgentMode = sessionSnapshot?.agentMode ?? agentMode ?? DEFAULT_AGENT_MODE;
+        // Decide against what the model will actually see, so instructions lost to compaction are re-sent.
+        const visibleHistory = buildEffectiveMessages(messages, sessionSnapshot?.flags ?? []);
         const userMessage: ChatMessage = {
             role: 'user',
             content: trimmedContent,
-            metadata: { time: new Date().toISOString(), modeContext: buildModeContext(liveMode, messages) }
+            metadata: { time: new Date().toISOString(), modeContext: buildModeContext(liveMode, visibleHistory) }
         };
         const newHistory = [...messages, userMessage];
         onMessagesChange([...newHistory]);
