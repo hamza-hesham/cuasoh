@@ -1,14 +1,16 @@
 import * as fs from "fs/promises";
-import { defineTool } from "../define.js";
+import { defineTool, composeGuards, requireField } from "../define.js";
+import { pathReadGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export async function readFile(filePath: string, startLine?: number, endLine?: number): Promise<ToolResult> {
+    const normalizedPath = resolveSessionPath(filePath);
     let content;
     try {
-        content = await fs.readFile(filePath, "utf-8");
+        content = await fs.readFile(normalizedPath, "utf-8");
     } catch (error: any) {
-        if (error.code === "ENOENT") return { content: `Error: File not found: ${filePath}`, status: "error" };
-        if (error.code === "EACCES") return { content: `Error: Permission denied: ${filePath}`, status: "error" };
+        if (error.code === "ENOENT") return { content: `Error: File not found: ${normalizedPath}`, status: "error" };
+        if (error.code === "EACCES") return { content: `Error: Permission denied: ${normalizedPath}`, status: "error" };
         return { content: `Error reading file: ${error}`, status: "error" };
     }
     const lines = content.split("\n");
@@ -64,6 +66,7 @@ Use the total line count in the header to plan subsequent range reads.`,
         required: ["filePath"],
     },
     tags: ["file", "read"],
+    guard: composeGuards(requireField("filePath"), pathReadGuard),
     output: {
         maxChars: 60_000,
         strategy: 'head',

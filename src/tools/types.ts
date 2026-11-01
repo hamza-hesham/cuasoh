@@ -1,4 +1,5 @@
 import type { ToolPreview } from "./utils/getToolPreview.js";
+import type { ChatMessage } from "../providers/types.js";
 
 
 export interface ToolDefinition {
@@ -34,6 +35,8 @@ export interface ToolContext {
     signal?: AbortSignal | undefined;
     /** Resolved session ID — used for spill-file directory. */
     sessionId?: string | undefined;
+    /** Conversation history for the calling agent (main or subagent). */
+    messages?: ChatMessage[] | undefined;
 }
 
 
@@ -46,7 +49,18 @@ export interface ToolContext {
  */
 export type GuardVerdict =
     | { action: "allow" }
-    | { action: "confirm"; reason: string }
+    | {
+          action: "confirm";
+          reason: string;
+          /** When true, requires user confirmation even when Auto Mode (autoAcceptEdits) is enabled. */
+          forceConfirm?: boolean | undefined;
+          /** Alias for forceConfirm: when true, requires user confirmation even in Auto Mode. */
+          force?: boolean | undefined;
+          /** Optional directory path outside allowedDirs that can be added to allowedDirs on approval. */
+          targetDir?: string | undefined;
+          /** Optional risk category from the shell classifier. */
+          category?: string | undefined;
+      }
     | { action: "deny"; reason: string };
 
 
@@ -141,6 +155,7 @@ export type ConfirmationCallback = (
     toolName: string,
     args: Record<string, any>,
     preview: ToolPreview,
+    verdict?: Extract<GuardVerdict, { action: "confirm" }>,
 ) => Promise<boolean>;
 
 

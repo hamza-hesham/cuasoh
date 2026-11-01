@@ -10,11 +10,13 @@ import { getSessionDir, getSessionsDir, getSessionsIndexFile, getProjectsDir } f
 
 export { getSessionDir };
 
-type SessionSettings = {
+export type SessionSettings = {
     autoAcceptEdits: boolean;
     /** Optional so session files written before this field existed still parse. */
     reasoningEffort?: string | undefined;
     compactionStrategy?: "transcript" | "cache" | undefined;
+    /** Additional directories the agent is allowed to access and edit in this session. */
+    allowedDirs?: string[] | undefined;
 }
 
 // --- Session Flag Types ---

@@ -1,10 +1,12 @@
 import * as fs from "fs/promises";
-import { defineTool } from "../define.js";
+import { defineTool, composeGuards, requireField } from "../define.js";
+import { pathReadGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export async function listDirectory(dirPath: string): Promise<ToolResult> {
+    const normalizedPath = resolveSessionPath(dirPath);
     try {
-        const entries = await fs.readdir(dirPath, { withFileTypes: true });
+        const entries = await fs.readdir(normalizedPath, { withFileTypes: true });
         if (entries.length === 0) {
             return {
                 content: "Directory is empty",
@@ -22,9 +24,9 @@ export async function listDirectory(dirPath: string): Promise<ToolResult> {
         };
     } catch (error: any) {
         const message = error.code === "ENOENT"
-            ? `Error: Directory not found: ${dirPath}`
+            ? `Error: Directory not found: ${normalizedPath}`
             : error.code === "EACCES"
-            ? `Error: Permission denied: ${dirPath}`
+            ? `Error: Permission denied: ${normalizedPath}`
             : `Error listing directory: ${error}`;
         return {
             content: message,
@@ -47,6 +49,7 @@ export const listDirectoryTool: ToolSpec = defineTool({
         required: ["dirPath"]
     },
     tags: ["file", "read"],
+    guard: composeGuards(requireField("dirPath"), pathReadGuard),
     output: {
         maxChars: 15_000,
         strategy: 'head',

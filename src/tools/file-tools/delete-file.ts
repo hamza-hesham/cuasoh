@@ -1,23 +1,24 @@
 import * as fs from "fs/promises";
 import { defineTool, composeGuards, requireField } from "../define.js";
-import { pathSafetyGuard } from "../guards/path-safety.js";
+import { pathSafetyGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export async function deleteFile(filePath: string): Promise<ToolResult> {
+    const normalizedPath = resolveSessionPath(filePath);
     try {
-        await fs.unlink(filePath);
+        await fs.unlink(normalizedPath);
         return {
-            content: `Successfully deleted file: ${filePath}`,
+            content: `Successfully deleted file: ${normalizedPath}`,
             status: "success",
             metadata: {
-                filesModified: [filePath],
+                filesModified: [normalizedPath],
             },
         };
     } catch (error: any) {
         const message = error.code === "ENOENT"
-            ? `Error: File not found: ${filePath}`
+            ? `Error: File not found: ${normalizedPath}`
             : error.code === "EACCES"
-            ? `Error: Permission denied: ${filePath}`
+            ? `Error: Permission denied: ${normalizedPath}`
             : `Error deleting file: ${error}`;
         return {
             content: message,

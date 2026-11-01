@@ -1,11 +1,18 @@
 import * as fs from "fs/promises";
-import path from "path";
 import { defineTool, composeGuards, requireField } from "../define.js";
-import { pathSafetyGuard } from "../guards/path-safety.js";
+import { pathSafetyGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export async function writeFile(filePath: string, content: string): Promise<ToolResult> {
-    const normalizedPath = path.resolve(filePath);
+    const normalizedPath = resolveSessionPath(filePath);
+
+    let alreadyExists = false;
+    try {
+        await fs.access(normalizedPath);
+        alreadyExists = true;
+    } catch {
+        alreadyExists = false;
+    }
 
     try {
         await fs.writeFile(normalizedPath, content, "utf-8");
@@ -14,6 +21,7 @@ export async function writeFile(filePath: string, content: string): Promise<Tool
             status: "success",
             metadata: {
                 filesModified: [normalizedPath],
+                created: !alreadyExists,
             },
         };
     } catch (error: any) {

@@ -1,18 +1,31 @@
 import * as fs from "fs/promises";
 import { defineTool, composeGuards, requireField } from "../define.js";
-import { pathSafetyGuard } from "../guards/path-safety.js";
+import { pathSafetyGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export async function createDirectory(dirPath: string): Promise<ToolResult> {
+    const normalizedPath = resolveSessionPath(dirPath);
+    let alreadyExists = false;
     try {
-        await fs.mkdir(dirPath, { recursive: true });
+        await fs.access(normalizedPath);
+        alreadyExists = true;
+    } catch {
+        alreadyExists = false;
+    }
+
+    try {
+        await fs.mkdir(normalizedPath, { recursive: true });
         return {
-            content: `Successfully created directory: ${dirPath}`,
+            content: `Successfully created directory: ${normalizedPath}`,
             status: "success",
+            metadata: {
+                filesModified: [normalizedPath],
+                created: !alreadyExists,
+            },
         };
     } catch (error: any) {
         const message = error.code === "EACCES"
-            ? `Error: Permission denied: ${dirPath}`
+            ? `Error: Permission denied: ${normalizedPath}`
             : `Error creating directory: ${error}`;
         return {
             content: message,

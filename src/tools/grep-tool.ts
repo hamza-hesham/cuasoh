@@ -1,4 +1,5 @@
-import { defineTool } from "./define.js";
+import { defineTool, composeGuards, requireField } from "./define.js";
+import { pathReadGuard, resolveSessionPath } from "./guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "./types.js";
 import fs from 'node:fs/promises';
 import { type Dirent } from 'node:fs';
@@ -126,9 +127,7 @@ export async function grep(
     }
 
     const searchRoot = getSearchRoot();
-    const target = path.isAbsolute(directory)
-        ? directory
-        : path.join(searchRoot, directory);
+    const target = resolveSessionPath(directory || '.', searchRoot);
 
     // Build regex – guard against malformed patterns
     let regex: RegExp;
@@ -197,6 +196,7 @@ export const grepTool: ToolSpec = defineTool({
         required: ['pattern']
     },
     tags: ["search", "read"],
+    guard: composeGuards(requireField("pattern"), pathReadGuard),
     output: {
         maxChars: 30_000,
         strategy: 'head',

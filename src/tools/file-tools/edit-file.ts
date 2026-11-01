@@ -1,7 +1,6 @@
 import * as fs from "fs/promises";
-import path from "path";
 import { defineTool, composeGuards, requireField } from "../define.js";
-import { pathSafetyGuard } from "../guards/path-safety.js";
+import { pathSafetyGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export type Diff = {
@@ -113,7 +112,7 @@ export async function editFile(filePath: string, diff: Diff[]): Promise<string> 
         }
     }
 
-    const normalizedPath = path.resolve(filePath);
+    const normalizedPath = resolveSessionPath(filePath);
 
     try {
         const currentContent = await fs.readFile(normalizedPath, "utf-8");
@@ -249,7 +248,7 @@ export const editFileTool: ToolSpec = defineTool({
         return {
             content: res,
             status: isError ? "error" : "success",
-            ...(isError ? {} : { metadata: { filesModified: [path.resolve(args.filePath)] } }),
+            ...(isError ? {} : { metadata: { filesModified: [resolveSessionPath(args.filePath)] } }),
         };
     }
 });
