@@ -1,6 +1,17 @@
 import * as fs from "fs/promises";
 import { getCoreDir, getConfigFile } from "./state/paths.js";
 
+export interface SystemOneConfig {
+    /** Model identifier, e.g. "typesafe/jev-1.13" or "clef-flash" */
+    model?: string;
+    /** Endpoint URL, defaults to "https://openrouter.ai/api/v1/systemone" */
+    baseUrl?: string;
+    /** Optional dedicated API key; falls back to OpenRouter/active provider key or env vars */
+    apiKey?: string;
+    /** Probability threshold (0..1) above which `is_risky` rejects the command (default: 0.5) */
+    threshold?: number;
+}
+
 export interface AppConfig {
     activeProvider: string;
     model: string;
@@ -16,6 +27,8 @@ export interface AppConfig {
         newChatAfterPlanning?: boolean;
         /** Global output limit. Positive integer, clamped to [1000, 500_000]. */
         toolOutputLimit?: number;
+        /** Optional System One decision model configuration for fast classification */
+        systemOne?: SystemOneConfig;
         [key: string]: any;
     };
 }
