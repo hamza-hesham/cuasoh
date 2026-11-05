@@ -65,14 +65,6 @@ export function App({ initialConfig }: AppProps) {
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
-    const [pastedTexts, setPastedTexts] = useState<{ id: number; token: string; content: string }[]>([]);
-    const lastPasteTimeRef = useRef<number>(0);
-    const lastPasteTokenIdRef = useRef<number>(0);
-    const latestValueRef = useRef<string>(value);
-
-    useEffect(() => {
-        latestValueRef.current = value;
-    }, [value]);
 
     const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, activeView } = useUI();
     const terminalFocused = useTerminalFocus();
@@ -145,14 +137,8 @@ export function App({ initialConfig }: AppProps) {
         if (showCommand) return;
         setShowCommand(false);
 
-        let finalValue = submittedValue;
-        for (const pt of pastedTexts) {
-            finalValue = finalValue.replace(pt.token, pt.content);
-        }
-
-        const trimmed = finalValue.trim();
+        const trimmed = submittedValue.trim();
         setValue('');
-        setPastedTexts([]);
 
         if (trimmed.startsWith('/')) {
             if (trimmed === '/model') {
@@ -223,7 +209,7 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand, pastedTexts, resolvedModel.supportedEfforts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand, resolvedModel.supportedEfforts]);
 
     const onCommandSelect = useCallback((value: string) => {
         setValue(value);
@@ -231,70 +217,9 @@ export function App({ initialConfig }: AppProps) {
     }, []);
 
     const onInputChange = useCallback((newValue: string) => {
-        const oldValue = latestValueRef.current;
-        const oldLength = oldValue.length;
-        const newLength = newValue.length;
-
-        if (newLength > oldLength) {
-            // Insertion
-            const insertedLength = newLength - oldLength;
-            let start = 0;
-            while (start < oldLength && oldValue[start] === newValue[start]) start++;
-            const insertedText = newValue.slice(start, start + insertedLength);
-
-            const isPaste = insertedText.length > 15 || (insertedText.length > 1 && (insertedText.includes('\n') || insertedText.includes('\r')));
-            const isContinuation = Date.now() - lastPasteTimeRef.current < 200 && lastPasteTokenIdRef.current !== 0;
-
-            if (isPaste || isContinuation) {
-                if (isContinuation) {
-                    const activeTokenId = lastPasteTokenIdRef.current;
-                    setPastedTexts(prev => prev.map(pt => pt.id === activeTokenId ? { ...pt, content: pt.content + insertedText } : pt));
-                    lastPasteTimeRef.current = Date.now();
-                    setValue(latestValueRef.current); // Use the synchronous latest value so the token doesn't disappear!
-                    return;
-                }
-
-                // New paste
-                const tokenId = lastPasteTokenIdRef.current + 1;
-                const token = `[Pasted Text #${tokenId}]`;
-                setPastedTexts(prev => [...prev, { id: tokenId, token, content: insertedText }]);
-                const correctedValue = latestValueRef.current.slice(0, start) + token + latestValueRef.current.slice(start);
-
-                lastPasteTimeRef.current = Date.now();
-                lastPasteTokenIdRef.current = tokenId;
-                latestValueRef.current = correctedValue;
-
-                setValue(correctedValue);
-                setShowCommand(correctedValue.startsWith('/'));
-                return;
-            }
-        } else if (newLength < oldLength) {
-            // Deletion
-            let start = 0;
-            while (start < newLength && oldValue[start] === newValue[start]) start++;
-            const deletionEnd = start + oldLength - newLength;
-
-            for (const pt of pastedTexts) {
-                const tokenStart = latestValueRef.current.indexOf(pt.token);
-                if (tokenStart !== -1) {
-                    const tokenEnd = tokenStart + pt.token.length;
-                    if (start < tokenEnd && deletionEnd > tokenStart) {
-                        // Deletion overlaps with this token, remove the token entirely
-                        setPastedTexts(prev => prev.filter(p => p.id !== pt.id));
-                        const correctedValue = latestValueRef.current.slice(0, tokenStart) + latestValueRef.current.slice(tokenEnd);
-                        latestValueRef.current = correctedValue;
-                        setValue(correctedValue);
-                        setShowCommand(correctedValue.startsWith('/'));
-                        return;
-                    }
-                }
-            }
-        }
-
-        latestValueRef.current = newValue;
         setValue(newValue);
         setShowCommand(newValue.startsWith('/'));
-    }, [pastedTexts]);
+    }, []);
 
 
     const handleCycleEffort = useCallback(() => {

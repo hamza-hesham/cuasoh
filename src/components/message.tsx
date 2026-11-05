@@ -307,13 +307,14 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
 export const UserMessage = React.memo(
     function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
         const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
+        const displayContent = React.useMemo(() => (content || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n'), [content]);
         return (
             <Box flexDirection="column" marginBottom={1}>
                 <Box flexDirection="row" gap={1}>
                     <Text color="blue" bold>You:</Text>
                     {timeString && <Text color="blackBright">{timeString}</Text>}
                 </Box>
-                <Text wrap="wrap">{content}</Text>
+                <Text wrap="wrap">{displayContent}</Text>
             </Box>
         );
     },
