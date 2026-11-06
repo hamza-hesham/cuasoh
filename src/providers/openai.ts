@@ -204,7 +204,14 @@ export class OpenAIProvider implements AIProvider {
     private createClient(config?: ProviderConnectionConfig): OpenAI {
         const apiKey = config?.apiKey || process.env.OPENAI_API_KEY || "";
         const baseUrl = config?.baseUrl || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
-        return new OpenAI({ apiKey, baseURL: baseUrl });
+        const defaultHeaders = config?.defaultHeaders && Object.keys(config.defaultHeaders).length > 0
+            ? config.defaultHeaders
+            : undefined;
+        return new OpenAI({
+            apiKey,
+            baseURL: baseUrl,
+            ...(defaultHeaders ? { defaultHeaders } : {}),
+        });
     }
 
     async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {

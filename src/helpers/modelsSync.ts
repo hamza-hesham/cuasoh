@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { getCacheDir } from '../state/paths.js';
 import { updateDynamicModelCatalog, getDynamicModelCatalogSize } from './models.js';
+import { updateDynamicProviderRegistry } from './providerRegistry.js';
 
 export const CACHE_DIR = getCacheDir();
 export const CACHE_FILE = path.join(CACHE_DIR, 'models-dev.json');
@@ -23,6 +24,7 @@ export async function initializeModelCache(customCacheFile = CACHE_FILE): Promis
         const raw = await fs.readFile(customCacheFile, 'utf-8');
         const parsed = JSON.parse(raw);
         updateDynamicModelCatalog(parsed);
+        updateDynamicProviderRegistry(parsed);
         return true;
     } catch {
         // Cache miss: static bundled constants will be used seamlessly
@@ -95,6 +97,7 @@ export async function syncModelsInBackground(options?: {
 
             // Hot-update in-memory registry
             updateDynamicModelCatalog(data);
+            updateDynamicProviderRegistry(data);
             return { status: 'updated', modelCount: getDynamicModelCatalogSize() };
         }
 

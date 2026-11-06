@@ -12,6 +12,8 @@ export interface ModelSelectorProps {
     models: Model[];
     terminalHeight?: number;
     terminalWidth?: number;
+    maxVisibleCount?: number;
+    listPaddingY?: number;
     onSelect: (model: Model) => void;
     onCancel?: () => void;
     title?: string;
@@ -34,6 +36,8 @@ export function ModelSelector({
     models,
     terminalHeight,
     terminalWidth,
+    maxVisibleCount,
+    listPaddingY,
     onSelect,
     onCancel,
     title = 'Select a model:',
@@ -85,7 +89,10 @@ export function ModelSelector({
     });
 
     // StatusBar takes ~3 lines, ModelSelector padding/border takes ~6 lines.
-    const visibleCount = Math.max(5, (terminalHeight || 24) - 10);
+    const calculatedVisible = Math.max(5, (terminalHeight || 24) - 10);
+    const visibleCount = maxVisibleCount !== undefined
+        ? Math.max(3, maxVisibleCount)
+        : calculatedVisible;
     let startIndex = 0;
     if (filteredModels.length > visibleCount) {
         startIndex = modelIndex - Math.floor(visibleCount / 2);
@@ -121,7 +128,7 @@ export function ModelSelector({
                 matchCount={filteredModels.length}
                 totalCount={models.length}
             />
-            <Box flexDirection="column" paddingY={1}>
+            <Box flexDirection="column" paddingY={listPaddingY !== undefined ? listPaddingY : 1}>
                 {models.length === 0 ? (
                     <Text color="yellow">No models found.</Text>
                 ) : filteredModels.length === 0 ? (

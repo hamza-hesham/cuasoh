@@ -200,6 +200,13 @@ export function ProviderManager({
                     .filter(Boolean)
                     .map(name => ({ name }));
             }
+            if (models.length === 0) {
+                const { getRegistryProviderModels } = await import('../helpers/providerRegistry.js');
+                const regModels = getRegistryProviderModels(provider.name);
+                if (regModels.length > 0) {
+                    models = regModels.map(name => ({ name }));
+                }
+            }
             // Duplicate ids break React keys and make rows vanish
             const seen = new Set<string>();
             models = models.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));

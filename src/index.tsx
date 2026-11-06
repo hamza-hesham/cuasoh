@@ -102,8 +102,10 @@ function Root() {
         );
     }
 
-    if (!config || !isConfiguredSync()) {
-        return <SetupWizard existingConfig={config} onComplete={handleSetupComplete} />;
+    const forceSetup = process.argv.includes('--setup') || process.argv.includes('--wizard');
+
+    if (!config || !isConfiguredSync() || forceSetup) {
+        return <SetupWizard existingConfig={config} onComplete={handleSetupComplete} onCancel={() => process.exit(0)} />;
     }
 
     const getSessionIdFromArgs = () => {

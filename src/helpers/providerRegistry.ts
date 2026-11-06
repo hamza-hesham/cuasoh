@@ -1,0 +1,233 @@
+import * as path from 'path';
+import * as fsSync from 'fs';
+import { getCacheDir } from '../state/paths.js';
+
+export interface RegistryProviderInfo {
+    id: string;
+    name: string;
+    baseUrl?: string;
+    envVars: string[];
+    docUrl?: string;
+    isOpenAICompatible: boolean;
+    models: string[];
+    npm?: string;
+    description?: string;
+}
+
+/**
+ * Standard fallback base URLs for notable providers whose NPM sdk entries
+ * do not declare an explicit 'api' parameter in models.dev.
+ */
+export const KNOWN_PROVIDER_BASE_URLS: Record<string, string> = {
+    'openai': 'https://api.openai.com/v1',
+    'openrouter': 'https://openrouter.ai/api/v1',
+    'groq': 'https://api.groq.com/openai/v1',
+    'deepseek': 'https://api.deepseek.com/v1',
+    'mistral': 'https://api.mistral.ai/v1',
+    'xai': 'https://api.x.ai/v1',
+    'togetherai': 'https://api.together.xyz/v1',
+    'together': 'https://api.together.xyz/v1',
+    'cerebras': 'https://api.cerebras.ai/v1',
+    'perplexity': 'https://api.perplexity.ai',
+    'cohere': 'https://api.cohere.com/v2',
+    'fireworks': 'https://api.fireworks.ai/inference/v1',
+    'fireworks-ai': 'https://api.fireworks.ai/inference/v1',
+    'deepinfra': 'https://api.deepinfra.com/v1/openai',
+    'sambanova': 'https://api.sambanova.ai/v1',
+    'ollama': 'http://localhost:11434',
+};
+
+export const KNOWN_PROVIDER_DESCRIPTIONS: Record<string, string> = {
+    'openai': 'GPT-4o, o3-mini, o1',
+    'anthropic': 'Claude 3.7 / 3.5 Sonnet',
+    'gemini': 'Gemini 2.5 Pro & Flash',
+    'ollama': 'Local models (Llama 3, DeepSeek, Qwen)',
+    'openrouter': 'Access 100+ models via unified API',
+    'groq': 'Fast Llama 3 & DeepSeek inference',
+    'deepseek': 'DeepSeek-V3 and DeepSeek-R1',
+    'xai': 'Grok 3, Grok 2, and vision models',
+    'mistral': 'Mistral Large, Codestral, Pixtral',
+    'togetherai': 'Fast open-source model inference',
+    'cerebras': 'Ultra-fast Llama inference on CS-3',
+    'fireworks-ai': 'Fast inference for open-weights & reasoning models',
+    'perplexity': 'Sonar online search & reasoning models',
+    'cohere': 'Command R+ and Command R',
+    'sambanova': 'Samba-1 and fast Llama inference',
+    'deepinfra': 'Cost-effective open-weights inference',
+};
+
+const PROVIDER_ALIASES: Record<string, string> = {
+    'together': 'togetherai',
+    'fireworks': 'fireworks-ai',
+    'grok': 'xai',
+};
+
+let DYNAMIC_PROVIDER_REGISTRY: Map<string, RegistryProviderInfo> = new Map();
+let REGISTRY_LOADED = false;
+
+function cleanModelSample(modelId: string): string {
+    const parts = modelId.split('/');
+    return parts[parts.length - 1] ?? modelId;
+}
+
+function generateDescription(id: string, p: { name?: string; doc?: string; models?: Record<string, any> }): string {
+    const idLower = id.toLowerCase();
+    if (KNOWN_PROVIDER_DESCRIPTIONS[idLower]) {
+        return KNOWN_PROVIDER_DESCRIPTIONS[idLower];
+    }
+    const modelKeys = p.models ? Object.keys(p.models) : [];
+    if (modelKeys.length > 0) {
+        const samples = modelKeys.slice(0, 2).map(cleanModelSample).join(', ');
+        return `${modelKeys.length} models (e.g. ${samples})`;
+    }
+    if (p.doc) {
+        return p.doc;
+    }
+    return 'Public LLM provider';
+}
+
+/**
+ * Parses and indexes a models.dev JSON payload into the in-memory provider registry.
+ */
+export function updateDynamicProviderRegistry(apiJson: Record<string, any>): void {
+    if (!apiJson || typeof apiJson !== 'object') return;
+    const nextRegistry = new Map<string, RegistryProviderInfo>();
+
+    for (const [providerKey, providerData] of Object.entries(apiJson)) {
+        if (!providerData || typeof providerData !== 'object') continue;
+
+        const id = (providerData.id || providerKey).trim();
+        const idLower = id.toLowerCase();
+        const name = (providerData.name || id).trim();
+        const explicitApi = providerData.api?.trim();
+        const baseUrl = explicitApi || KNOWN_PROVIDER_BASE_URLS[idLower] || undefined;
+        const envVars = Array.isArray(providerData.env)
+            ? providerData.env.filter(Boolean)
+            : (typeof providerData.env === 'string' && providerData.env ? [providerData.env] : []);
+        const docUrl = providerData.doc || undefined;
+        const npm = providerData.npm || undefined;
+        const isOpenAICompatible = npm === '@ai-sdk/openai-compatible'
+            || !npm
+            || npm.includes('openai')
+            || !!KNOWN_PROVIDER_BASE_URLS[idLower];
+        const models = providerData.models && typeof providerData.models === 'object'
+            ? Object.keys(providerData.models)
+            : [];
+        const description = generateDescription(id, providerData);
+
+        const info: RegistryProviderInfo = {
+            id,
+            name,
+            baseUrl,
+            envVars,
+            docUrl,
+            isOpenAICompatible,
+            models,
+            npm,
+            description,
+        };
+
+        nextRegistry.set(idLower, info);
+        // Also map under canonical providerKey if different
+        if (providerKey.toLowerCase() !== idLower) {
+            nextRegistry.set(providerKey.toLowerCase(), info);
+        }
+    }
+
+    DYNAMIC_PROVIDER_REGISTRY = nextRegistry;
+    REGISTRY_LOADED = true;
+}
+
+/**
+ * Lazy synchronous initialization: loads ~/.lite-code/core/cache/models-dev.json
+ * if present on disk, ensuring instant provider availability.
+ */
+export function ensureRegistryLoaded(): void {
+    if (REGISTRY_LOADED && DYNAMIC_PROVIDER_REGISTRY.size > 0) return;
+    try {
+        const cacheFile = path.join(getCacheDir(), 'models-dev.json');
+        if (fsSync.existsSync(cacheFile)) {
+            const raw = fsSync.readFileSync(cacheFile, 'utf-8');
+            const parsed = JSON.parse(raw);
+            updateDynamicProviderRegistry(parsed);
+        }
+    } catch {
+        // Fall back gracefully if disk cache missing or invalid
+    } finally {
+        REGISTRY_LOADED = true;
+    }
+}
+
+/**
+ * Retrieves a provider from the dynamic registry by its identifier.
+ */
+export function getRegistryProvider(id: string): RegistryProviderInfo | undefined {
+    if (!id) return undefined;
+    ensureRegistryLoaded();
+    const norm = id.toLowerCase().trim();
+    const alias = PROVIDER_ALIASES[norm];
+    if (alias) {
+        return DYNAMIC_PROVIDER_REGISTRY.get(alias);
+    }
+    return DYNAMIC_PROVIDER_REGISTRY.get(norm);
+}
+
+/**
+ * Returns a deduplicated array of all registered providers.
+ */
+export function listRegistryProviders(): RegistryProviderInfo[] {
+    ensureRegistryLoaded();
+    const seen = new Set<string>();
+    const result: RegistryProviderInfo[] = [];
+    for (const info of DYNAMIC_PROVIDER_REGISTRY.values()) {
+        const key = info.id.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            result.push(info);
+        }
+    }
+    return result;
+}
+
+/**
+ * Returns model names associated with a provider in the registry.
+ */
+export function getRegistryProviderModels(providerId: string): string[] {
+    const info = getRegistryProvider(providerId);
+    return info?.models ?? [];
+}
+
+/**
+ * Resolves the default base URL for a provider from registry or fallback table.
+ */
+export function resolveProviderBaseUrl(providerId: string): string | undefined {
+    const info = getRegistryProvider(providerId);
+    if (info?.baseUrl) return info.baseUrl;
+    const norm = providerId.toLowerCase().trim();
+    const alias = PROVIDER_ALIASES[norm];
+    return KNOWN_PROVIDER_BASE_URLS[norm] || (alias ? KNOWN_PROVIDER_BASE_URLS[alias] : undefined);
+}
+
+/**
+ * Resolves the expected environment variable names for a provider.
+ */
+export function resolveProviderEnvVars(providerId: string): string[] {
+    const info = getRegistryProvider(providerId);
+    return info?.envVars ?? [];
+}
+
+/**
+ * Clears in-memory registry (useful for unit tests).
+ */
+export function clearDynamicProviderRegistry(): void {
+    DYNAMIC_PROVIDER_REGISTRY.clear();
+    REGISTRY_LOADED = false;
+}
+
+/**
+ * Returns the number of indexed providers in memory.
+ */
+export function getDynamicProviderRegistrySize(): number {
+    ensureRegistryLoaded();
+    return new Set(Array.from(DYNAMIC_PROVIDER_REGISTRY.values()).map(p => p.id.toLowerCase())).size;
+}

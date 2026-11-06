@@ -80,6 +80,7 @@ function mergeConfig(base: ProviderConnectionConfig | undefined, override: Provi
     if (override.apiKey !== undefined) result.apiKey = override.apiKey;
     if (override.baseUrl !== undefined) result.baseUrl = override.baseUrl;
     if (override.customModels !== undefined) result.customModels = override.customModels;
+    if (override.defaultHeaders !== undefined) result.defaultHeaders = override.defaultHeaders;
     return result;
 }
 
@@ -88,6 +89,7 @@ function createConfigFromPartial(partial: Partial<ProviderConnectionConfig>): Pr
     if (partial.apiKey !== undefined) result.apiKey = partial.apiKey;
     if (partial.baseUrl !== undefined) result.baseUrl = partial.baseUrl;
     if (partial.customModels !== undefined) result.customModels = partial.customModels;
+    if (partial.defaultHeaders !== undefined) result.defaultHeaders = partial.defaultHeaders;
     return result;
 }
 

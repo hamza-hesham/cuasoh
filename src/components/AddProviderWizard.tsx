@@ -1,12 +1,21 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { TextInput } from '@inkjs/ui';
 import { listProviders } from '../providers/registry.js';
 import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
 import type { ProviderConnectionConfig } from '../providers/types.js';
-import { defaultBaseUrlFor } from '../helpers/providerSetup.js';
+import {
+    defaultBaseUrlFor,
+    detectEnvForProvider,
+    maskKey,
+    getAvailablePresets,
+    type ProviderPreset,
+} from '../helpers/providerSetup.js';
+import { getRegistryProvider, getRegistryProviderModels } from '../helpers/providerRegistry.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
+import { useListSearch } from '../hooks/useListSearch.js';
+import { SearchField } from './ui/SearchField.js';
 
 export interface AddProviderResult {
     providerName: string;
@@ -24,12 +33,21 @@ interface AddProviderWizardProps {
     terminalWidth: number;
 }
 
-type Step = 'name' | 'baseUrl' | 'apiKey' | 'test' | 'customModels' | 'done';
+type Step = 'provider' | 'name' | 'baseUrl' | 'apiKey' | 'test' | 'customModels' | 'done';
 
 const RESERVED_NAMES = new Set(['ollama', 'openai', 'gemini', 'anthropic', 'system', 'command']);
 
+const presetSearchTerms = (p: ProviderPreset): readonly (string | undefined)[] => [
+    p.name,
+    p.displayName,
+    p.description,
+    p.name === 'custom' ? 'add custom provider openAI' : undefined,
+];
+
 export function AddProviderWizard({ existingConfig, onComplete, onCancel, terminalHeight, terminalWidth }: AddProviderWizardProps) {
-    const [step, setStep] = useState<Step>('name');
+    const [step, setStep] = useState<Step>('provider');
+    const [isCustomName, setIsCustomName] = useState(false);
+    const [providerIndex, setProviderIndex] = useState(0);
     const [nameInput, setNameInput] = useState('');
     const [baseUrlInput, setBaseUrlInput] = useState('');
     const [apiKeyInput, setApiKeyInput] = useState('');
@@ -42,7 +60,24 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
 
-    const knownProviderNames = new Set(listProviders().map(p => p.name));
+    const knownProviderNames = useMemo(() => new Set(listProviders().map(p => p.name.toLowerCase())), []);
+
+    // Filter out built-in providers that already exist in ProviderManager
+    const presets = useMemo(() => {
+        return getAvailablePresets().filter((p) => {
+            const lower = p.name.toLowerCase();
+            if (RESERVED_NAMES.has(lower)) return false;
+            if (knownProviderNames.has(lower)) return false;
+            return true;
+        });
+    }, [knownProviderNames]);
+
+    const providerSearch = useListSearch(presets, presetSearchTerms);
+    const filteredProviders = providerSearch.filteredItems;
+
+    useEffect(() => {
+        setProviderIndex((prev) => Math.min(prev, Math.max(0, filteredProviders.length - 1)));
+    }, [filteredProviders.length]);
 
     const finalize = useCallback((modelName?: string) => {
         const result: AddProviderResult = {
@@ -64,29 +99,61 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
         return null;
     }, [knownProviderNames]);
 
-    const handleNameSubmit = useCallback(() => {
-        const validationError = validateName(nameInput);
+    const handleProviderSelect = useCallback((preset: ProviderPreset) => {
+        setError('');
+
+        if (preset.name === 'custom') {
+            setIsCustomName(true);
+            setNameInput('');
+            setStep('name');
+            return;
+        }
+
+        setIsCustomName(false);
+        setResolvedName(preset.name);
+        setResolvedDisplayName(preset.displayName);
+
+        const defaultUrl = preset.defaultBaseUrl || defaultBaseUrlFor(preset.name);
+        const detected = detectEnvForProvider(preset.name);
+        const finalUrl = detected?.baseUrl || defaultUrl;
+        setResolvedBaseUrl(finalUrl);
+        setBaseUrlInput(finalUrl);
+
+        if (detected?.envKeyValue) {
+            setResolvedApiKey(detected.envKeyValue);
+        }
+
+        setStep('baseUrl');
+    }, []);
+
+    const handleNameSubmit = useCallback((value?: string) => {
+        const raw = (typeof value === 'string' ? value : nameInput).trim();
+        const validationError = validateName(raw);
         if (validationError) {
             setError(validationError);
             return;
         }
-        const trimmed = nameInput.trim().toLowerCase().replace(/\s+/g, '-');
+        const trimmed = raw.toLowerCase().replace(/\s+/g, '-');
+        const reg = getRegistryProvider(trimmed);
         setError('');
         setResolvedName(trimmed);
-        setResolvedDisplayName(nameInput.trim());
+        setResolvedDisplayName(reg?.name || raw);
+        setResolvedBaseUrl(reg?.baseUrl || defaultBaseUrlFor(trimmed));
         setStep('baseUrl');
     }, [nameInput, validateName]);
 
-    const handleBaseUrlSubmit = useCallback(() => {
-        const trimmed = baseUrlInput.trim();
-        const finalUrl = trimmed || defaultBaseUrlFor(resolvedName);
+    const handleBaseUrlSubmit = useCallback((value?: string) => {
+        const raw = (typeof value === 'string' ? value : baseUrlInput).trim();
+        const finalUrl = raw || resolvedBaseUrl || defaultBaseUrlFor(resolvedName);
         setResolvedBaseUrl(finalUrl);
         setError('');
         setStep('apiKey');
-    }, [baseUrlInput, resolvedName]);
+    }, [baseUrlInput, resolvedBaseUrl, resolvedName]);
 
-    const handleApiKeySubmit = useCallback(() => {
-        const trimmedKey = apiKeyInput.trim();
+    const handleApiKeySubmit = useCallback((value?: string) => {
+        const detected = detectEnvForProvider(resolvedName);
+        const raw = (typeof value === 'string' ? value : apiKeyInput).trim();
+        const trimmedKey = raw || (detected ? detected.envKeyValue : resolvedApiKey);
         setResolvedApiKey(trimmedKey);
         setError('');
         setStep('test');
@@ -99,10 +166,15 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
         const probe = new OpenAIProvider();
         probe.listModels(probeConfig).then((modelList) => {
             setLoading(false);
-            // Duplicate ids break React keys and make rows vanish
             const seen = new Set<string>();
             modelList = modelList.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
             if (modelList.length === 0) {
+                const regModels = getRegistryProviderModels(resolvedName);
+                if (regModels.length > 0) {
+                    setModels(regModels.map(m => ({ name: m, displayName: m })));
+                    setStep('done');
+                    return;
+                }
                 setError('No models returned. You can still save with custom models.');
                 setStep('customModels');
                 return;
@@ -111,14 +183,22 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
             setStep('done');
         }).catch((err: any) => {
             setLoading(false);
+            const regModels = getRegistryProviderModels(resolvedName);
+            if (regModels.length > 0) {
+                setModels(regModels.map(m => ({ name: m, displayName: m })));
+                setError(`Remote check failed: ${err.message || String(err)}. Using ${regModels.length} models from public registry.`);
+                setStep('done');
+                return;
+            }
             setError(`Test failed: ${err.message || String(err)}. You can save with custom models instead.`);
             setStep('customModels');
         });
-    }, [apiKeyInput, resolvedBaseUrl]);
+    }, [apiKeyInput, resolvedApiKey, resolvedBaseUrl, resolvedName]);
 
-    const handleCustomModelsSubmit = useCallback(() => {
+    const handleCustomModelsSubmit = useCallback((value?: string) => {
+        const raw = (typeof value === 'string' ? value : customModelsInput).trim();
         const parsed = Array.from(new Set(
-            customModelsInput.split(',').map(m => m.trim()).filter(Boolean)
+            raw.split(',').map(m => m.trim()).filter(Boolean)
         ));
         if (parsed.length === 0) {
             setError('Enter at least one model name, or press Escape to cancel.');
@@ -129,12 +209,91 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
         setStep('done');
     }, [customModelsInput]);
 
-    useInput((_input, key) => {
+    useInput((input, key) => {
         if (step === 'done') return;
+
         if (key.escape) {
+            if (step === 'provider') {
+                if (providerSearch.query) {
+                    providerSearch.clearSearch();
+                } else {
+                    onCancel();
+                }
+                return;
+            }
+            if (step === 'name') {
+                setStep('provider');
+                setError('');
+                return;
+            }
+            if (step === 'baseUrl') {
+                if (isCustomName) {
+                    setStep('name');
+                } else {
+                    setStep('provider');
+                }
+                setError('');
+                return;
+            }
+            if (step === 'apiKey') {
+                setStep('baseUrl');
+                setError('');
+                return;
+            }
+            if (step === 'customModels' || step === 'test') {
+                setStep('apiKey');
+                setLoading(false);
+                setError('');
+                return;
+            }
             onCancel();
+            return;
+        }
+
+        if (step === 'provider') {
+            const outcome = providerSearch.handleSearchKey(input, key);
+            if (outcome === 'query_changed') {
+                setProviderIndex(0);
+                return;
+            }
+            if (outcome === 'handled') {
+                return;
+            }
+            if (key.upArrow && providerIndex > 0) {
+                setProviderIndex(providerIndex - 1);
+            }
+            if (key.downArrow && providerIndex < filteredProviders.length - 1) {
+                setProviderIndex(providerIndex + 1);
+            }
+            if (key.return) {
+                const provider = filteredProviders[providerIndex];
+                if (!provider) return;
+                handleProviderSelect(provider);
+            }
         }
     });
+
+    // Step done: full viewport model selector
+    if (step === 'done') {
+        return (
+            <ModelSelector
+                models={models}
+                terminalHeight={terminalHeight}
+                terminalWidth={terminalWidth}
+                title={`Select a default model for ${resolvedDisplayName || resolvedName}:`}
+                titleColor="cyan"
+                actionVerb="select"
+                borderStyle="single"
+                borderLeft={false}
+                borderRight={false}
+                borderColor="cyan"
+                paddingX={1}
+                paddingY={1}
+                onSelect={(m) => finalize(m.name)}
+                onCancel={() => setStep('apiKey')}
+            />
+        );
+    }
 
     return (
         <Box
@@ -143,69 +302,150 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
             borderLeft={false}
             borderRight={false}
             borderColor="cyan"
-            width={terminalWidth - 6}
-            height={terminalHeight - 4}
-            paddingX={2}
-            paddingY={1}
+            paddingX={1}
+            width="100%"
         >
-            <Text bold color="cyan">Add a new provider</Text>
+            <Box flexDirection="row" justifyContent="space-between">
+                <Text bold color="cyan">Add Provider</Text>
+            </Box>
             <Text color="gray">Register an OpenAI-compatible endpoint (Groq, OpenRouter, LM Studio, ...)</Text>
-            <Text> </Text>
+
+            {step === 'provider' && (() => {
+                const visibleCount = Math.max(5, (terminalHeight || 24) - 9);
+                let startIndex = 0;
+                if (filteredProviders.length > visibleCount) {
+                    startIndex = providerIndex - Math.floor(visibleCount / 2);
+                    if (startIndex < 0) startIndex = 0;
+                    if (startIndex > filteredProviders.length - visibleCount) {
+                        startIndex = Math.max(0, filteredProviders.length - visibleCount);
+                    }
+                }
+                const visibleProviders = filteredProviders.slice(startIndex, startIndex + visibleCount);
+
+                return (
+                    <Box flexDirection="column" marginTop={0}>
+                        <SearchField
+                            query={providerSearch.query}
+                            isSearching={providerSearch.isSearching}
+                            placeholder="search providers"
+                            matchCount={filteredProviders.length}
+                            totalCount={presets.length}
+                        />
+
+                        <Box flexDirection="column" paddingY={0}>
+                            {filteredProviders.length === 0 ? (
+                                <Text color="yellow">No providers match "{providerSearch.query}".</Text>
+                            ) : (
+                                visibleProviders.map((p, i) => {
+                                    const realIndex = startIndex + i;
+                                    const isSelected = realIndex === providerIndex;
+                                    const nameColWidth = Math.min(28, Math.max(16, (terminalWidth || 80) - 45));
+                                    const env = detectEnvForProvider(p.name);
+                                    const maxDescWidth = Math.max(15, (terminalWidth || 80) - nameColWidth - 10);
+                                    const desc = p.description
+                                        ? (p.description.length > maxDescWidth ? p.description.slice(0, maxDescWidth - 1) + '…' : p.description)
+                                        : '';
+
+                                    return (
+                                        <Box key={p.name} flexDirection="row">
+                                            <Text color={isSelected ? 'green' : 'white'} bold={isSelected}>
+                                                {isSelected ? '> ' : '  '}
+                                            </Text>
+                                            <Box width={nameColWidth}>
+                                                <Text color={isSelected ? 'green' : 'white'} bold={isSelected}>
+                                                    {p.displayName}
+                                                </Text>
+                                            </Box>
+                                            {desc ? (
+                                                <Text color="gray" dimColor>{desc}</Text>
+                                            ) : null}
+                                            {env?.envKeyValue && (
+                                                <Text color="magenta"> (key in {env.envKeyName})</Text>
+                                            )}
+                                        </Box>
+                                    );
+                                })
+                            )}
+                        </Box>
+
+                        <Box marginTop={0}>
+                            <Text color="gray">
+                                ↑↓ navigate · <Text bold color="green">Enter</Text> select · <Text bold color="green">/</Text> search · <Text bold color="red">Esc</Text> cancel ({providerIndex + 1}/{filteredProviders.length})
+                            </Text>
+                        </Box>
+                    </Box>
+                );
+            })()}
 
             {step === 'name' && (
-                <Box flexDirection="column">
+                <Box flexDirection="column" marginTop={1}>
                     <Text bold color="green">Provider name:</Text>
-                    <Text color="gray">A unique identifier (e.g. groq, openrouter, lmstudio)</Text>
-                    <Box>
+                    <Text color="gray">A unique identifier (e.g. lmstudio, localai, vllm)</Text>
+                    <Box marginY={1}>
                         <Text color="green" bold>{'> '}</Text>
                         <TextInput
-                            placeholder="groq"
+                            placeholder="lmstudio"
                             onChange={(value) => { setNameInput(value); setError(''); }}
                             onSubmit={handleNameSubmit}
                         />
                     </Box>
+                    <Text color="gray">Enter to continue · Esc back</Text>
                 </Box>
             )}
 
             {step === 'baseUrl' && (
-                <Box flexDirection="column">
-                    <Text bold color="green">Base URL:</Text>
-                    <Text color="gray">OpenAI-compatible endpoint. Leave blank for the default.</Text>
-                    <Box>
+                <Box flexDirection="column" marginTop={1}>
+                    <Text bold color="green">Base URL ({resolvedDisplayName || resolvedName}):</Text>
+                    <Text color="gray">OpenAI-compatible endpoint. Leave blank for default ({resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}).</Text>
+                    <Box marginY={1}>
                         <Text color="green" bold>{'> '}</Text>
                         <TextInput
-                            placeholder={defaultBaseUrlFor(resolvedName)}
+                            placeholder={resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}
                             onChange={(value) => { setBaseUrlInput(value); setError(''); }}
                             onSubmit={handleBaseUrlSubmit}
                         />
                     </Box>
+                    <Text color="gray">Enter to continue · Esc back</Text>
                 </Box>
             )}
 
-            {step === 'apiKey' && (
-                <Box flexDirection="column">
-                    <Text bold color="green">API key (optional):</Text>
-                    <Text color="gray">Stored in plaintext in config.json. Leave blank for local servers.</Text>
-                    <Box>
-                        <Text color="green" bold>{'> '}</Text>
-                        <TextInput
-                            placeholder="sk-..."
-                            onChange={(value) => { setApiKeyInput(value); setError(''); }}
-                            onSubmit={handleApiKeySubmit}
-                        />
+            {step === 'apiKey' && (() => {
+                const detected = detectEnvForProvider(resolvedName);
+                return (
+                    <Box flexDirection="column" marginTop={1}>
+                        <Text bold color="green">API key ({resolvedDisplayName || resolvedName}):</Text>
+                        {detected?.envKeyValue ? (
+                            <Text color="cyan">
+                                Detected in {detected.envKeyName} ({maskKey(detected.envKeyValue)}). Press Enter to use, or enter a new key:
+                            </Text>
+                        ) : (
+                            <Text color="gray">Stored in config.json. Leave blank if not required by your local endpoint.</Text>
+                        )}
+                        <Box marginY={1}>
+                            <Text color="green" bold>{'> '}</Text>
+                            <TextInput
+                                placeholder={detected?.envKeyValue ? `[Use ${detected.envKeyName}]` : "sk-... (optional)"}
+                                onChange={(value) => { setApiKeyInput(value); setError(''); }}
+                                onSubmit={handleApiKeySubmit}
+                            />
+                        </Box>
+                        <Text color="gray">Enter to test connection · Esc back</Text>
                     </Box>
-                </Box>
-            )}
+                );
+            })()}
 
             {step === 'test' && loading && (
-                <Text color="yellow">Testing connection...</Text>
+                <Box flexDirection="column" marginY={1}>
+                    <Text color="yellow">Testing connection to {resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}...</Text>
+                    <Text color="gray">Fetching models from endpoint. Esc to cancel.</Text>
+                </Box>
             )}
 
             {step === 'customModels' && (
-                <Box flexDirection="column">
-                    <Text bold color="yellow">Custom models:</Text>
+                <Box flexDirection="column" marginTop={1}>
+                    <Text bold color="yellow">Failed to auto-detect models. Enter models manually:</Text>
                     <Text color="gray">Comma-separated list (e.g. llama-3.1-70b, mixtral-8x7b)</Text>
-                    <Box>
+                    <Box marginY={1}>
                         <Text color="green" bold>{'> '}</Text>
                         <TextInput
                             placeholder="model-a, model-b"
@@ -213,19 +453,8 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                             onSubmit={handleCustomModelsSubmit}
                         />
                     </Box>
+                    <Text color="gray">Enter to confirm · Esc back</Text>
                 </Box>
-            )}
-
-            {step === 'done' && (
-                <ModelSelector
-                    models={models}
-                    terminalHeight={terminalHeight}
-                    terminalWidth={terminalWidth - 8}
-                    title="Select a default model:"
-                    borderStyle="none"
-                    onSelect={(m) => finalize(m.name)}
-                    onCancel={onCancel}
-                />
             )}
 
             {error && (
