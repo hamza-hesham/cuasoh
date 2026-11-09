@@ -1,5 +1,10 @@
-import React, { createContext, useContext, useState, useRef, type ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useState, useRef, type ReactNode } from 'react';
 import type { ToolPreview } from '../tools/utils/getToolPreview.js';
+import type { ConfirmationCallback, GuardVerdict } from '../tools/types.js';
+import type {
+    ShellApprovalChoice,
+    ShellApprovalRule,
+} from '../tools/guards/shell-classifier/types.js';
 
 export interface AppStatus {
     isStreaming: boolean;
@@ -8,11 +13,20 @@ export interface AppStatus {
 
 export interface PendingConfirmation {
     toolName: string;
-    args: Record<string, string>;
+    args: Record<string, any>;
     preview: ToolPreview;
+    reason?: string | undefined;
+    targetDir?: string | undefined;
+    approvalChoice?: ShellApprovalChoice | undefined;
+    approvalRules?: ShellApprovalRule[] | undefined;
+    category?: string | undefined;
 }
 
-
+interface QueuedConfirmation {
+    confirmation: PendingConfirmation;
+    resolve: (approved: boolean) => void;
+    cleanup?: (() => void) | undefined;
+}
 
 interface UIContextValue extends AppStatus {
     activeView: "chat" | "tasks" | "subagents" | "shell";
@@ -22,11 +36,7 @@ interface UIContextValue extends AppStatus {
     isToolDetailsExpanded: boolean;
     setIsToolDetailsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
     pendingConfirmation: PendingConfirmation | null;
-    requestToolConfirmation: (
-        toolName: string,
-        args: Record<string, string>,
-        preview: ToolPreview
-    ) => Promise<boolean>;
+    requestToolConfirmation: ConfirmationCallback;
     resolveConfirmation: (approved: boolean) => void;
 
 }
@@ -35,6 +45,7 @@ const UIContext = createContext<UIContextValue | undefined>(undefined);
 
 export let setGlobalStatus: (status: string) => void = () => {};
 export let setGlobalIsStreaming: (is: boolean) => void = () => {};
+export let globalRequestToolConfirmation: ConfirmationCallback | undefined = undefined;
 
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
@@ -43,41 +54,98 @@ export function UIProvider({ children }: { children: ReactNode }) {
     const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
 
-    React.useEffect(() => {
-        setGlobalStatus = setStatus;
-        setGlobalIsStreaming = setIsStreaming;
-    }, []);
+    // FIFO queue of pending confirmation requests so overlapping requests never overwrite each other
+    const queueRef = useRef<QueuedConfirmation[]>([]);
 
-    // Ref to store the resolve function from the Promise
-    const resolveRef = useRef<((approved: boolean) => void) | null>(null);
-
-    const requestToolConfirmation = (
+    const requestToolConfirmation = useCallback<ConfirmationCallback>((
         toolName: string,
-        args: Record<string, string>,
-        preview: ToolPreview
+        args: Record<string, any>,
+        preview: ToolPreview,
+        verdict?: Extract<GuardVerdict, { action: "confirm" }>,
+        signal?: AbortSignal
     ): Promise<boolean> => {
-        return new Promise((resolve) => {
-            // Store resolve function so we can call it later
-            resolveRef.current = resolve;
+        if (signal?.aborted) {
+            return Promise.resolve(false);
+        }
 
-            // Update React state to show modal
-            setPendingConfirmation({
+        return new Promise<boolean>((resolve) => {
+            const confirmation: PendingConfirmation = {
                 toolName,
                 args,
                 preview,
-            });
+                reason: verdict?.reason,
+                targetDir: verdict?.targetDir,
+                approvalChoice: verdict?.approvalChoice,
+                approvalRules: verdict?.approvalRules,
+                category: verdict?.category,
+            };
+
+            const entry: QueuedConfirmation = {
+                confirmation,
+                resolve,
+            };
+
+            if (signal) {
+                if (signal.aborted) {
+                    resolve(false);
+                    return;
+                }
+
+                const onAbort = () => {
+                    const index = queueRef.current.indexOf(entry);
+                    if (index === -1) return;
+                    queueRef.current.splice(index, 1);
+                    if (index === 0) {
+                        setPendingConfirmation(queueRef.current[0]?.confirmation ?? null);
+                    }
+                    entry.resolve(false);
+                };
+
+                signal.addEventListener('abort', onAbort, { once: true });
+                entry.cleanup = () => {
+                    signal.removeEventListener('abort', onAbort);
+                };
+            }
+
+            const wasEmpty = queueRef.current.length === 0;
+            queueRef.current.push(entry);
+
+            if (wasEmpty) {
+                setPendingConfirmation(confirmation);
+            }
         });
-    };
+    }, []);
 
-    const resolveConfirmation = (approved: boolean) => {
-        setPendingConfirmation(null);
+    React.useEffect(() => {
+        setGlobalStatus = setStatus;
+        setGlobalIsStreaming = setIsStreaming;
+        globalRequestToolConfirmation = requestToolConfirmation;
+        return () => {
+            if (globalRequestToolConfirmation === requestToolConfirmation) {
+                globalRequestToolConfirmation = undefined;
+            }
+            while (queueRef.current.length > 0) {
+                const pending = queueRef.current.shift();
+                if (pending) {
+                    pending.cleanup?.();
+                    pending.resolve(false);
+                }
+            }
+        };
+    }, [requestToolConfirmation]);
 
-        // Unblock the Promise in requestToolConfirmation
-        if (resolveRef.current) {
-            resolveRef.current(approved);
-            resolveRef.current = null;
+    const resolveConfirmation = useCallback((approved: boolean) => {
+        const current = queueRef.current.shift();
+        if (!current) {
+            setPendingConfirmation(null);
+            return;
         }
-    };
+
+        current.cleanup?.();
+        const next = queueRef.current[0];
+        setPendingConfirmation(next ? next.confirmation : null);
+        current.resolve(approved);
+    }, []);
 
     return (
         <UIContext.Provider

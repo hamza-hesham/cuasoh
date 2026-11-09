@@ -24,6 +24,8 @@ import { useTerminalSize } from '../hooks/useTerminalSize.js';
 import { useTerminalFocus } from '../hooks/useTerminalFocus.js';
 import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
+import { addAllowedDir } from '../tools/guards/path-safety.js';
+import { addShellApprovalRules } from '../tools/guards/shell-classifier.js';
 import { TasksView } from './TasksView.js';
 import { SubAgentsView } from './SubAgentsView.js';
 import { ShellTasksView } from './ShellTasksView.js';
@@ -265,7 +267,7 @@ export function App({ initialConfig }: AppProps) {
                 latestValueRef.current = correctedValue;
 
                 setValue(correctedValue);
-                setShowCommand(correctedValue.startsWith('/'));
+                setShowCommand(correctedValue.startsWith('/') && !correctedValue.includes(' '));
                 return;
             }
         } else if (newLength < oldLength) {
@@ -284,7 +286,7 @@ export function App({ initialConfig }: AppProps) {
                         const correctedValue = latestValueRef.current.slice(0, tokenStart) + latestValueRef.current.slice(tokenEnd);
                         latestValueRef.current = correctedValue;
                         setValue(correctedValue);
-                        setShowCommand(correctedValue.startsWith('/'));
+                        setShowCommand(correctedValue.startsWith('/') && !correctedValue.includes(' '));
                         return;
                     }
                 }
@@ -293,7 +295,7 @@ export function App({ initialConfig }: AppProps) {
 
         latestValueRef.current = newValue;
         setValue(newValue);
-        setShowCommand(newValue.startsWith('/'));
+        setShowCommand(newValue.startsWith('/') && !newValue.includes(' '));
     }, [pastedTexts]);
 
 
@@ -348,7 +350,20 @@ export function App({ initialConfig }: AppProps) {
                     <ConfirmationModal
                         toolName={pendingConfirmation.toolName}
                         preview={pendingConfirmation.preview}
+                        reason={pendingConfirmation.reason}
+                        targetDir={pendingConfirmation.targetDir}
+                        approvalChoice={pendingConfirmation.approvalChoice}
                         onApprove={() => {
+                            setIsConfirmationExpanded(false);
+                            resolveConfirmation(true);
+                        }}
+                        onApproveAndAllowDir={(dir) => {
+                            addAllowedDir(dir);
+                            setIsConfirmationExpanded(false);
+                            resolveConfirmation(true);
+                        }}
+                        onApproveSessionRule={(rules) => {
+                            addShellApprovalRules(rules);
                             setIsConfirmationExpanded(false);
                             resolveConfirmation(true);
                         }}
@@ -359,6 +374,7 @@ export function App({ initialConfig }: AppProps) {
                         isExpanded={isConfirmationExpanded}
                         onToggleExpand={() => setIsConfirmationExpanded(prev => !prev)}
                         terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
                     />
                 </Box>
             </Box>

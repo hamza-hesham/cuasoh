@@ -1,4 +1,7 @@
 import path from "path";
+import { readFileSync } from "fs";
+import { diffLines } from "diff";
+import { resolveSessionPath } from "../guards/path-safety.js";
 import React from "react";
 import { Box, Text } from "ink";
 import { getHighlightedCode } from "../../components/Markdown/highlight.js";
@@ -18,13 +21,50 @@ const langs = {
 
 export type ToolPreview = {
     title: string;
+    action?: string;
+    target?: string;
+    summary?: string;
+    warning?: string;
+    destructive?: boolean;
+    hasContent?: boolean;
     render: (props: { isExpanded: boolean }) => React.ReactNode;
 };
+
+type PreviewDiff = { oldContent: string; newContent: string };
+
+function getDiffCounts(diffs: PreviewDiff[]) {
+    let added = 0;
+    let removed = 0;
+    for (const { oldContent, newContent } of diffs) {
+        for (const change of diffLines(oldContent, newContent)) {
+            if (change.added) added += change.count ?? 0;
+            if (change.removed) removed += change.count ?? 0;
+        }
+    }
+    return { added, removed };
+}
+
+function getEditDiffs(value: unknown): PreviewDiff[] {
+    let parsed = value;
+    if (typeof parsed === 'string') {
+        try {
+            parsed = JSON.parse(parsed);
+        } catch {
+            return [{ oldContent: '', newContent: parsed as string }];
+        }
+    }
+    const diffs = Array.isArray(parsed) ? parsed : [parsed];
+    return diffs.filter((item): item is PreviewDiff =>
+        item !== null && typeof item === 'object' &&
+        typeof item.oldContent === 'string' && typeof item.newContent === 'string'
+    );
+}
 
 export default function getToolPreview(tool: string, args: Record<string, any>): ToolPreview {
     try {
         const renderDefault = (content: string, lang: string) => ({ isExpanded }: { isExpanded: boolean }) => {
-            const lines = (content || "").split("\n");
+            if (!content) return null;
+            const lines = content.split("\n");
             const hasMore = lines.length > 50;
             const displayContent = (isExpanded || !hasMore)
                 ? content
@@ -51,39 +91,126 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
             );
         };
 
-        const lines = args.content?.split('\n');
+
         switch (tool) {
-            case 'write_file':
+            case 'read_file': {
+                const rangeInfo = args.startLine !== undefined || args.endLine !== undefined
+                    ? ` (lines ${args.startLine ?? 1}-${args.endLine ?? 'end'})`
+                    : '';
+                return {
+                    title: `Reading file: ${args.filePath}${rangeInfo}`,
+                    action: 'Read file',
+                    target: resolveSessionPath(args.filePath),
+                    summary: rangeInfo.trim(),
+                    hasContent: false,
+                    render: () => null
+                };
+            }
+            case 'list_directory':
+                return {
+                    title: `Listing directory: ${args.dirPath}`,
+                    action: 'List directory',
+                    target: resolveSessionPath(args.dirPath),
+                    hasContent: false,
+                    render: () => null
+                };
+            case 'grep': {
+                const targetDir = args.directory || '.';
+                return {
+                    title: `Searching with grep in: ${targetDir}`,
+                    action: 'Search files',
+                    target: resolveSessionPath(targetDir),
+                    summary: `Pattern: ${args.pattern || ''}`,
+                    hasContent: false,
+                    render: () => null
+                };
+            }
+            case 'write_file': {
+                const target = resolveSessionPath(args.filePath);
+                const content = typeof args.content === 'string' ? args.content : '';
+                const rawLang = path.extname(target).replace(/^\./, '');
+                const ext = langs[rawLang as keyof typeof langs] || rawLang;
+                const lineCount = getDiffCounts([{ oldContent: '', newContent: content }]).added;
+                const lineSummary = `${lineCount} ${lineCount === 1 ? 'line' : 'lines'}`;
+                let oldContent: string | undefined;
+                let inspectionFailed = false;
+                try {
+                    oldContent = readFileSync(target, 'utf8');
+                } catch (error) {
+                    // Only a missing file is safe to describe as a new file.
+                    inspectionFailed = (error as NodeJS.ErrnoException).code !== 'ENOENT';
+                }
+                if (oldContent !== undefined) {
+                    const diffs = [{ oldContent, newContent: content }];
+                    const { added, removed } = getDiffCounts(diffs);
+                    const hasContent = added > 0 || removed > 0;
+                    return {
+                        title: `Writing to file: ${args.filePath}`,
+                        action: 'Replace file',
+                        target,
+                        summary: `${lineSummary} · +${added} −${removed}`,
+                        warning: 'Replaces existing file',
+                        hasContent,
+                        render: ({ isExpanded }) => hasContent
+                            ? <DiffViewer diffs={diffs} ext={ext} isExpanded={isExpanded} />
+                            : null
+                    };
+                }
                 return {
                     title: `Writing to file: ${args.filePath}`,
-                    render: renderDefault(lines?.join('\n') || "", path.extname(args.filePath || ""))
+                    action: inspectionFailed ? 'Write file' : 'Create file',
+                    target,
+                    summary: inspectionFailed ? lineSummary : `${lineSummary} · +${lineCount} −0`,
+                    ...(inspectionFailed ? { warning: 'Unable to inspect existing file for replacement preview' } : {}),
+                    hasContent: content.length > 0,
+                    render: renderDefault(content, ext)
                 };
+            }
             case 'edit_file': {
                 const rawLang = path.extname(args.filePath || "").replace(/^\./, "");
                 const ext = langs[rawLang as keyof typeof langs] || rawLang;
+                const diffs = getEditDiffs(args.diff);
+                const { added, removed } = getDiffCounts(diffs);
+                const hasContent = added > 0 || removed > 0;
                 return {
                     title: `Editing file: ${args.filePath}`,
-                    render: ({ isExpanded }) => (
-                        <DiffViewer diffs={args.diff} ext={ext} isExpanded={isExpanded} />
-                    )
+                    action: 'Edit file',
+                    target: resolveSessionPath(args.filePath),
+                    summary: `${diffs.length} ${diffs.length === 1 ? 'edit' : 'edits'} · +${added} −${removed}`,
+                    hasContent,
+                    render: ({ isExpanded }) => hasContent
+                        ? <DiffViewer diffs={diffs} ext={ext} isExpanded={isExpanded} />
+                        : null
                 };
             }
 
             case 'create_directory':
                 return {
                     title: `Creating directory: ${args.dirPath}`,
-                    render: renderDefault("", "")
+                    action: 'Create directory',
+                    target: resolveSessionPath(args.dirPath),
+                    hasContent: false,
+                    render: () => null
                 };
 
             case 'delete_file':
                 return {
                     title: `Deleting file: ${args.filePath}`,
-                    render: renderDefault("", "")
+                    action: 'Delete file',
+                    target: resolveSessionPath(args.filePath),
+                    warning: 'Permanent deletion of file',
+                    destructive: true,
+                    hasContent: false,
+                    render: () => null
                 };
             case 'sub_agent':
             case 'dispatch_subagent':
                 return {
                     title: `Dispatching Subagent: ${args.role || args.type || 'subagent'}${args.permissions ? ` [${args.permissions}]` : ''}`,
+                    action: 'Dispatch subagent',
+                    target: args.role || args.type || 'subagent',
+                    summary: args.permissions || '',
+                    hasContent: Boolean(args.prompt),
                     render: renderDefault(args.prompt || "", "md")
                 };
 
@@ -96,14 +223,20 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                 }
                 return {
                     title: `Getting Subagent Results`,
-                    render: renderDefault(idList.length > 0 ? `Subagent IDs:\n${idList.map((id: string) => `- ${id}`).join('\n')}` : `Subagent IDs: ${args.ids || ''}`, "")
+                    action: 'Get subagent results',
+                    target: idList.length > 0 ? idList.join(', ') : String(args.ids || ''),
+                    hasContent: false,
+                    render: () => null
                 };
             }
 
             case 'abort_subagent':
                 return {
                     title: `Aborting Subagent: ${args.id || ''}`,
-                    render: renderDefault(`Subagent ID: ${args.id || ''}`, "")
+                    action: 'Abort subagent',
+                    target: args.id || '',
+                    hasContent: false,
+                    render: () => null
                 };
 
             case 'run_shell':
@@ -111,8 +244,15 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                 const command = typeof args.command === 'string' ? args.command : (args.command ? String(args.command) : '');
                 const cwdInfo = args.cwd ? ` [cwd: ${args.cwd}]` : '';
                 const bgInfo = args.background ? ' (background)' : '';
+                const cwd = typeof args.cwd === 'string' && args.cwd.trim()
+                    ? resolveSessionPath(args.cwd.trim())
+                    : process.cwd();
                 return {
                     title: `Running shell${bgInfo}${cwdInfo}`,
+                    action: 'Run shell command',
+                    target: cwd,
+                    summary: args.background === true ? 'Background' : args.background === false ? 'Foreground' : 'Auto-background',
+                    hasContent: command.trim().length > 0,
                     render: renderDefault(command.trim(), "bash")
                 };
             }
@@ -126,25 +266,40 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                 } else if (action === 'status' || action === 'check') {
                     title = `Checking shell task: ${args.task_id || ''}`;
                 }
+                const actions: Record<string, string> = {
+                    kill: 'Kill shell task',
+                    send_input: 'Send input to shell task',
+                    sendinput: 'Send input to shell task',
+                    status: 'Check shell task',
+                    check: 'Check shell task'
+                };
                 return {
                     title,
+                    action: actions[action] || 'Manage shell task',
+                    target: args.task_id || '',
+                    hasContent: Boolean(args.input),
                     render: renderDefault(args.input ? `Input: ${args.input}` : "", "")
                 };
             }
             case 'list_shell':
                 return {
                     title: 'Listing shell tasks',
-                    render: renderDefault("", "")
+                    action: 'List shell tasks',
+                    hasContent: false,
+                    render: () => null
                 };
             default:
                 return {
                     title: `Unknown tool: ${tool}`,
-                    render: renderDefault("", "")
+                    action: tool,
+                    hasContent: false,
+                    render: () => null
                 };
         }
     } catch (error) {
         return {
             title: `Error getting tool preview: ${error}`,
+            hasContent: true,
             render: () => <Text color="red">Error rendering preview</Text>
         };
     }
