@@ -25,7 +25,15 @@ export interface ChatMessage {
             name: string;
             status: "success" | "error" | "denied";
             durationMs?: number | undefined;
-            guardVerdict?: { action: string; reason?: string | undefined } | undefined;
+            guardVerdict?: {
+                action: string;
+                reason?: string | undefined;
+                tier?: "static" | "system_one" | "llm" | undefined;
+                category?: string | undefined;
+                probability?: number | undefined;
+            } | undefined;
+            classifierTier?: "static" | "system_one" | "llm" | undefined;
+            classifierCategory?: string | undefined;
             filesModified?: string[] | undefined;
             filesRead?: string[] | undefined;
             exitCode?: number | undefined;
@@ -67,6 +75,10 @@ import type { ReasoningEffortLevel } from "../constants/models.js";
 
 export type { ReasoningEffortLevel };
 
+export interface ResponseFormat {
+    type: "json_object" | "text";
+}
+
 export interface ChatStreamResponse {
     stream: AsyncIterable<ChatChunk>;
 }
@@ -101,5 +113,6 @@ export interface AIProvider {
         thinking?: boolean;
         reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
+        responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk>;
 }

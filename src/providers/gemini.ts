@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 const GEMINI_MODELS: ModelInfo[] = [
     { name: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
@@ -95,6 +95,7 @@ export class GeminiProvider implements AIProvider {
         signal?: AbortSignal;
         thinking?: boolean;
         maxTokens?: number;
+        responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
         const apiKey = options.config?.apiKey || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || "";
         const ai = new GoogleGenAI({ apiKey });
@@ -106,6 +107,9 @@ export class GeminiProvider implements AIProvider {
         }
         if (options.maxTokens !== undefined) {
             config.maxOutputTokens = options.maxTokens;
+        }
+        if (options.responseFormat?.type === "json_object") {
+            config.responseMimeType = "application/json";
         }
 
         const stream = await ai.models.generateContentStream({

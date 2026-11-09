@@ -1,6 +1,6 @@
 import { Ollama } from "ollama";
 import type { Config as OllamaConfig } from "ollama";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 function mapTools(tools?: ToolDefinition[]) {
     if (!tools || tools.length === 0) return undefined;
@@ -74,6 +74,7 @@ export class OllamaProvider implements AIProvider {
         signal?: AbortSignal;
         thinking?: boolean;
         maxTokens?: number;
+        responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
         const ollama = new Ollama(createOllamaConfig(options.config));
         const mappedTools = mapTools(options.tools);
@@ -98,6 +99,9 @@ export class OllamaProvider implements AIProvider {
                 num_predict: options.maxTokens ?? 16384
             }
         };
+        if (options.responseFormat?.type === "json_object") {
+            chatOptions.format = "json";
+        }
         if (mappedTools) {
             chatOptions.tools = mappedTools;
         }

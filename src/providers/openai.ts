@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ToolCall } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ToolCall, ResponseFormat } from "./types.js";
 import {
     DEFAULT_OPENAI_BASE_URL,
     type ReasoningEffortLevel,
@@ -120,6 +120,7 @@ export function buildChatParams(
         thinking?: boolean;
         reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
+        responseFormat?: ResponseFormat;
     },
     baseUrl: string,
     providerName?: string
@@ -136,6 +137,10 @@ export function buildChatParams(
         // @ts-ignore
         stream_options: { include_usage: true },
     };
+
+    if (options.responseFormat) {
+        params.response_format = options.responseFormat;
+    }
 
     if (options.maxTokens !== undefined) {
         if (spec.modernTokenParam) {
@@ -188,6 +193,11 @@ export function buildChatParams(
                 (params as any).reasoning = { effort: "none" };
             }
         }
+    } else if (!isOpenAI && options.thinking === false) {
+        // For OpenAI-compatible gateways/proxies (e.g. SenseNova, vLLM, SGLang, DashScope, Zhipu)
+        // explicitly disable reasoning when requested so non-thinking utility calls (like the shell classifier)
+        // do not exhaust max_tokens inside <think> / reasoning_content.
+        (params as any).chat_template_kwargs = { enable_thinking: false };
     }
 
     return params;
@@ -300,6 +310,7 @@ export class OpenAIProvider implements AIProvider {
         thinking?: boolean;
         reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
+        responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
         const client = this.createClient(options.config);
         const baseUrl = options.config?.baseUrl || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;

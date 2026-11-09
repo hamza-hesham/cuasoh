@@ -10,6 +10,16 @@ export const DEFAULT_SYSTEM_ONE_ENDPOINT = "https://openrouter.ai/api/v1/systemo
  */
 export const DEFAULT_RISK_THRESHOLD = 0.3;
 
+/**
+ * Default lower risk probability bound below which System One confidently allows a command.
+ */
+export const DEFAULT_LOW_RISK_THRESHOLD = 0.15;
+
+/**
+ * Default upper risk probability bound above which System One confidently denies a command.
+ */
+export const DEFAULT_HIGH_RISK_THRESHOLD = 0.6;
+
 // ── Question Schema Types (/v1/systemone specification) ────────
 
 export interface NoulQuestion {
@@ -125,6 +135,8 @@ export interface ResolvedSystemOneConfig {
     baseUrl: string;
     apiKey?: string | undefined;
     threshold: number;
+    lowThreshold?: number | undefined;
+    highThreshold?: number | undefined;
 }
 
 export interface QuerySystemOneOptions<TQuestions extends Record<string, SystemOneQuestion>> {
@@ -152,6 +164,13 @@ export function normalizeSystemOneEndpoint(rawUrl?: string): string {
         return `${trimmed}/systemone`;
     }
     return `${trimmed}/v1/systemone`;
+}
+
+function parseUnitIntervalNumber(raw: unknown): number | undefined {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > 1) {
+        return undefined;
+    }
+    return raw;
 }
 
 /**
@@ -218,16 +237,25 @@ export function resolveSystemOneConfig(config?: AppConfig | null): ResolvedSyste
         settingsSysOne?.threshold ??
         (process.env.SYSTEM_ONE_THRESHOLD ? Number(process.env.SYSTEM_ONE_THRESHOLD) : undefined);
 
-    const threshold =
-        typeof rawThreshold === "number" && Number.isFinite(rawThreshold) && rawThreshold >= 0 && rawThreshold <= 1
-            ? rawThreshold
-            : DEFAULT_RISK_THRESHOLD;
+    const threshold = parseUnitIntervalNumber(rawThreshold) ?? DEFAULT_RISK_THRESHOLD;
+
+    const rawLowThreshold =
+        settingsSysOne?.lowThreshold ??
+        (process.env.SYSTEM_ONE_LOW_THRESHOLD ? Number(process.env.SYSTEM_ONE_LOW_THRESHOLD) : undefined);
+    const lowThreshold = parseUnitIntervalNumber(rawLowThreshold);
+
+    const rawHighThreshold =
+        settingsSysOne?.highThreshold ??
+        (process.env.SYSTEM_ONE_HIGH_THRESHOLD ? Number(process.env.SYSTEM_ONE_HIGH_THRESHOLD) : undefined);
+    const highThreshold = parseUnitIntervalNumber(rawHighThreshold);
 
     return {
         model,
         baseUrl,
         apiKey,
         threshold,
+        ...(lowThreshold !== undefined ? { lowThreshold } : {}),
+        ...(highThreshold !== undefined ? { highThreshold } : {}),
     };
 }
 
@@ -334,7 +362,7 @@ export async function querySystemOne<TQuestions extends Record<string, SystemOne
     baseUrl,
     apiKey,
     signal,
-    timeoutMs = 8_000,
+    timeoutMs = Number(process.env.SYSTEM_ONE_TIMEOUT_MS) || 8_000,
 }: QuerySystemOneOptions<TQuestions>): Promise<SystemOneResponse<TQuestions>> {
     const endpoint = normalizeSystemOneEndpoint(baseUrl);
     const headers: Record<string, string> = {

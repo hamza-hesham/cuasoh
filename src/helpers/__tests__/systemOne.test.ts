@@ -19,6 +19,8 @@ describe("systemOne helper", () => {
         delete process.env.SYSTEM_ONE_BASE_URL;
         delete process.env.SYSTEM_ONE_API_KEY;
         delete process.env.SYSTEM_ONE_THRESHOLD;
+        delete process.env.SYSTEM_ONE_LOW_THRESHOLD;
+        delete process.env.SYSTEM_ONE_HIGH_THRESHOLD;
         delete process.env.TYPESAFE_API_KEY;
         delete process.env.OPENROUTER_API_KEY;
         delete process.env.OPENAI_API_KEY;
@@ -102,6 +104,21 @@ describe("systemOne helper", () => {
                 baseUrl: "https://custom.gateway.ai/v1/systemone",
                 apiKey: "sys1-secret",
                 threshold: 0.3,
+            });
+        });
+
+        it("resolves optional lowThreshold and highThreshold from config or environment variables", () => {
+            process.env.SYSTEM_ONE_MODEL = "clef-flash";
+            process.env.SYSTEM_ONE_LOW_THRESHOLD = "0.12";
+            process.env.SYSTEM_ONE_HIGH_THRESHOLD = "0.55";
+
+            expect(resolveSystemOneConfig(null)).toEqual({
+                model: "clef-flash",
+                baseUrl: DEFAULT_SYSTEM_ONE_ENDPOINT,
+                apiKey: undefined,
+                threshold: 0.3,
+                lowThreshold: 0.12,
+                highThreshold: 0.55,
             });
         });
 

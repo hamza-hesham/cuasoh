@@ -8,8 +8,12 @@ export interface SystemOneConfig {
     baseUrl?: string;
     /** Optional dedicated API key; falls back to OpenRouter/active provider key or env vars */
     apiKey?: string;
-    /** Probability threshold (0..1) above which `is_risky` rejects the command (default: 0.5) */
+    /** Probability threshold (0..1) above which `is_risky` rejects the command (default: 0.3) */
     threshold?: number;
+    /** Lower probability bound (0..1) below which System One confidently allows without LLM escalation (default: 0.15) */
+    lowThreshold?: number;
+    /** Upper probability bound (0..1) above which System One confidently denies without LLM escalation (default: 0.6) */
+    highThreshold?: number;
 }
 
 export interface AppConfig {

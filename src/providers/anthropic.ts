@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 const ANTHROPIC_MODELS: ModelInfo[] = [
     { name: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4" },
@@ -103,6 +103,7 @@ export class AnthropicProvider implements AIProvider {
         signal?: AbortSignal;
         thinking?: boolean;
         maxTokens?: number;
+        responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
         const apiKey = options.config?.apiKey || process.env.ANTHROPIC_API_KEY || "";
         const client = new Anthropic({ apiKey });
