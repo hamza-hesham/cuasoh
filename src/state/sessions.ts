@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import type { ChatMessage } from "../providers/types.js";
 import type { Task } from "../helpers/types.js";
 import type { AgentMode } from "../agents/modes.js";
+import type { ShellApprovalRule } from "../tools/guards/shell-classifier/types.js";
 import { getDefaultSession } from "./appstate.js";
 import { getSessionDir, getSessionsDir, getSessionsIndexFile, getProjectsDir } from "./paths.js";
 
@@ -17,6 +18,8 @@ export type SessionSettings = {
     compactionStrategy?: "transcript" | "cache" | undefined;
     /** Additional directories the agent is allowed to access and edit in this session. */
     allowedDirs?: string[] | undefined;
+    /** Structured semantic and exact shell approval rules approved by the user for this session. */
+    shellApprovalRules?: ShellApprovalRule[] | undefined;
 }
 
 // --- Session Flag Types ---
