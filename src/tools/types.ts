@@ -1,5 +1,9 @@
 import type { ToolPreview } from "./utils/getToolPreview.js";
 import type { ChatMessage } from "../providers/types.js";
+import type {
+    ShellApprovalChoice,
+    ShellApprovalRule,
+} from "./guards/shell-classifier/types.js";
 
 
 export interface ToolDefinition {
@@ -40,6 +44,8 @@ export interface ToolContext {
 }
 
 
+export type ClassifierTier = "static" | "system_one" | "llm";
+
 /**
  * The verdict returned by a tool's guard function.
  *
@@ -48,20 +54,45 @@ export interface ToolContext {
  * - "deny"    → block execution entirely, return `reason` as the tool result
  */
 export type GuardVerdict =
-    | { action: "allow" }
+    | {
+          action: "allow";
+          /** Which classifier tier allowed the command ("static" | "system_one" | "llm"). */
+          tier?: ClassifierTier | undefined;
+          /** Optional risk category from the shell classifier. */
+          category?: string | undefined;
+          /** Optional reason from the classifier. */
+          reason?: string | undefined;
+          /** Optional risk probability from System One. */
+          probability?: number | undefined;
+      }
     | {
           action: "confirm";
           reason: string;
           /** When true, requires user confirmation even when Auto Mode (autoAcceptEdits) is enabled. */
           forceConfirm?: boolean | undefined;
-          /** Alias for forceConfirm: when true, requires user confirmation even in Auto Mode. */
-          force?: boolean | undefined;
           /** Optional directory path outside allowedDirs that can be added to allowedDirs on approval. */
           targetDir?: string | undefined;
+          /** Structured semantic or exact session approval choice offered to the user. */
+          approvalChoice?: ShellApprovalChoice | undefined;
+          /** Structured approval rule(s) associated with `approvalChoice`. */
+          approvalRules?: ShellApprovalRule[] | undefined;
           /** Optional risk category from the shell classifier. */
           category?: string | undefined;
+          /** Which classifier tier flagged the command ("static" | "system_one" | "llm"). */
+          tier?: ClassifierTier | undefined;
+          /** Optional risk probability from System One. */
+          probability?: number | undefined;
       }
-    | { action: "deny"; reason: string };
+    | {
+          action: "deny";
+          reason: string;
+          /** Optional risk category from the shell classifier. */
+          category?: string | undefined;
+          /** Which classifier tier denied the command ("static" | "system_one" | "llm"). */
+          tier?: ClassifierTier | undefined;
+          /** Optional risk probability from System One. */
+          probability?: number | undefined;
+      };
 
 
 
@@ -71,6 +102,12 @@ export interface ToolResultMetadata {
 
     /** What the guard decided */
     guardVerdict?: GuardVerdict | undefined;
+
+    /** Which classifier tier allowed or denied a shell tool call ("static" | "system_one" | "llm") */
+    classifierTier?: ClassifierTier | undefined;
+
+    /** Risk category assigned by the shell classifier */
+    classifierCategory?: string | undefined;
 
     // ── File tool metadata ──
     filesRead?: string[] | undefined;
@@ -155,7 +192,8 @@ export type ConfirmationCallback = (
     toolName: string,
     args: Record<string, any>,
     preview: ToolPreview,
-    verdict?: Extract<GuardVerdict, { action: "confirm" }>,
+    verdict?: Extract<GuardVerdict, { action: "confirm" }> | undefined,
+    signal?: AbortSignal | undefined,
 ) => Promise<boolean>;
 
 

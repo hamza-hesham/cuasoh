@@ -7,6 +7,7 @@ import { runAgentLoop } from "../../helpers/agentLoop.js";
 import { loadConfig } from "../../config.js";
 import { getProvider } from "../../providers/registry.js";
 import { sessionStore } from "../../state/SessionProvider.js";
+import { globalRequestToolConfirmation } from "../../state/UIProvider.js";
 import { getSessionDir } from "../../state/paths.js";
 import * as fs from "fs/promises";
 import * as path from "path";
@@ -76,6 +77,7 @@ export async function executeSubAgent(
             tools,
             signal: controller.signal,
             dispatchContext: { agentId: id, agentRole: role, sessionId: session?.id },
+            ...(globalRequestToolConfirmation ? { requestToolConfirmation: globalRequestToolConfirmation } : {}),
         });
 
         for await (const event of generator) {

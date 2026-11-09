@@ -451,6 +451,12 @@ export class ShellTaskManager {
                         NO_COLOR: '1',
                         GIT_PAGER: 'cat',
                         PAGER: 'cat',
+                        GIT_CONFIG_NOSYSTEM: '1',
+                        GIT_CONFIG_COUNT: '2',
+                        GIT_CONFIG_KEY_0: 'core.fsmonitor',
+                        GIT_CONFIG_VALUE_0: 'false',
+                        GIT_CONFIG_KEY_1: 'core.pager',
+                        GIT_CONFIG_VALUE_1: 'cat',
                     },
                 };
                 if (resolvedCwd) {
@@ -751,6 +757,24 @@ export class ShellTaskManager {
             result += `- ID: ${task.id} | Command: '${task.command}' | Shell: ${task.shell}${ownerInfo}${cwdInfo} | Status: ${task.status}\n`;
         }
         return result;
+    }
+
+    public getTask(id: string): ShellTask | undefined {
+        this.evictStale();
+        const task = this.tasks.get(id);
+        if (!task) return undefined;
+        return {
+            id: task.id,
+            command: task.command,
+            shell: task.shell,
+            owner: task.owner || 'main',
+            output: task.output,
+            status: task.status,
+            ...(task.cwd !== undefined ? { cwd: task.cwd } : {}),
+            ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
+            ...(task.startTime !== undefined ? { startTime: task.startTime } : {}),
+            ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
+        };
     }
 
     public getAllTasks(ownerFilter?: string): ShellTask[] {

@@ -209,6 +209,12 @@ export class ToolRegistry {
             verdict = await spec.guard(coercedArgs, ctx);
         }
 
+        const guardMetadata = {
+            guardVerdict: verdict,
+            ...(verdict.tier ? { classifierTier: verdict.tier } : {}),
+            ...(verdict.category ? { classifierCategory: verdict.category } : {}),
+        };
+
         // 3. Handle guard verdict
         if (verdict.action === "deny") {
             return {
@@ -216,24 +222,42 @@ export class ToolRegistry {
                 status: "denied",
                 metadata: {
                     durationMs: Date.now() - startTime,
-                    guardVerdict: verdict,
+                    ...guardMetadata,
                 },
             };
         }
 
         if (verdict.action === "confirm") {
             const session = sessionStore.getSnapshot();
-            // Skip confirmation if auto-accept is enabled
-            if (!session?.settings.autoAcceptEdits && confirm) {
-                const preview = this.getPreview(name, coercedArgs);
-                const confirmed = await confirm(name, coercedArgs, preview);
-                if (!confirmed) {
+            const isForced = verdict.forceConfirm === true;
+            // Skip confirmation if auto-accept is enabled, UNLESS forceConfirm is set
+            const mustConfirm = !session?.settings?.autoAcceptEdits || isForced;
+            if (mustConfirm) {
+                if (confirm) {
+                    const preview = this.getPreview(name, coercedArgs);
+                    const confirmed = ctx.signal
+                        ? await confirm(name, coercedArgs, preview, verdict, ctx.signal)
+                        : await confirm(name, coercedArgs, preview, verdict);
+                    if (!confirmed || ctx.signal?.aborted) {
+                        const reasonDetail = verdict.reason && verdict.reason !== "Tool execution cancelled by user"
+                            ? `. Reason: ${verdict.reason}`
+                            : "";
+                        return {
+                            content: `Tool execution cancelled by user${reasonDetail}`,
+                            status: "denied",
+                            metadata: {
+                                durationMs: Date.now() - startTime,
+                                ...guardMetadata,
+                            },
+                        };
+                    }
+                } else if (isForced) {
                     return {
-                        content: "Tool execution cancelled by user",
+                        content: verdict.reason,
                         status: "denied",
                         metadata: {
                             durationMs: Date.now() - startTime,
-                            guardVerdict: verdict,
+                            ...guardMetadata,
                         },
                     };
                 }
@@ -248,7 +272,7 @@ export class ToolRegistry {
             result.metadata = {
                 ...result.metadata,
                 durationMs: Date.now() - startTime,
-                guardVerdict: verdict,
+                ...guardMetadata,
             };
 
             return result;
@@ -263,7 +287,7 @@ export class ToolRegistry {
                 status: "error",
                 metadata: {
                     durationMs: Date.now() - startTime,
-                    guardVerdict: verdict,
+                    ...guardMetadata,
                 },
             };
         }

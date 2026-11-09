@@ -1,5 +1,7 @@
 import { taskManager, BACKGROUND_TIMEOUT_MS, ONE_HOUR_MS } from './ShellTaskManager.js';
-import { defineTool, alwaysConfirm } from "../define.js";
+import { defineTool } from "../define.js";
+import { shellSafetyGuard } from "../guards/shell-classifier.js";
+import { resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 import getToolPreview from "../utils/getToolPreview.js";
 
@@ -22,7 +24,7 @@ export const runShellTool: ToolSpec = defineTool({
             },
             cwd: {
                 type: 'string',
-                description: 'Optional working directory in which to execute the command. Can be absolute or relative to the current working directory. Defaults to the current working directory.'
+                description: 'Optional working directory in which to execute the command. Can be absolute or relative to the session root. Defaults to the session root.'
             },
             timeout: {
                 type: 'number',
@@ -31,7 +33,7 @@ export const runShellTool: ToolSpec = defineTool({
         },
         required: ['command']
     },
-    guard: alwaysConfirm("Shell command execution"),
+    guard: shellSafetyGuard,
     preview: (args) => getToolPreview('run_shell', args),
     tags: ["shell"],
     output: {
@@ -49,7 +51,7 @@ export const runShellTool: ToolSpec = defineTool({
         }
 
         const isBg = typeof background === 'boolean' ? background : undefined;
-        const workingDir = typeof cwd === 'string' && cwd.trim() ? cwd.trim() : undefined;
+        const workingDir = resolveSessionPath(typeof cwd === 'string' && cwd.trim() ? cwd.trim() : '.');
         const owner = ctx?.agentId ?? 'main';
 
         const defaultTimeout = isBg === false ? FOREGROUND_TIMEOUT_MS : ONE_HOUR_MS;

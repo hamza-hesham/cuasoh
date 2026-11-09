@@ -1,5 +1,6 @@
 import { taskManager } from './ShellTaskManager.js';
 import { defineTool } from "../define.js";
+import { manageShellSafetyGuard } from "../guards/shell-classifier.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 
 export const manageShellTool: ToolSpec = defineTool({
@@ -24,6 +25,7 @@ export const manageShellTool: ToolSpec = defineTool({
         },
         required: ['action', 'task_id']
     },
+    guard: manageShellSafetyGuard,
     tags: ["shell"],
     handler: async (args, ctx): Promise<ToolResult> => {
         const { action, task_id, input } = args;

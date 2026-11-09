@@ -272,7 +272,7 @@ export async function* runAgentLoop({
                     const result = await toolRegistry.dispatch(
                         toolCall.function.name,
                         toolCall.function.arguments,
-                        { ...dispatchContext, signal },
+                        { ...dispatchContext, signal, messages: newHistory },
                         requestToolConfirmation
                     );
                     yield { type: 'tool_complete', toolName: toolCall.function.name, result };
