@@ -5,18 +5,20 @@ import { sessionStore } from "../../state/SessionProvider.js";
 import { getBaseDir, getSessionDir, getUserSkillsDir } from "../../state/paths.js";
 import type { GuardVerdict, ToolContext } from "../types.js";
 
+function expandLeadingTilde(rawPath: string): string {
+    if (rawPath === "~") return os.homedir();
+    if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
+        // Joining here would erase symlink/.. components before physical resolution.
+        return `${os.homedir()}${path.sep}${rawPath.slice(2)}`;
+    }
+    return rawPath;
+}
+
 /**
  * Expands a leading `~` or `~/...` to the current user's home directory.
  */
 export function expandTilde(rawPath: string): string {
-    const trimmed = rawPath.trim();
-    if (trimmed === "~") {
-        return os.homedir();
-    }
-    if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-        return path.join(os.homedir(), trimmed.slice(2));
-    }
-    return trimmed;
+    return expandLeadingTilde(rawPath.trim());
 }
 
 /**
@@ -30,23 +32,62 @@ export function resolveSessionPath(rawPath: string, baseDir?: string): string {
     return path.resolve(effectiveBase, expanded);
 }
 
-function resolveRealPathOrAncestors(rawPath: string): string {
-    const abs = path.resolve(expandTilde(rawPath));
-    const tail: string[] = [];
-    let current = abs;
-    while (true) {
-        try {
-            const real = fsSync.realpathSync(current);
-            return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
-        } catch {
-            const parent = path.dirname(current);
-            if (parent === current) {
-                return abs;
-            }
-            tail.push(path.basename(current));
-            current = parent;
-        }
+/**
+ * Resolves a path using physical filesystem components, including symlinks before
+ * `..`. Unlike `path.resolve` (and Node's non-native realpath), this does not
+ * normalize the input before following symlinks. Missing suffixes and dangling
+ * symlink targets are resolved against their nearest physical ancestor.
+ *
+ * The default base matches `resolveSessionPath`. Literal filename whitespace is
+ * preserved. Unresolvable symlink cycles throw rather than becoming trusted paths.
+ */
+export function resolvePhysicalPath(rawPath: string, baseDir?: string): string {
+    const expanded = expandLeadingTilde(rawPath);
+    const base = expandLeadingTilde(baseDir || sessionStore.getSnapshot()?.rootPath || process.cwd());
+    const absoluteBase = path.isAbsolute(base) ? base : `${process.cwd()}${path.sep}${base}`;
+    const absolute = path.isAbsolute(expanded) ? expanded : `${absoluteBase}${path.sep}${expanded}`;
+
+    try {
+        return fsSync.realpathSync.native(absolute);
+    } catch {
+        // Resolve component by component when one or more final ancestors do not exist.
     }
+
+    const separators = path.sep === "\\" ? /[\\/]+/ : /\/+/;
+    let resolved = path.parse(absolute).root;
+    const pending = absolute.slice(resolved.length).split(separators);
+    let followedLinks = 0;
+    while (pending.length > 0) {
+        const component = pending.shift()!;
+        if (!component || component === ".") continue;
+        if (component === "..") {
+            resolved = path.dirname(resolved);
+            continue;
+        }
+        const candidate = path.join(resolved, component);
+        try {
+            resolved = fsSync.realpathSync.native(candidate);
+            continue;
+        } catch {
+            // A dangling symlink still determines where a future file will be created.
+        }
+        let linkTarget: string;
+        try {
+            linkTarget = fsSync.readlinkSync(candidate);
+        } catch {
+            resolved = candidate;
+            continue;
+        }
+        if (++followedLinks > 40) {
+            throw new Error(`Too many symbolic links while resolving path: ${rawPath}`);
+        }
+        if (path.isAbsolute(linkTarget)) {
+            resolved = path.parse(linkTarget).root;
+            linkTarget = linkTarget.slice(resolved.length);
+        }
+        pending.unshift(...linkTarget.split(separators));
+    }
+    return resolved;
 }
 
 /**
@@ -55,11 +96,15 @@ function resolveRealPathOrAncestors(rawPath: string): string {
  * or symlinks escaping `/foo/bar`).
  */
 export function isInside(targetPath: string, dirPath: string): boolean {
-    const resolvedTarget = resolveRealPathOrAncestors(targetPath);
-    const resolvedDir = resolveRealPathOrAncestors(dirPath);
-    if (resolvedTarget === resolvedDir) return true;
-    const rel = path.relative(resolvedDir, resolvedTarget);
-    return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+    try {
+        const resolvedTarget = resolvePhysicalPath(targetPath);
+        const resolvedDir = resolvePhysicalPath(dirPath);
+        if (resolvedTarget === resolvedDir) return true;
+        const rel = path.relative(resolvedDir, resolvedTarget);
+        return Boolean(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -89,28 +134,28 @@ export function getAllowedPaths(
 
     const paths: string[] = [];
     if (rootPath) {
-        paths.push(path.resolve(expandTilde(rootPath)));
+        paths.push(resolvePhysicalPath(rootPath, process.cwd()));
     }
     if (sessionId) {
         if (path.isAbsolute(sessionId)) {
-            paths.push(path.resolve(sessionId));
+            paths.push(resolvePhysicalPath(sessionId));
         } else {
-            paths.push(path.resolve(getSessionDir(sessionId)));
+            paths.push(resolvePhysicalPath(getSessionDir(sessionId)));
         }
     }
 
     // Always allow user skills directories in ~/.lite-code and /.lite-code
     const baseDir = getBaseDir();
-    paths.push(path.resolve(getUserSkillsDir()));
-    paths.push(path.resolve(path.join(baseDir, "skills")));
+    paths.push(resolvePhysicalPath(getUserSkillsDir()));
+    paths.push(resolvePhysicalPath(path.join(baseDir, "skills")));
     if (process.env.LITE_CODE_USER_SKILLS_DIR) {
-        paths.push(path.resolve(expandTilde(process.env.LITE_CODE_USER_SKILLS_DIR)));
+        paths.push(resolvePhysicalPath(process.env.LITE_CODE_USER_SKILLS_DIR));
     }
-    paths.push(path.resolve("/.lite-code/skills"));
+    paths.push(resolvePhysicalPath("/.lite-code/skills"));
 
     for (const dir of userDirs) {
         if (dir && typeof dir === "string" && dir.trim()) {
-            paths.push(resolveSessionPath(dir, rootPath));
+            paths.push(resolvePhysicalPath(dir, rootPath));
         }
     }
     return [...new Set(paths)];
@@ -124,7 +169,7 @@ export function getUserAllowedDirs(): string[] {
     if (!session) return [];
     const rootPath = session.rootPath || process.cwd();
     const raw = session.settings?.allowedDirs ?? [];
-    return [...new Set(raw.filter(Boolean).map(d => resolveSessionPath(d, rootPath)))];
+    return [...new Set(raw.filter(Boolean).map(d => resolvePhysicalPath(d, rootPath)))];
 }
 
 /**
@@ -132,7 +177,7 @@ export function getUserAllowedDirs(): string[] {
  * If `rawPath` points to an existing file on disk, resolves to its parent directory.
  */
 export function normalizeAllowedDirInput(rawPath: string, baseDir?: string): string {
-    const resolved = resolveSessionPath(rawPath, baseDir);
+    const resolved = resolvePhysicalPath(rawPath, baseDir);
     try {
         const stat = fsSync.statSync(resolved);
         if (stat.isFile()) {
@@ -155,7 +200,7 @@ export function addAllowedDir(dirPath: string): string {
         const rootPath = prev.rootPath || process.cwd();
         const existing = (prev.settings?.allowedDirs ?? [])
             .filter(Boolean)
-            .map(d => resolveSessionPath(d, rootPath));
+            .map(d => resolvePhysicalPath(d, rootPath));
         if (existing.includes(normalized)) {
             return prev;
         }
@@ -181,7 +226,7 @@ export function removeAllowedDir(dirOrIndex: string): { removed: boolean; path?:
     const rootPath = session.rootPath || process.cwd();
     const existing = (session.settings?.allowedDirs ?? [])
         .filter(Boolean)
-        .map(d => resolveSessionPath(d, rootPath));
+        .map(d => resolvePhysicalPath(d, rootPath));
 
     if (existing.length === 0) {
         return { removed: false };
@@ -193,7 +238,7 @@ export function removeAllowedDir(dirOrIndex: string): { removed: boolean; path?:
     if (Number.isInteger(asNumber) && asNumber >= 1 && asNumber <= existing.length) {
         targetToRemove = existing[asNumber - 1];
     } else {
-        const resolved = resolveSessionPath(trimmed, rootPath);
+        const resolved = resolvePhysicalPath(trimmed, rootPath);
         if (existing.includes(resolved)) {
             targetToRemove = resolved;
         }
@@ -208,7 +253,7 @@ export function removeAllowedDir(dirOrIndex: string): { removed: boolean; path?:
         const prevRoot = prev.rootPath || process.cwd();
         const filtered = (prev.settings?.allowedDirs ?? [])
             .filter(Boolean)
-            .map(d => resolveSessionPath(d, prevRoot))
+            .map(d => resolvePhysicalPath(d, prevRoot))
             .filter(d => d !== targetToRemove);
         return {
             ...prev,
@@ -290,7 +335,7 @@ export function pathSafetyGuard(
         return { action: "deny", reason: "A file or directory path is required" };
     }
 
-    const normalizedPath = resolveSessionPath(rawPath);
+    const normalizedPath = resolvePhysicalPath(rawPath);
     const session = sessionStore.getSnapshot();
 
     // In plan mode, only allow writes to the session directory
@@ -299,7 +344,7 @@ export function pathSafetyGuard(
     }
 
     // Block direct writes/edits inside .git/ (prevents core.fsmonitor / core.pager / hook execution in Auto Mode)
-    const relToRoot = session?.rootPath ? path.relative(path.resolve(session.rootPath), normalizedPath) : "";
+    const relToRoot = session?.rootPath ? path.relative(resolvePhysicalPath(session.rootPath), normalizedPath) : "";
     const pathSegments = normalizedPath.split(path.sep);
     if (pathSegments.includes(".git") || relToRoot === ".git" || relToRoot.startsWith(`.git${path.sep}`)) {
         return {
@@ -339,7 +384,7 @@ export function pathReadGuard(
         return { action: "deny", reason: "A file or directory path is required" };
     }
 
-    const normalizedPath = resolveSessionPath(rawPath);
+    const normalizedPath = resolvePhysicalPath(rawPath);
     const session = sessionStore.getSnapshot();
 
     if (!isWithinAllowedPaths(normalizedPath)) {
