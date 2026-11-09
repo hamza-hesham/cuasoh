@@ -31,6 +31,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder, focus = true 
                     value={value}
                     onChange={onChange}
                     onSubmit={onSubmit}
+                    tokenizePaste={true}
                     focus={focus}
                     placeholder={placeholder ?? "Type a message or / for commands..."}
                 />

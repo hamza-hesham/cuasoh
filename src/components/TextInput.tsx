@@ -9,6 +9,7 @@ interface TextInputProps {
     placeholder?: string;
     focus?: boolean;
     showCursor?: boolean;
+    tokenizePaste?: boolean;
 }
 
 function findPrevWordBoundary(text: string, cursor: number): number {
@@ -62,12 +63,18 @@ export default function TextInput({
     placeholder = '',
     focus = true,
     showCursor = true,
+    tokenizePaste = false,
 }: TextInputProps) {
     // Refs are the source of truth for keystroke handling.
     // Updated synchronously so rapid keystrokes always see the latest state,
     // unlike props/useState which lag behind due to React batching.
     const valueRef = useRef(value);
     const cursorRef = useRef(value.length);
+
+    // Paste tokens storage and continuation tracking
+    const pastedTextsRef = useRef<{ id: number; token: string; content: string }[]>([]);
+    const activePasteRef = useRef<{ id: number; lastTime: number } | null>(null);
+    const nextPasteIdRef = useRef<number>(1);
 
     // Only used to trigger re-renders for visual updates
     const [, setTick] = useState(0);
@@ -76,6 +83,13 @@ export default function TextInput({
     // (e.g. replacing pasted text with a token, or clearing on submit).
     // This runs during render, before any useInput callbacks can fire.
     if (valueRef.current !== value) {
+        if (value === '') {
+            pastedTextsRef.current = [];
+            activePasteRef.current = null;
+        } else if (pastedTextsRef.current.length > 0) {
+            // Keep only tokens that still exist in the new value
+            pastedTextsRef.current = pastedTextsRef.current.filter(pt => value.includes(pt.token));
+        }
         cursorRef.current = remapCursor(valueRef.current, value, cursorRef.current);
         valueRef.current = value;
     }
@@ -89,6 +103,9 @@ export default function TextInput({
         //   - Ctrl+Delete, Meta+Delete for forward word deletion
         // Terminal focus reports (ESC[I / ESC[O) must never be typed as text.
         if (/^(\x1b)?\[[IO]$/.test(input)) return;
+        // Bracketed paste markers (ESC[200~ / ESC[201~)
+        if (/^(\x1b)?\[20[01]~$/.test(input)) return;
+        if (input === '\u000f' || (key.ctrl && input === 'o')) return;
         if (key.upArrow || key.downArrow) return;
         if (key.tab || (key.shift && key.tab)) return;
         if (key.escape) return;
@@ -113,6 +130,19 @@ export default function TextInput({
         let next = current;
         let nextCursor = cursor;
 
+        const findTokenAt = (pos: number) => {
+            if (!tokenizePaste || pastedTextsRef.current.length === 0) return null;
+            for (const pt of pastedTextsRef.current) {
+                const start = current.indexOf(pt.token);
+                if (start !== -1) {
+                    const end = start + pt.token.length;
+                    if (pos >= start && pos <= end) {
+                        return { pt, start, end };
+                    }
+                }
+            }
+            return null;
+        };
 
         const isBackspace = key.backspace || key.delete;
 
@@ -134,50 +164,120 @@ export default function TextInput({
             key.return && !isNewline && cursor > 0 && current[cursor - 1] === '\\';
 
         if (key.return && !isNewline && !isBackslashNewline) {
-            onSubmit?.(valueRef.current);
+            activePasteRef.current = null;
+            let finalValue = valueRef.current;
+            if (tokenizePaste && pastedTextsRef.current.length > 0) {
+                for (const pt of pastedTextsRef.current) {
+                    finalValue = finalValue.replaceAll(pt.token, () => pt.content);
+                }
+            }
+            pastedTextsRef.current = [];
+            onSubmit?.(finalValue);
             return;
         }
 
         if (isBackslashNewline) {
+            activePasteRef.current = null;
             next = current.slice(0, cursor - 1) + '\n' + current.slice(cursor);
             nextCursor = cursor;
         } else if (isNewline) {
+            activePasteRef.current = null;
             next = current.slice(0, cursor) + '\n' + current.slice(cursor);
             nextCursor = cursor + 1;
         } else if (isWordDeleteBackward) {
-            if (cursor > 0) {
+            activePasteRef.current = null;
+            const tokenMatch = findTokenAt(cursor);
+            if (tokenMatch && cursor > tokenMatch.start) {
+                next = current.slice(0, tokenMatch.start) + current.slice(tokenMatch.end);
+                nextCursor = tokenMatch.start;
+                pastedTextsRef.current = pastedTextsRef.current.filter(p => p.id !== tokenMatch.pt.id);
+            } else if (cursor > 0) {
                 const prevBoundary = findPrevWordBoundary(current, cursor);
                 next = current.slice(0, prevBoundary) + current.slice(cursor);
                 nextCursor = prevBoundary;
             }
         } else if (isWordDeleteForward) {
+            activePasteRef.current = null;
             if (cursor < current.length) {
                 const nextBoundary = findNextWordBoundary(current, cursor);
                 next = current.slice(0, cursor) + current.slice(nextBoundary);
                 nextCursor = cursor;
             }
         } else if (key.leftArrow) {
-            if (key.ctrl || key.meta) {
+            activePasteRef.current = null;
+            const tokenMatch = findTokenAt(cursor);
+            if (tokenMatch && cursor === tokenMatch.end && !key.ctrl && !key.meta) {
+                nextCursor = tokenMatch.start;
+            } else if (key.ctrl || key.meta) {
                 nextCursor = findPrevWordBoundary(current, cursor);
             } else {
                 nextCursor = Math.max(0, cursor - 1);
             }
         } else if (key.rightArrow) {
-            if (key.ctrl || key.meta) {
+            activePasteRef.current = null;
+            const tokenMatch = findTokenAt(cursor);
+            if (tokenMatch && cursor === tokenMatch.start && !key.ctrl && !key.meta) {
+                nextCursor = tokenMatch.end;
+            } else if (key.ctrl || key.meta) {
                 nextCursor = findNextWordBoundary(current, cursor);
             } else {
                 nextCursor = Math.min(current.length, cursor + 1);
             }
         } else if (isBackspace) {
-            if (cursor > 0) {
+            activePasteRef.current = null;
+            const tokenMatch = findTokenAt(cursor);
+            if (tokenMatch && cursor > tokenMatch.start) {
+                next = current.slice(0, tokenMatch.start) + current.slice(tokenMatch.end);
+                nextCursor = tokenMatch.start;
+                pastedTextsRef.current = pastedTextsRef.current.filter(p => p.id !== tokenMatch.pt.id);
+            } else if (cursor > 0) {
                 next = current.slice(0, cursor - 1) + current.slice(cursor);
                 nextCursor = cursor - 1;
             }
         } else {
             if (!input) return;
-            // Normal character input or paste (multi-char input)
-            next = current.slice(0, cursor) + input + current.slice(cursor);
-            nextCursor = cursor + input.length;
+
+            // Strip bracketed paste control codes if embedded
+            const cleanedInput = input.replace(/\x1b\[20[01]~/g, '').replace(/\[20[01]~/g, '');
+            if (!cleanedInput) return;
+
+            // Normalize newlines (\r\n and \r to \n)
+            const normalizedInput = cleanedInput.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+            if (tokenizePaste) {
+                // Check if this input is a fast continuation chunk of an existing paste
+                const isContinuation = activePasteRef.current && (Date.now() - activePasteRef.current.lastTime < 300);
+                const activePaste = isContinuation
+                    ? pastedTextsRef.current.find(p => p.id === activePasteRef.current?.id)
+                    : null;
+
+                if (activePaste) {
+                    activePaste.content += normalizedInput;
+                    activePasteRef.current = { id: activePaste.id, lastTime: Date.now() };
+                    setTick(n => n + 1);
+                    return;
+                }
+
+                // Check if this input should initiate a new paste token
+                const isNewPaste = normalizedInput.includes('\n') || normalizedInput.length > 80;
+                if (isNewPaste) {
+                    const tokenId = nextPasteIdRef.current++;
+                    const token = `[Pasted Text #${tokenId}]`;
+                    pastedTextsRef.current.push({ id: tokenId, token, content: normalizedInput });
+                    activePasteRef.current = { id: tokenId, lastTime: Date.now() };
+
+                    next = current.slice(0, cursor) + token + current.slice(cursor);
+                    nextCursor = cursor + token.length;
+                } else {
+                    activePasteRef.current = null;
+                    next = current.slice(0, cursor) + normalizedInput + current.slice(cursor);
+                    nextCursor = cursor + normalizedInput.length;
+                }
+            } else {
+                activePasteRef.current = null;
+                next = current.slice(0, cursor) + normalizedInput + current.slice(cursor);
+                nextCursor = cursor + normalizedInput.length;
+            }
         }
 
         // Update refs synchronously — the next keystroke will see these

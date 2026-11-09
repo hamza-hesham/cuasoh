@@ -117,6 +117,8 @@ export const WelcomeMessage = React.memo(
 
         const env = getStartupEnv();
         const gitBranch = env?.gitBranch ?? null;
+        const unstagedCount = env?.unstagedCount ?? 0;
+        const ecosystem = env?.ecosystem ?? null;
 
         const rootDir = process.cwd();
         const maxPathLen = isWide ? Math.min(36, Math.max(20, terminalWidth - 52)) : 30;
@@ -127,7 +129,7 @@ export const WelcomeMessage = React.memo(
         }
         const isFreshSession = initialIsFreshSession;
 
-        const suggestedPrompts = [
+        const suggestedPrompts = env?.suggestedPrompts ?? [
             'Explain the architecture of this project',
             'Find and fix failing unit tests',
             'Review unstaged git diff',
@@ -135,11 +137,19 @@ export const WelcomeMessage = React.memo(
 
         const quickKeysRow = (
             <Box flexDirection="row" gap={1} flexWrap="wrap">
+                <Box flexDirection="row"><Text color="cyan" bold>Tab</Text><Text color="gray"> Mode</Text></Box>
+                <Text color="gray">·</Text>
+                <Box flexDirection="row"><Text color="cyan" bold>Shift+Tab</Text><Text color="gray"> Effort</Text></Box>
+                <Text color="gray">·</Text>
+                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+Y</Text><Text color="gray"> Auto-Accept</Text></Box>
+                <Text color="gray">·</Text>
                 <Box flexDirection="row"><Text color="cyan" bold>Ctrl+T</Text><Text color="gray"> Tasks</Text></Box>
                 <Text color="gray">·</Text>
                 <Box flexDirection="row"><Text color="cyan" bold>Ctrl+A</Text><Text color="gray"> Agents</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+O</Text><Text color="gray"> Details</Text></Box>
+                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+S</Text><Text color="gray"> Shell</Text></Box>
+                <Text color="gray">·</Text>
+                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+O</Text><Text color="gray"> Logs</Text></Box>
                 <Text color="gray">·</Text>
                 <Box flexDirection="row"><Text color="cyan" bold>/</Text><Text color="gray"> Commands</Text></Box>
             </Box>
@@ -155,8 +165,15 @@ export const WelcomeMessage = React.memo(
                         </Box>
                         <Text color="white">
                             {displayPath}
-                            {gitBranch ? <Text color="magenta"> ({gitBranch})</Text> : null}
+                            {gitBranch ? (
+                                <Text color="magenta"> ({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})</Text>
+                            ) : null}
                         </Text>
+                        {ecosystem && (
+                            <Text color="gray">
+                                Ecosystem: <Text color="yellow">{ecosystem}</Text>
+                            </Text>
+                        )}
                         {displayModel && (
                             <Text color="gray">
                                 <Text color="cyan">{displayModel}</Text>
@@ -208,8 +225,18 @@ export const WelcomeMessage = React.memo(
                 <Box flexDirection="row">
                     <Box width={12}><Text color="gray">Workspace:</Text></Box>
                     <Text color="white">{displayPath}</Text>
-                    {gitBranch && <Text color="magenta"> ({gitBranch})</Text>}
+                    {gitBranch && (
+                        <Text color="magenta">
+                            {' '}({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})
+                        </Text>
+                    )}
                 </Box>
+                {ecosystem && (
+                    <Box flexDirection="row">
+                        <Box width={12}><Text color="gray">Ecosystem:</Text></Box>
+                        <Text color="yellow">{ecosystem}</Text>
+                    </Box>
+                )}
                 {displayModel && (
                     <Box flexDirection="row">
                         <Box width={12}><Text color="gray">Model:</Text></Box>
@@ -307,13 +334,14 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
 export const UserMessage = React.memo(
     function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
         const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
+        const displayContent = React.useMemo(() => (content || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n'), [content]);
         return (
             <Box flexDirection="column" marginBottom={1}>
                 <Box flexDirection="row" gap={1}>
                     <Text color="blue" bold>You:</Text>
                     {timeString && <Text color="blackBright">{timeString}</Text>}
                 </Box>
-                <Text wrap="wrap">{content}</Text>
+                <Text wrap="wrap">{displayContent}</Text>
             </Box>
         );
     },

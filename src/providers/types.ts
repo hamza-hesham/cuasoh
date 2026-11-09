@@ -96,6 +96,7 @@ export interface ProviderConnectionConfig {
     apiKey?: string;
     baseUrl?: string;
     customModels?: string;
+    defaultHeaders?: Record<string, string>;
 }
 
 export interface AIProvider {

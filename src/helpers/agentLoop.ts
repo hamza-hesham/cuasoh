@@ -10,6 +10,9 @@ import { truncate } from '../tools/output/truncate.js';
 export type AgentEvent =
     | { type: 'chunk', message: ChatMessage }
     | { type: 'history_update', messages: ChatMessage[] }
+    | { type: 'loading' }
+    | { type: 'thinking' }
+    | { type: 'generating' }
     | { type: 'tool_start', toolName: string }
     | { type: 'tool_complete', toolName: string, result: ToolResult }
     | { type: 'usage', usage: any }
@@ -155,6 +158,7 @@ export async function* runAgentLoop({
     yield* checkAndApplyCompaction();
 
     while (keepLooping && !signal?.aborted) {
+        yield { type: 'loading' };
         const startTime = Date.now();
         const chatOptions: any = {
             model,
@@ -172,6 +176,7 @@ export async function* runAgentLoop({
             let finalResponse = '';
             let finalThinking = '';
             let toolCalls: ToolCall[] = [];
+            let currentStreamPhase: 'loading' | 'thinking' | 'generating' = 'loading';
 
             let assistantMessage: ChatMessage = {
                 role: 'assistant',
@@ -193,6 +198,14 @@ export async function* runAgentLoop({
 
             for await (const chunk of stream) {
                 if (signal?.aborted) break;
+
+                if (chunk.thinking && currentStreamPhase !== 'thinking') {
+                    currentStreamPhase = 'thinking';
+                    yield { type: 'thinking' };
+                } else if (chunk.content && currentStreamPhase !== 'generating') {
+                    currentStreamPhase = 'generating';
+                    yield { type: 'generating' };
+                }
 
                 if (chunk.usage) {
                     const prev: IterationUsage | null = iterationUsage;

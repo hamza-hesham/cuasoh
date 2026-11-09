@@ -1,56 +1,138 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { useListSearch } from '../hooks/useListSearch.js';
+import { SearchField } from './ui/SearchField.js';
 
 export interface Model {
     name: string;
     displayName?: string;
 }
 
-interface ModelSelectorProps {
+export interface ModelSelectorProps {
     models: Model[];
     terminalHeight?: number;
     terminalWidth?: number;
+    maxVisibleCount?: number;
+    listPaddingY?: number;
     onSelect: (model: Model) => void;
-    onCancel: () => void;
+    onCancel?: () => void;
+    title?: string;
+    titleColor?: string;
+    subtitle?: React.ReactNode;
+    actionVerb?: string;
+    borderStyle?: React.ComponentProps<typeof Box>['borderStyle'] | 'none' | false;
+    borderLeft?: boolean;
+    borderRight?: boolean;
+    borderTop?: boolean;
+    borderBottom?: boolean;
+    borderColor?: string;
+    paddingX?: number;
+    paddingY?: number;
 }
 
-export function ModelSelector({ models, terminalHeight, terminalWidth, onSelect, onCancel }: ModelSelectorProps) {
-    const [modelIndex, setModelIndex] = useState(0);
+const modelSearchTerms = (m: Model): readonly (string | undefined)[] => [m.name, m.displayName];
 
-    useInput((_input, key) => {
+export function ModelSelector({
+    models,
+    terminalHeight,
+    terminalWidth,
+    maxVisibleCount,
+    listPaddingY,
+    onSelect,
+    onCancel,
+    title = 'Select a model:',
+    titleColor = 'green',
+    subtitle,
+    actionVerb = 'select',
+    borderStyle = 'single',
+    borderLeft,
+    borderRight,
+    borderTop,
+    borderBottom,
+    borderColor,
+    paddingX,
+    paddingY,
+}: ModelSelectorProps) {
+    const [modelIndex, setModelIndex] = useState(0);
+    const search = useListSearch<Model>(models, modelSearchTerms);
+    const filteredModels = search.filteredItems;
+
+    // Keep the selection valid when the filter changes.
+    useEffect(() => {
+        setModelIndex((prev) => Math.min(prev, Math.max(0, filteredModels.length - 1)));
+    }, [filteredModels.length]);
+
+    useInput((input, key) => {
+        const outcome = search.handleSearchKey(input, key);
+        if (outcome === 'query_changed') {
+            setModelIndex(0);
+            return;
+        }
+        if (outcome === 'handled') {
+            return;
+        }
         if (key.upArrow && modelIndex > 0) {
             setModelIndex(modelIndex - 1);
         }
-        if (key.downArrow && modelIndex < models.length - 1) {
+        if (key.downArrow && modelIndex < filteredModels.length - 1) {
             setModelIndex(modelIndex + 1);
         }
         if (key.return) {
-            const model = models[modelIndex];
+            const model = filteredModels[modelIndex];
             if (model) {
                 onSelect(model);
             }
         }
         if (key.escape) {
-            onCancel();
+            onCancel?.();
         }
     });
 
     // StatusBar takes ~3 lines, ModelSelector padding/border takes ~6 lines.
-    const visibleCount = Math.max(5, (terminalHeight || 24) - 10);
+    const calculatedVisible = Math.max(5, (terminalHeight || 24) - 10);
+    const visibleCount = maxVisibleCount !== undefined
+        ? Math.max(3, maxVisibleCount)
+        : calculatedVisible;
     let startIndex = 0;
-    if (models.length > visibleCount) {
+    if (filteredModels.length > visibleCount) {
         startIndex = modelIndex - Math.floor(visibleCount / 2);
         if (startIndex < 0) startIndex = 0;
-        if (startIndex > models.length - visibleCount) startIndex = models.length - visibleCount;
+        if (startIndex > filteredModels.length - visibleCount) startIndex = filteredModels.length - visibleCount;
     }
-    const visibleModels = models.slice(startIndex, startIndex + visibleCount);
+    const visibleModels = filteredModels.slice(startIndex, startIndex + visibleCount);
+
+    const resolvedBorderStyle = (borderStyle === 'none' || borderStyle === false) ? undefined : borderStyle;
+    const resolvedBorderColor = borderColor ?? (resolvedBorderStyle ? 'cyan' : undefined);
+    const resolvedPaddingX = paddingX !== undefined ? paddingX : (resolvedBorderStyle ? 1 : undefined);
+    const resolvedPaddingY = paddingY !== undefined ? paddingY : (resolvedBorderStyle ? undefined : 1);
 
     return (
-        <Box borderStyle="single" flexDirection="column" borderColor="cyan" width="100%" paddingX={1}>
-            <Text bold color="green">Select a model:</Text>
-            <Box flexDirection="column" paddingY={1}>
+        <Box
+            borderStyle={resolvedBorderStyle}
+            borderLeft={borderLeft}
+            borderRight={borderRight}
+            borderTop={borderTop}
+            borderBottom={borderBottom}
+            flexDirection="column"
+            borderColor={resolvedBorderColor}
+            width="100%"
+            paddingX={resolvedPaddingX}
+            paddingY={resolvedPaddingY}
+        >
+            <Text bold color={titleColor}>{title}</Text>
+            {subtitle}
+            <SearchField
+                query={search.query}
+                isSearching={search.isSearching}
+                placeholder="search models"
+                matchCount={filteredModels.length}
+                totalCount={models.length}
+            />
+            <Box flexDirection="column" paddingY={listPaddingY !== undefined ? listPaddingY : 1}>
                 {models.length === 0 ? (
                     <Text color="yellow">No models found.</Text>
+                ) : filteredModels.length === 0 ? (
+                    <Text color="yellow">No models match "{search.query}".</Text>
                 ) : (
                     visibleModels.map((m, idx) => {
                         const actualIndex = startIndex + idx;
@@ -66,8 +148,10 @@ export function ModelSelector({ models, terminalHeight, terminalWidth, onSelect,
                     })
                 )}
             </Box>
-            {models.length > 0 && (
-                <Text color="gray">Use up/down arrows and Enter to select ({modelIndex + 1}/{models.length}). Esc to cancel.</Text>
+            {filteredModels.length > 0 ? (
+                <Text color="gray">Use up/down arrows and Enter to {actionVerb} ({modelIndex + 1}/{filteredModels.length}). / to search.{onCancel ? ' Esc to cancel.' : ''}</Text>
+            ) : (
+                <Text color="gray">{search.query ? (onCancel ? 'Esc to clear search · Esc to cancel' : 'Esc to clear search') : (onCancel ? 'Esc to cancel' : '')}</Text>
             )}
         </Box>
     );
