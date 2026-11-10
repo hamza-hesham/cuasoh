@@ -38,6 +38,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             abortControllerRef.current = null;
             setStatus('Aborted');
             setIsStreaming(false);
+            setStreamingMessage(null);
             setRunningTool(null);
         }
     }, [])
@@ -50,9 +51,20 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
         const trimmedContent = content.trim();
         const sessionSnapshot = sessionStore.getSnapshot();
+        const originSessionId = sessionSnapshot?.id;
 
         const controller = new AbortController();
         abortControllerRef.current = controller;
+
+        const isCurrentTurn = () =>
+            !controller.signal.aborted &&
+            abortControllerRef.current === controller &&
+            (!originSessionId || sessionStore.getSnapshot()?.id === originSessionId);
+
+        const updateTurnMessages = (nextMessages: ChatMessage[]) => {
+            if (!isCurrentTurn()) return;
+            onMessagesChange(nextMessages);
+        };
 
         if (shouldGenerateTitle(sessionSnapshot)) {
             const targetSessionId = sessionSnapshot!.id;
@@ -120,7 +132,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             let lastUpdateTime = Date.now();
 
             for await (const event of generator) {
-                if (controller.signal.aborted) break;
+                if (!isCurrentTurn()) break;
 
                 switch (event.type) {
                     case 'chunk': {
@@ -132,13 +144,13 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         break;
                     }
                     case 'usage':
-                        if (onTokenUsage) {
+                        if (onTokenUsage && isCurrentTurn()) {
                             onTokenUsage(event.usage);
                         }
                         break;
                     case 'history_update':
                         setStreamingMessage(null);
-                        onMessagesChange(event.messages);
+                        updateTurnMessages(event.messages);
                         break;
                     case 'loading':
                         setStatus('Loading...');
@@ -163,17 +175,18 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         break;
                     case 'done':
                         setStreamingMessage(null);
-                        onMessagesChange(event.messages);
+                        updateTurnMessages(event.messages);
                         setRunningTool(null);
                         break;
                     case 'error':
                         setStreamingMessage(null);
-                        onMessagesChange(event.messages);
+                        updateTurnMessages(event.messages);
                         setRunningTool(null);
                         break;
                     case 'flag':
                         sessionStore.updateSession((prev) => {
                             if (!prev) return prev!;
+                            if (originSessionId && prev.id !== originSessionId) return prev;
                             const existing = prev.flags || [];
                             const isDuplicate = existing.some(f =>
                                 (f.subtype === event.flag.subtype &&
@@ -198,21 +211,24 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             }
         } catch (error: any) {
             console.error("useChat sendMessage error:", error);
-            if (error.name !== "AbortError") {
+            if (error.name !== "AbortError" && isCurrentTurn()) {
                 const errorMessage: ChatMessage = {
                     role: 'command',
                     content: `Error: ${error.message}`,
                     metadata: { time: new Date().toISOString() }
                 };
-                const updated = [...messages, errorMessage]; // In case newHistory wasn't fully updated, but it should be handled in generator usually.
-                onMessagesChange(updated);
+                const latestMessages = sessionStore.getSnapshot()?.messages || newHistory;
+                const updated = [...latestMessages, errorMessage];
+                updateTurnMessages(updated);
             }
         } finally {
-            setStreamingMessage(null);
-            setIsStreaming(false);
-            setStatus("Ready");
-            setRunningTool(null);
-            abortControllerRef.current = null;
+            if (abortControllerRef.current === controller) {
+                setStreamingMessage(null);
+                setIsStreaming(false);
+                setStatus("Ready");
+                setRunningTool(null);
+                abortControllerRef.current = null;
+            }
         }
 
     }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, onTokenUsage, onMessagesChange, setIsStreaming, setStatus]);

@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ToolCall, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ToolCall, ResponseFormat } from "./types.js";
 import {
     DEFAULT_OPENAI_BASE_URL,
     type ReasoningEffortLevel,
@@ -117,6 +117,7 @@ export function buildChatParams(
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
+        toolChoice?: ToolChoice;
         thinking?: boolean;
         reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
@@ -132,11 +133,18 @@ export function buildChatParams(
     const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
         model: options.model,
         messages: mapMessages(options.messages),
-        tools: mapTools(options.tools),
         stream: true,
         // @ts-ignore
         stream_options: { include_usage: true },
     };
+
+    const mappedTools = mapTools(options.tools);
+    if (mappedTools.length > 0) {
+        params.tools = mappedTools;
+        if (options.toolChoice) {
+            params.tool_choice = options.toolChoice;
+        }
+    }
 
     if (options.responseFormat) {
         params.response_format = options.responseFormat;
@@ -312,6 +320,7 @@ export class OpenAIProvider implements AIProvider {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
+        toolChoice?: ToolChoice;
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
@@ -324,13 +333,16 @@ export class OpenAIProvider implements AIProvider {
         const requestParams = buildChatParams(options, baseUrl, this.name);
         const spec = resolveModelReasoning(options.model);
 
-        const stream = await client.chat.completions.create(requestParams);
+        const stream = options.signal
+            ? await client.chat.completions.create(requestParams, { signal: options.signal })
+            : await client.chat.completions.create(requestParams);
 
         const accumulator = new ToolCallAccumulator();
         const thinkTagParser = new ThinkTagParser();
         let hasDeltaReasoning = false;
 
         for await (const chunk of stream) {
+            if (options.signal?.aborted) break;
             const delta = chunk.choices[0]?.delta as any;
             const result: ChatChunk = {};
 

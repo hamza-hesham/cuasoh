@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 const GEMINI_MODELS: ModelInfo[] = [
     { name: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
@@ -91,6 +91,7 @@ export class GeminiProvider implements AIProvider {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
+        toolChoice?: ToolChoice;
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
@@ -104,12 +105,22 @@ export class GeminiProvider implements AIProvider {
         const config: any = {};
         if (options.tools && options.tools.length > 0) {
             config.tools = mapTools(options.tools);
+            if (options.toolChoice === "none") {
+                config.toolConfig = { functionCallingConfig: { mode: "NONE" } };
+            } else if (options.toolChoice === "auto") {
+                config.toolConfig = { functionCallingConfig: { mode: "AUTO" } };
+            } else if (options.toolChoice === "required") {
+                config.toolConfig = { functionCallingConfig: { mode: "ANY" } };
+            }
         }
         if (options.maxTokens !== undefined) {
             config.maxOutputTokens = options.maxTokens;
         }
         if (options.responseFormat?.type === "json_object") {
             config.responseMimeType = "application/json";
+        }
+        if (options.signal) {
+            config.abortSignal = options.signal;
         }
 
         const stream = await ai.models.generateContentStream({
@@ -119,6 +130,7 @@ export class GeminiProvider implements AIProvider {
         });
 
         for await (const chunk of stream) {
+            if (options.signal?.aborted) break;
             const result: ChatChunk = {};
             const finishReason = chunk.candidates?.[0]?.finishReason;
             if (typeof finishReason === "string") {

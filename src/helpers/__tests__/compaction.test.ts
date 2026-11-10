@@ -2005,5 +2005,130 @@ describe('integration: full compaction pipeline', () => {
             expect(result.newCompactionFlag).toBeDefined();
             expect(usedStrategy).toBe('cache');
         });
+
+        it('passes tools and toolChoice: none to provider.chat when tools are present in cache strategy', async () => {
+            const messages = buildConversation(20);
+            mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
+
+            let receivedChatOptions: any = null;
+            const provider: AIProvider = {
+                name: 'cache-provider',
+                displayName: 'Cache Provider',
+                isConfigured: () => true,
+                listModels: async () => [],
+                async *chat(options) {
+                    receivedChatOptions = options;
+                    yield { content: summaryResponse('Cache summary'), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 50, total_tokens: 50 } };
+                },
+            };
+
+            const sampleTools: any[] = [
+                {
+                    type: 'function',
+                    function: {
+                        name: 'sample_tool',
+                        description: 'A tool for testing',
+                        parameters: { type: 'object', properties: {} },
+                    },
+                },
+            ];
+
+            const result = await compactMessages(messages, [], {
+                provider,
+                model: 'test-model',
+                strategy: 'cache',
+                keepRecentCount: 5,
+                tools: sampleTools,
+            });
+
+            expect(result.success).toBe(true);
+            expect(receivedChatOptions).not.toBeNull();
+            expect(receivedChatOptions.tools).toEqual(sampleTools);
+            expect(receivedChatOptions.toolChoice).toBe('none');
+        });
+
+        it('does not pass tools or toolChoice when strategy is transcript', async () => {
+            const messages = buildConversation(20);
+            mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
+
+            let receivedChatOptions: any = null;
+            const provider: AIProvider = {
+                name: 'transcript-provider',
+                displayName: 'Transcript Provider',
+                isConfigured: () => true,
+                listModels: async () => [],
+                async *chat(options) {
+                    receivedChatOptions = options;
+                    yield { content: summaryResponse('Transcript summary'), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 50, total_tokens: 50 } };
+                },
+            };
+
+            const sampleTools: any[] = [
+                {
+                    type: 'function',
+                    function: {
+                        name: 'sample_tool',
+                        description: 'A tool for testing',
+                        parameters: { type: 'object', properties: {} },
+                    },
+                },
+            ];
+
+            const result = await compactMessages(messages, [], {
+                provider,
+                model: 'test-model',
+                strategy: 'transcript',
+                keepRecentCount: 5,
+                tools: sampleTools,
+            });
+
+            expect(result.success).toBe(true);
+            expect(receivedChatOptions).not.toBeNull();
+            expect(receivedChatOptions.tools).toBeUndefined();
+            expect(receivedChatOptions.toolChoice).toBeUndefined();
+        });
+
+        it('prepareEffectiveMessages forwards tools to compactMessages', async () => {
+            const messages = buildConversation(20);
+            mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: 20000 }));
+
+            let receivedChatOptions: any = null;
+            const provider: AIProvider = {
+                name: 'cache-provider',
+                displayName: 'Cache Provider',
+                isConfigured: () => true,
+                listModels: async () => [],
+                async *chat(options) {
+                    receivedChatOptions = options;
+                    yield { content: summaryResponse('Auto summary with tools'), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 50, total_tokens: 50 } };
+                },
+            };
+
+            const sampleTools: any[] = [
+                {
+                    type: 'function',
+                    function: {
+                        name: 'active_tool',
+                        description: 'Active tool description',
+                        parameters: { type: 'object', properties: {} },
+                    },
+                },
+            ];
+
+            const result = await prepareEffectiveMessages({
+                history: messages,
+                flags: [],
+                usageRatio: 0.9,
+                provider,
+                model: 'test-model',
+                strategy: 'cache',
+                tools: sampleTools,
+            });
+
+            expect(result.newCompactionFlag).toBeDefined();
+            expect(receivedChatOptions).not.toBeNull();
+            expect(receivedChatOptions.tools).toEqual(sampleTools);
+            expect(receivedChatOptions.toolChoice).toBe('none');
+        });
     });
 });

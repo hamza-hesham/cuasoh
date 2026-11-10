@@ -363,6 +363,66 @@ describe('buildChatParams', () => {
         expect(legacy.max_tokens).toBe(1024);
         expect(legacy.max_completion_tokens).toBeUndefined();
     });
+
+    it('omits tools property when tools option is undefined', () => {
+        const params = buildChatParams({ model: 'gpt-4o', messages }, 'https://api.openai.com/v1');
+        expect(params.tools).toBeUndefined();
+        expect('tools' in params).toBe(false);
+    });
+
+    it('omits tools property when tools option is an empty array', () => {
+        const params = buildChatParams({ model: 'gpt-4o', messages, tools: [] }, 'https://api.openai.com/v1');
+        expect(params.tools).toBeUndefined();
+        expect('tools' in params).toBe(false);
+    });
+
+    it('includes mapped tools property when tools are provided', () => {
+        const params = buildChatParams({
+            model: 'gpt-4o',
+            messages,
+            tools: [
+                {
+                    type: 'function',
+                    function: {
+                        name: 'test_tool',
+                        description: 'A test tool',
+                        parameters: { type: 'object', properties: {} },
+                    },
+                },
+            ],
+        }, 'https://api.openai.com/v1');
+        expect(params.tools).toBeDefined();
+        expect(params.tools).toHaveLength(1);
+        expect(params.tools![0].function.name).toBe('test_tool');
+    });
+
+    it('sets tool_choice when tools and toolChoice are provided', () => {
+        const params = buildChatParams({
+            model: 'gpt-4o',
+            messages,
+            tools: [
+                {
+                    type: 'function',
+                    function: {
+                        name: 'test_tool',
+                        description: 'A test tool',
+                        parameters: { type: 'object', properties: {} },
+                    },
+                },
+            ],
+            toolChoice: 'none',
+        }, 'https://api.openai.com/v1');
+        expect(params.tool_choice).toBe('none');
+    });
+
+    it('omits tool_choice when tools are undefined even if toolChoice is provided', () => {
+        const params = buildChatParams({
+            model: 'gpt-4o',
+            messages,
+            toolChoice: 'none',
+        }, 'https://api.openai.com/v1');
+        expect(params.tool_choice).toBeUndefined();
+    });
 });
 
 describe('OpenAIProvider', () => {

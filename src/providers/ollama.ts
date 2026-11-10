@@ -1,6 +1,6 @@
 import { Ollama } from "ollama";
 import type { Config as OllamaConfig } from "ollama";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 function mapTools(tools?: ToolDefinition[]) {
     if (!tools || tools.length === 0) return undefined;
@@ -14,7 +14,7 @@ function mapTools(tools?: ToolDefinition[]) {
     }));
 }
 
-function createOllamaConfig(config?: ProviderConnectionConfig): Partial<OllamaConfig> {
+function createOllamaConfig(config?: ProviderConnectionConfig, signal?: AbortSignal): Partial<OllamaConfig> {
     const ollamaConfig: Partial<OllamaConfig> = {};
 
     if (config?.baseUrl) {
@@ -25,6 +25,15 @@ function createOllamaConfig(config?: ProviderConnectionConfig): Partial<OllamaCo
     if (apiKey) {
         ollamaConfig.headers = {
             Authorization: `Bearer ${apiKey}`,
+        };
+    }
+
+    if (signal) {
+        ollamaConfig.fetch = (input, init) => {
+            const combinedSignal = init?.signal
+                ? AbortSignal.any([init.signal, signal])
+                : signal;
+            return fetch(input, { ...init, signal: combinedSignal });
         };
     }
 
@@ -48,8 +57,8 @@ export class OllamaProvider implements AIProvider {
         }));
     }
 
-    async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
-        const ollama = new Ollama(createOllamaConfig(config));
+    async getModelInfo(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo> {
+        const ollama = new Ollama(createOllamaConfig(config, signal));
         const res = await ollama.show({ model }) as any;
 
         let contextLength: number | undefined = undefined;
@@ -70,23 +79,28 @@ export class OllamaProvider implements AIProvider {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
+        toolChoice?: ToolChoice;
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
         maxTokens?: number;
         responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
-        const ollama = new Ollama(createOllamaConfig(options.config));
-        const mappedTools = mapTools(options.tools);
+        const ollama = new Ollama(createOllamaConfig(options.config, options.signal));
+        const mappedTools = options.toolChoice === "none" ? undefined : mapTools(options.tools);
 
         let numCtx = 131_072;
         try {
-            const info = await this.getModelInfo(options.model, options.config);
+            const info = await this.getModelInfo(options.model, options.config, options.signal);
             if (info.contextLength) {
                 numCtx = info.contextLength;
             }
         } catch (e) {
             // Ignore
+        }
+
+        if (options.signal?.aborted) {
+            return;
         }
 
         const chatOptions: any = {
@@ -107,31 +121,46 @@ export class OllamaProvider implements AIProvider {
         }
         const response = await ollama.chat(chatOptions);
 
-        for await (const part of response) {
-            const chunk: ChatChunk = {};
-            if (part.done && typeof part.done_reason === "string") {
-                chunk.stopReason = part.done_reason === "stop" ? "end_turn" : part.done_reason;
+        const onAbort = () => {
+            (response as any)?.abort?.();
+            (ollama as any)?.abort?.();
+        };
+        if (options.signal?.aborted) {
+            onAbort();
+            return;
+        }
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+
+        try {
+            for await (const part of response) {
+                if (options.signal?.aborted) break;
+                const chunk: ChatChunk = {};
+                if (part.done && typeof part.done_reason === "string") {
+                    chunk.stopReason = part.done_reason === "stop" ? "end_turn" : part.done_reason;
+                }
+                if (part.message.thinking) {
+                    chunk.thinking = part.message.thinking;
+                }
+                if (part.message.content) {
+                    chunk.content = part.message.content;
+                }
+                if (part.message?.tool_calls && part.message.tool_calls.length > 0) {
+                    chunk.tool_calls = part.message.tool_calls as any;
+                }
+                if (part.done && (part.eval_count !== undefined || part.prompt_eval_count !== undefined)) {
+                    chunk.usage = {
+                        prompt_tokens: part.prompt_eval_count || 0,
+                        completion_tokens: part.eval_count || 0,
+                        total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
+                        cached_tokens: (part as any).prompt_tokens_details?.cached_tokens ?? (part as any).cached_tokens ?? 0,
+                    };
+                }
+                if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage || chunk.stopReason !== undefined) {
+                    yield chunk;
+                }
             }
-            if (part.message.thinking) {
-                chunk.thinking = part.message.thinking;
-            }
-            if (part.message.content) {
-                chunk.content = part.message.content;
-            }
-            if (part.message?.tool_calls && part.message.tool_calls.length > 0) {
-                chunk.tool_calls = part.message.tool_calls as any;
-            }
-            if (part.done && (part.eval_count !== undefined || part.prompt_eval_count !== undefined)) {
-                chunk.usage = {
-                    prompt_tokens: part.prompt_eval_count || 0,
-                    completion_tokens: part.eval_count || 0,
-                    total_tokens: (part.prompt_eval_count || 0) + (part.eval_count || 0),
-                    cached_tokens: (part as any).prompt_tokens_details?.cached_tokens ?? (part as any).cached_tokens ?? 0,
-                };
-            }
-            if (chunk.content || chunk.thinking || chunk.tool_calls || chunk.usage || chunk.stopReason !== undefined) {
-                yield chunk;
-            }
+        } finally {
+            options.signal?.removeEventListener("abort", onAbort);
         }
     }
 }

@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 const ANTHROPIC_MODELS: ModelInfo[] = [
     { name: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4" },
@@ -99,6 +99,7 @@ export class AnthropicProvider implements AIProvider {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
+        toolChoice?: ToolChoice;
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;
@@ -113,15 +114,27 @@ export class AnthropicProvider implements AIProvider {
         const params: any = {
             model: options.model,
             messages: mapMessages(options.messages),
-            tools: mapTools(options.tools),
             max_tokens: options.maxTokens ?? 4096,
             stream: true,
         };
+        const mappedTools = mapTools(options.tools);
+        if (mappedTools.length > 0) {
+            params.tools = mappedTools;
+            if (options.toolChoice === "none") {
+                params.tool_choice = { type: "none" };
+            } else if (options.toolChoice === "auto") {
+                params.tool_choice = { type: "auto" };
+            } else if (options.toolChoice === "required") {
+                params.tool_choice = { type: "any" };
+            }
+        }
         if (systemMessage?.content) {
             params.system = systemMessage.content;
         }
 
-        const stream = await client.messages.create(params) as any;
+        const stream = (options.signal
+            ? await client.messages.create(params, { signal: options.signal })
+            : await client.messages.create(params)) as any;
 
         let currentToolName = "";
         let currentToolInput = "";
@@ -132,6 +145,7 @@ export class AnthropicProvider implements AIProvider {
         let hasUsage = false;
 
         for await (const event of stream) {
+            if (options.signal?.aborted) break;
             const result: ChatChunk = {};
 
             if (event.type === "message_start" && event.message?.usage) {

@@ -2,7 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { isRetryableError } from './retryErrors.js';
-import type { ChatMessage, AIProvider, ProviderConnectionConfig } from '../providers/types.js';
+import type { ChatMessage, AIProvider, ProviderConnectionConfig, ToolDefinition } from '../providers/types.js';
 import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../state/sessions.js';
 import { sessionStore } from '../state/SessionProvider.js';
 import { getSessionDir } from '../state/paths.js';
@@ -35,6 +35,8 @@ export interface CompactOptions {
     baseDelayMs?: number | undefined;
     strategy?: CompactionStrategy | undefined;
     effectiveMessages?: ChatMessage[] | undefined;
+    signal?: AbortSignal | undefined;
+    tools?: ToolDefinition[] | undefined;
 }
 
 export interface CompactResult {
@@ -428,20 +430,30 @@ export async function compactMessages(
     let attempt = 0;
     const baseDelayMs = options.baseDelayMs ?? 1000;
 
+    const toolsToSend = isCacheStrategy ? options.tools : undefined;
+
     while (attempt < maxAttempts) {
+        if (options.signal?.aborted) {
+            return { success: false, error: 'Compaction aborted.' };
+        }
         try {
             const stream = await provider.chat({
-            model,
-            messages: messagesToSend,
-            ...(maxTokens !== undefined ? { maxTokens } : {}),
-            ...(providerConfig ? { config: providerConfig } : {})
-        });
+                model,
+                messages: messagesToSend,
+                ...(toolsToSend && toolsToSend.length > 0 ? { tools: toolsToSend, toolChoice: 'none' as const } : {}),
+                ...(maxTokens !== undefined ? { maxTokens } : {}),
+                ...(providerConfig ? { config: providerConfig } : {}),
+                ...(options.signal ? { signal: options.signal } : {}),
+            });
 
         let fullResponse = '';
         let summaryTokens = 0;
         let stopReason = '';
 
         for await (const chunk of stream) {
+            if (options.signal?.aborted) {
+                return { success: false, error: 'Compaction aborted.' };
+            }
             if (chunk.content) {
                 fullResponse += chunk.content;
                 if (onChunk) onChunk(chunk.content);
@@ -452,6 +464,10 @@ export async function compactMessages(
             if (chunk.stopReason) {
                 stopReason = chunk.stopReason;
             }
+        }
+
+        if (options.signal?.aborted) {
+            return { success: false, error: 'Compaction aborted.' };
         }
 
         if (!fullResponse.trim()) {
@@ -513,6 +529,9 @@ export async function compactMessages(
             : summaryTokens;
         return { success: true, summary: fullResponse, messageIndex: originalSplitIndex, tokenCount: preservedTokenCount };
     } catch (err: any) {
+        if (options.signal?.aborted || err?.name === 'AbortError') {
+            return { success: false, error: 'Compaction aborted.' };
+        }
         attempt++;
         if (!isRetryableError(err) || attempt >= maxAttempts) {
             return { success: false, error: `Compaction failed; history preserved: ${err.message}` };
@@ -700,6 +719,8 @@ export interface PrepareEffectiveMessagesOptions {
     subagents?: SubAgentInfo[] | undefined;
     strategy?: CompactionStrategy | undefined;
     effectiveMessages?: ChatMessage[] | undefined;
+    signal?: AbortSignal | undefined;
+    tools?: ToolDefinition[] | undefined;
 }
 
 export interface PrepareEffectiveMessagesResult {
@@ -709,12 +730,12 @@ export interface PrepareEffectiveMessagesResult {
 }
 
 export async function prepareEffectiveMessages(options: PrepareEffectiveMessagesOptions): Promise<PrepareEffectiveMessagesResult> {
-    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages } = options;
+    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages, signal, tools } = options;
     let newCompactionFlag: CompactionFlag | undefined;
     let compactedTokens: number | undefined;
     const activeFlags: SessionFlag[] = flags ? [...flags] : [];
 
-    if (!isCompactingSession() && usageRatio >= COMPACTION_THRESHOLD) {
+    if (!signal?.aborted && !isCompactingSession() && usageRatio >= COMPACTION_THRESHOLD) {
         isCompacting = true;
         setGlobalStatus('auto-compacting session...');
         try {
@@ -732,9 +753,11 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
                 subagents,
                 strategy: resolvedStrategy,
                 effectiveMessages: customEffectiveMessages,
+                signal,
+                tools,
             });
 
-            if (result.success && result.summary) {
+            if (!signal?.aborted && result.success && result.summary) {
                 const createdFlag: CompactionFlag = {
                     subtype: "compaction",
                     timestamp: new Date().toISOString(),

@@ -2,6 +2,7 @@ import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js"
 import { sessionStore } from "./state/SessionProvider.js";
 import { createSession, getSessionDir } from "./state/sessions.js";
 import { compactSession } from "./helpers/compaction.js";
+import { toolRegistry } from "./tools/registry.js";
 import {
     addAllowedDir,
     clearAllowedDirs,
@@ -164,7 +165,8 @@ export async function handleCommand(
             provider,
             model,
             providerConfig,
-            keepRecentCount: 10
+            keepRecentCount: 10,
+            tools: toolRegistry.getDefinitions(),
         });
 
         if (!result.success) {

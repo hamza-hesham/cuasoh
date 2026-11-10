@@ -99,6 +99,8 @@ export interface ProviderConnectionConfig {
     defaultHeaders?: Record<string, string>;
 }
 
+export type ToolChoice = 'auto' | 'none' | 'required';
+
 export interface AIProvider {
     name: string;
     displayName: string;
@@ -109,6 +111,7 @@ export interface AIProvider {
         model: string;
         messages: ChatMessage[];
         tools?: ToolDefinition[];
+        toolChoice?: ToolChoice;
         config?: ProviderConnectionConfig;
         signal?: AbortSignal;
         thinking?: boolean;

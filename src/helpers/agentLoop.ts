@@ -141,9 +141,12 @@ export async function* runAgentLoop({
             model,
             providerConfig,
             strategy: compactionStrategy ?? 'cache',
+            signal,
+            tools,
         });
 
         effectiveMessages = applyModeContext(prepResult.effectiveMessages);
+        if (signal?.aborted) return;
         if (prepResult.newCompactionFlag) {
             effectiveFlags.push(prepResult.newCompactionFlag);
             if (prepResult.compactedTokens != null) {
@@ -242,6 +245,10 @@ export async function* runAgentLoop({
                 }
             }
 
+            if (signal?.aborted) {
+                return;
+            }
+
             if (iterationUsage) {
                 currentUsageTokens = iterationUsage.prompt_tokens + (iterationUsage.completion_tokens || 0);
                 yield { type: 'usage', usage: iterationUsage };
@@ -260,7 +267,6 @@ export async function* runAgentLoop({
             }
 
             if (signal?.aborted) {
-                console.log("request aborted");
                 return;
             }
 
@@ -280,6 +286,7 @@ export async function* runAgentLoop({
 
                     // Run compaction check before every agent-tool
                     yield* checkAndApplyCompaction();
+                    if (signal?.aborted) break;
 
                     yield { type: 'tool_start', toolName: toolCall.function.name };
                     const result = await toolRegistry.dispatch(
@@ -288,6 +295,7 @@ export async function* runAgentLoop({
                         { ...dispatchContext, signal, messages: newHistory },
                         requestToolConfirmation
                     );
+                    if (signal?.aborted) break;
                     yield { type: 'tool_complete', toolName: toolCall.function.name, result };
 
                     const toolMessage: ChatMessage = {
@@ -306,6 +314,10 @@ export async function* runAgentLoop({
                     newHistory.push(toolMessage);
                     effectiveMessages.push(toolMessage);
                     yield { type: 'history_update', messages: [...newHistory] };
+                }
+
+                if (signal?.aborted) {
+                    return;
                 }
 
                 // Enforce multi-tool per-turn budget ONLY when context approaches compaction threshold
@@ -364,7 +376,6 @@ export async function* runAgentLoop({
             }
 
             if (error.name === "AbortError" || signal?.aborted) {
-                console.log("request aborted");
                 return;
             }
 
