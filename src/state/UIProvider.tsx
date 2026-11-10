@@ -9,6 +9,7 @@ import type {
 export interface AppStatus {
     isStreaming: boolean;
     status: string;
+    streamStartTime?: number | null;
 }
 
 export interface PendingConfirmation {
@@ -29,10 +30,11 @@ interface QueuedConfirmation {
 }
 
 interface UIContextValue extends AppStatus {
+    streamStartTime: number | null;
     activeView: "chat" | "tasks" | "subagents" | "shell";
     setActiveView: React.Dispatch<React.SetStateAction<"chat" | "tasks" | "subagents" | "shell">>;
     setStatus: (status: string) => void;
-    setIsStreaming: (isStreaming: boolean) => void;
+    setIsStreaming: (isStreaming: boolean | ((prev: boolean) => boolean)) => void;
     isToolDetailsExpanded: boolean;
     setIsToolDetailsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
     pendingConfirmation: PendingConfirmation | null;
@@ -72,10 +74,27 @@ export const exitHintStore = {
 
 export function UIProvider({ children }: { children: ReactNode }) {
     const [status, setStatus] = useState('Ready');
-    const [isStreaming, setIsStreaming] = useState(false);
+    const [streamingState, setStreamingState] = useState<{ isStreaming: boolean; streamStartTime: number | null }>({
+        isStreaming: false,
+        streamStartTime: null,
+    });
+    const isStreaming = streamingState.isStreaming;
+    const streamStartTime = streamingState.streamStartTime;
+
     const [activeView, setActiveView] = useState<"chat" | "tasks" | "subagents" | "shell">('chat');
     const [isToolDetailsExpanded, setIsToolDetailsExpanded] = useState(false);
     const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+
+    const handleSetIsStreaming = React.useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+        setStreamingState(prev => {
+            const nextVal = typeof next === 'function' ? next(prev.isStreaming) : next;
+            if (nextVal === prev.isStreaming) return prev;
+            return {
+                isStreaming: nextVal,
+                streamStartTime: nextVal ? Date.now() : null,
+            };
+        });
+    }, []);
 
     // FIFO queue of pending confirmation requests so overlapping requests never overwrite each other
     const queueRef = useRef<QueuedConfirmation[]>([]);
@@ -141,7 +160,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
 
     React.useEffect(() => {
         setGlobalStatus = setStatus;
-        setGlobalIsStreaming = setIsStreaming;
+        setGlobalIsStreaming = handleSetIsStreaming;
         globalRequestToolConfirmation = requestToolConfirmation;
         return () => {
             if (globalRequestToolConfirmation === requestToolConfirmation) {
@@ -155,7 +174,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
                 }
             }
         };
-    }, [requestToolConfirmation]);
+    }, [requestToolConfirmation, handleSetIsStreaming]);
 
     const resolveConfirmation = useCallback((approved: boolean) => {
         const current = queueRef.current.shift();
@@ -177,8 +196,9 @@ export function UIProvider({ children }: { children: ReactNode }) {
                 setActiveView,
                 status,
                 isStreaming,
+                streamStartTime,
                 setStatus,
-                setIsStreaming,
+                setIsStreaming: handleSetIsStreaming,
                 isToolDetailsExpanded,
                 setIsToolDetailsExpanded,
                 pendingConfirmation,

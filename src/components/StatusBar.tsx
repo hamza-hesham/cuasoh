@@ -20,35 +20,60 @@ export function formatDuration(totalSeconds: number): string {
     return `${seconds}s`;
 }
 
+let lastKnownStreamStartTime: number | null = null;
+
+export function resetStatusBarTimer() {
+    lastKnownStreamStartTime = null;
+}
+
 export default function StatusBar() {
-    const { isStreaming, status } = useUI();
+    const { isStreaming, status, streamStartTime } = useUI();
     const exitHint = useSyncExternalStore(exitHintStore.subscribe, exitHintStore.getSnapshot, exitHintStore.getSnapshot);
     const agents = useSubAgents();
     const shellTasks = useShellTasks();
     const { session } = useSession();
-    const [duration, setDuration] = useState<number>(0);
+
+    if (isStreaming) {
+        if (streamStartTime) {
+            lastKnownStreamStartTime = streamStartTime;
+        } else if (!lastKnownStreamStartTime) {
+            lastKnownStreamStartTime = Date.now();
+        }
+    } else {
+        lastKnownStreamStartTime = null;
+    }
+
+    const effectiveStartTime = streamStartTime ?? lastKnownStreamStartTime;
+
+    const [duration, setDuration] = useState<number>(() => {
+        if (isStreaming && effectiveStartTime) {
+            return Math.max(0, Math.floor((Date.now() - effectiveStartTime) / 1000));
+        }
+        return 0;
+    });
 
     const activeTasksCount = session.tasks ? session.tasks.filter(t => t.status === "in-progress").length : 0;
     const activeSubAgentsCount = agents.filter(a => a.status === 'running').length;
     const activeShellTasksCount = shellTasks.filter(t => t.status === 'running').length;
 
     useEffect(() => {
-        let intervalId: ReturnType<typeof setInterval>;
-        const now = performance.now()
-        if (isStreaming) {
-
+        if (!isStreaming || !effectiveStartTime) {
             setDuration(0);
-
-            intervalId = setInterval(() => {
-                const elapsedTime = performance.now() - now
-                setDuration(Math.floor(elapsedTime / 1000))
-            }, 1000)
-            return () => {
-                if (intervalId) clearInterval(intervalId)
-            }
+            return;
         }
 
-    }, [isStreaming])
+        const updateDuration = () => {
+            const elapsed = Math.max(0, Math.floor((Date.now() - effectiveStartTime) / 1000));
+            setDuration(elapsed);
+        };
+
+        updateDuration();
+
+        const intervalId = setInterval(updateDuration, 1000);
+        return () => {
+            clearInterval(intervalId);
+        };
+    }, [isStreaming, effectiveStartTime]);
 
     const isTool = status.startsWith('Running:');
     const isRetry = status.startsWith('Retrying');
@@ -61,6 +86,9 @@ export default function StatusBar() {
     const spinnerInterval = isTool ? 120 : 150;
 
     const displayStatus = exitHint ?? (isReady ? 'Ready' : status);
+    const displayDuration = isStreaming && effectiveStartTime
+        ? Math.max(duration, Math.floor((Date.now() - effectiveStartTime) / 1000))
+        : duration;
 
     return (
         <Box width="100%" flexDirection="row" justifyContent="space-between" flexShrink={0}>
@@ -79,7 +107,7 @@ export default function StatusBar() {
                     isStreaming && (
                         <>
                             <Text>
-                                {formatDuration(duration)}
+                                {formatDuration(displayDuration)}
                             </Text>
                             <Text color={"gray"}>
                                 Press Esc to Interrupt.

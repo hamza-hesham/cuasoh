@@ -6,6 +6,7 @@ import {
     UIProvider,
     useUI,
     globalRequestToolConfirmation,
+    setGlobalIsStreaming,
 } from "../UIProvider.js";
 import { ToolRegistry } from "../../tools/registry.js";
 import { defineTool } from "../../tools/define.js";
@@ -279,3 +280,49 @@ describe("UIProvider confirmation queue", () => {
         expect(harness.ui.pendingConfirmation).toBeNull();
     });
 });
+
+describe("UIProvider streamStartTime lifecycle", () => {
+    it("tracks streamStartTime when isStreaming transitions and preserves it on redundant calls", async () => {
+        const harness = await mountUIProvider();
+
+        expect(harness.ui.isStreaming).toBe(false);
+        expect(harness.ui.streamStartTime).toBeNull();
+
+        const before = Date.now();
+        harness.ui.setIsStreaming(true);
+        await flush();
+
+        expect(harness.ui.isStreaming).toBe(true);
+        expect(typeof harness.ui.streamStartTime).toBe("number");
+        const startTime = harness.ui.streamStartTime!;
+        expect(startTime).toBeGreaterThanOrEqual(before);
+
+        // Calling setIsStreaming(true) again should NOT change streamStartTime
+        await new Promise((r) => setTimeout(r, 20));
+        harness.ui.setIsStreaming(true);
+        await flush();
+
+        expect(harness.ui.streamStartTime).toBe(startTime);
+
+        // Calling setIsStreaming(false) resets both
+        harness.ui.setIsStreaming(false);
+        await flush();
+
+        expect(harness.ui.isStreaming).toBe(false);
+        expect(harness.ui.streamStartTime).toBeNull();
+
+        // Global setter also manages streamStartTime
+        setGlobalIsStreaming(true);
+        await flush();
+
+        expect(harness.ui.isStreaming).toBe(true);
+        expect(typeof harness.ui.streamStartTime).toBe("number");
+
+        setGlobalIsStreaming(false);
+        await flush();
+
+        expect(harness.ui.isStreaming).toBe(false);
+        expect(harness.ui.streamStartTime).toBeNull();
+    });
+});
+
