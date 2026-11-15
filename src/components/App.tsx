@@ -250,7 +250,7 @@ export function App({ initialConfig }: AppProps) {
 
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !pendingConfirmation && !showCommand,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !pendingConfirmation && !showCommand,
         abort,
         isStreaming,
         handleCycleEffort

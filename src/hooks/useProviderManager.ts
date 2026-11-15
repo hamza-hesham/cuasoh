@@ -75,11 +75,27 @@ function isProviderConfigured(provider: AIProvider, config?: ProviderConnectionC
 }
 
 function mergeConfig(base: ProviderConnectionConfig | undefined, override: ProviderConnectionConfig): ProviderConnectionConfig {
-    if (!base) return override;
+    if (!base) {
+        const clean: ProviderConnectionConfig = {};
+        if (override.apiKey) clean.apiKey = override.apiKey;
+        if (override.baseUrl) clean.baseUrl = override.baseUrl;
+        if (override.customModels) clean.customModels = override.customModels;
+        if (override.defaultHeaders !== undefined) clean.defaultHeaders = override.defaultHeaders;
+        return clean;
+    }
     const result: ProviderConnectionConfig = { ...base };
-    if (override.apiKey !== undefined) result.apiKey = override.apiKey;
-    if (override.baseUrl !== undefined) result.baseUrl = override.baseUrl;
-    if (override.customModels !== undefined) result.customModels = override.customModels;
+    if (override.apiKey !== undefined) {
+        if (override.apiKey === '') delete result.apiKey;
+        else result.apiKey = override.apiKey;
+    }
+    if (override.baseUrl !== undefined) {
+        if (override.baseUrl === '') delete result.baseUrl;
+        else result.baseUrl = override.baseUrl;
+    }
+    if (override.customModels !== undefined) {
+        if (override.customModels === '') delete result.customModels;
+        else result.customModels = override.customModels;
+    }
     if (override.defaultHeaders !== undefined) result.defaultHeaders = override.defaultHeaders;
     return result;
 }
