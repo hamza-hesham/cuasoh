@@ -460,11 +460,11 @@ export function App({ initialConfig }: AppProps) {
                         />
 
                         {activeView === 'tasks' ? (
-                            <TasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
+                            <TasksView terminalHeight={terminalHeight} terminalWidth={terminalWidth} scrollRef={secondaryScrollRef} />
                         ) : activeView === 'subagents' ? (
-                            <SubAgentsView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
+                            <SubAgentsView terminalHeight={terminalHeight} terminalWidth={terminalWidth} scrollRef={secondaryScrollRef} />
                         ) : activeView === 'shell' ? (
-                            <ShellTasksView terminalHeight={terminalHeight} scrollRef={secondaryScrollRef} />
+                            <ShellTasksView terminalHeight={terminalHeight} terminalWidth={terminalWidth} scrollRef={secondaryScrollRef} />
                         ) : (
                             <>
                                 <StatusBar />
