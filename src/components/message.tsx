@@ -44,7 +44,7 @@ export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({ content }: { 
     const lines = React.useMemo(() => content.split('\n'), [content]);
 
     return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
             {lines.map((line, lineIdx) => {
                 const chunks: Array<{ text: string; char: string }> = [];
                 for (const ch of line) {
@@ -85,17 +85,26 @@ function getEffectiveWidth(width?: number): number {
     return width ?? (typeof process !== 'undefined' ? process.stdout?.columns : undefined) ?? 80;
 }
 
+function getEffectiveHeight(height?: number): number {
+    return height ?? (typeof process !== 'undefined' ? process.stdout?.rows : undefined) ?? 24;
+}
+
+export const ASCII_ART_MIN_WIDTH = 100;
+export const ASCII_ART_MIN_HEIGHT = 22;
+
 export const WelcomeMessage = React.memo(
     function WelcomeMessage({
         content = ASCII_ART,
         model,
         provider,
         terminalWidth: propWidth,
+        terminalHeight: propHeight,
     }: {
         content?: string | undefined;
         model?: string | undefined;
         provider?: string | undefined;
         terminalWidth?: number | undefined;
+        terminalHeight?: number | undefined;
     }) {
         if (initialModel === undefined && model) {
             initialModel = model;
@@ -107,13 +116,15 @@ export const WelcomeMessage = React.memo(
         const displayProvider = initialProvider ?? provider;
 
         const terminalWidth = getEffectiveWidth(propWidth);
-        const cacheKey = `${terminalWidth}:${content}`;
+        const terminalHeight = getEffectiveHeight(propHeight);
+        const cacheKey = `${terminalWidth}x${terminalHeight}:${content}`;
 
         if (cachedWelcomeElements.has(cacheKey)) {
             return cachedWelcomeElements.get(cacheKey)!;
         }
 
-        const isWide = terminalWidth >= 80;
+        const showAsciiArt = terminalWidth >= ASCII_ART_MIN_WIDTH && terminalHeight >= ASCII_ART_MIN_HEIGHT;
+        const isCompact = terminalWidth < 70;
 
         const env = getStartupEnv();
         const gitBranch = env?.gitBranch ?? null;
@@ -121,7 +132,9 @@ export const WelcomeMessage = React.memo(
         const ecosystem = env?.ecosystem ?? null;
 
         const rootDir = process.cwd();
-        const maxPathLen = isWide ? Math.min(36, Math.max(20, terminalWidth - 52)) : 30;
+        const maxPathLen = !isCompact
+            ? Math.min(36, Math.max(20, terminalWidth - (showAsciiArt ? 52 : 30)))
+            : Math.max(16, terminalWidth - 20);
         const displayPath = truncateMiddle(formatPath(rootDir), maxPathLen);
 
         if (initialIsFreshSession === undefined) {
@@ -155,7 +168,7 @@ export const WelcomeMessage = React.memo(
             </Box>
         );
 
-        if (!isWide) {
+        if (isCompact) {
             const compactElement = (
                 <Box flexDirection="column" gap={1} marginBottom={1}>
                     <Box flexDirection="column">
@@ -212,6 +225,7 @@ export const WelcomeMessage = React.memo(
         const card = (
             <Box
                 flexDirection="column"
+                flexShrink={1}
                 borderStyle="round"
                 borderColor="gray"
                 paddingX={1}
@@ -264,6 +278,16 @@ export const WelcomeMessage = React.memo(
             </Box>
         );
 
+        if (!showAsciiArt) {
+            const cardOnlyElement = (
+                <Box flexDirection="column" marginBottom={1}>
+                    {card}
+                </Box>
+            );
+            cachedWelcomeElements.set(cacheKey, cardOnlyElement);
+            return cardOnlyElement;
+        }
+
         const wideElement = (
             <Box flexDirection="row" gap={2} marginBottom={1} alignItems="flex-start">
                 <ShadedAsciiArt content={content} />
@@ -275,7 +299,8 @@ export const WelcomeMessage = React.memo(
     },
     (prevProps, nextProps) =>
         prevProps.content === nextProps.content &&
-        getEffectiveWidth(prevProps.terminalWidth) === getEffectiveWidth(nextProps.terminalWidth)
+        getEffectiveWidth(prevProps.terminalWidth) === getEffectiveWidth(nextProps.terminalWidth) &&
+        getEffectiveHeight(prevProps.terminalHeight) === getEffectiveHeight(nextProps.terminalHeight)
 );
 
 export const AsciiArtMessage = WelcomeMessage;

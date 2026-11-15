@@ -178,6 +178,7 @@ export const ChatArea = React.memo(function ChatArea({
                                         model={model}
                                         provider={provider}
                                         terminalWidth={terminalWidth}
+                                        terminalHeight={terminalHeight}
                                     />
                                 );
                             }
