@@ -491,6 +491,7 @@ export function App({ initialConfig }: AppProps) {
                                     model={model}
                                     provider={provider.displayName}
                                     effort={resolvedModel.supportedEfforts.length > 0 ? activeEffort : undefined}
+                                    terminalWidth={terminalWidth}
                                 />
                             </>
                         )}

@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import { useSession } from '../state/SessionProvider.js';
-
+import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
 import { getModeColor } from '../agents/modes.js';
 import path from 'path';
@@ -10,6 +10,7 @@ interface StatusBarProps {
     model: string;
     provider: string;
     effort?: string | undefined;
+    terminalWidth?: number | undefined;
 }
 
 export function formatTokenCount(count: number): string {
@@ -75,8 +76,13 @@ export function getEffortColor(effort: string): string {
     }
 }
 
-export function Footer({ model, provider, effort }: StatusBarProps) {
+export const COMPACT_FOOTER_WIDTH = 95;
+
+export function Footer({ model, provider, effort, terminalWidth }: StatusBarProps) {
     const { session } = useSession();
+    const { columns } = useTerminalSize();
+    const effectiveWidth = terminalWidth ?? columns;
+
     const inCount = session.tokensIn || 0;
     const outCount = session.tokensOut || 0;
     const cacheCount = session.tokensCache || 0;
@@ -94,26 +100,94 @@ export function Footer({ model, provider, effort }: StatusBarProps) {
     // Auto-accept state from the Tab cycle: shown as "auto" while on.
     const isAuto = session.settings?.autoAcceptEdits ?? false;
 
+    const leftTextLength =
+        session.agentMode.length +
+        (isAuto ? ' · auto'.length : 0) +
+        ' · '.length +
+        cwdDisplay.length +
+        2; // paddingX=1
+
+    const sessionLabel = session.title ? `${session.title} · ${session.id}` : session.id;
+    const rightTextLength =
+        `${sessionLabel} · ${ctxPercent}% ctx · ↑ ${tokensIn}`.length +
+        (cacheCount > 0 ? ` (C: ${tokensCache})`.length : 0) +
+        ` ↓ ${tokensOut} · ${provider} · ${model}`.length +
+        (effort ? ` · ${effort}`.length : 0) +
+        2; // paddingX=1
+
+    const isDoubleLine =
+        effectiveWidth < COMPACT_FOOTER_WIDTH ||
+        leftTextLength + rightTextLength + 2 > effectiveWidth;
+
+    const leftContent = (
+        <Text wrap="truncate-end">
+            <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
+            {isAuto && <Text color="green" bold> · auto</Text>}
+            <Text color="gray"> · {cwdDisplay}</Text>
+        </Text>
+    );
+
+    const rightContent = (
+        <Text wrap="truncate-end">
+            <Text color="gray">{sessionLabel} · {ctxPercent}% ctx · </Text>
+            <Text color="yellow" bold>↑ {tokensIn}</Text>
+            {cacheCount > 0 && (
+                <Text color="cyan" bold> (C: {tokensCache})</Text>
+            )}
+            <Text color="green" bold> ↓ {tokensOut}</Text>
+            <Text color="gray"> · {provider} · {model}</Text>
+            {effort && (
+                <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
+            )}
+        </Text>
+    );
+
+    if (isDoubleLine) {
+        const canShowFullSessionOnRow1 = leftTextLength + sessionLabel.length + 2 <= effectiveWidth;
+        const canShowIdOnRow1 = leftTextLength + session.id.length + 2 <= effectiveWidth;
+        const row1Session = canShowFullSessionOnRow1
+            ? sessionLabel
+            : canShowIdOnRow1
+                ? session.id
+                : null;
+
+        return (
+            <Box width="100%" flexShrink={0} flexDirection="column">
+                <Box paddingX={1} width="100%" justifyContent="space-between">
+                    <Box flexShrink={1}>
+                        {leftContent}
+                    </Box>
+                    {row1Session && (
+                        <Box flexShrink={0} marginLeft={1}>
+                            <Text color="gray">{row1Session}</Text>
+                        </Box>
+                    )}
+                </Box>
+                <Box paddingX={1} width="100%">
+                    <Text wrap="truncate-end">
+                        <Text color="gray">{ctxPercent}% ctx · </Text>
+                        <Text color="yellow" bold>↑ {tokensIn}</Text>
+                        {cacheCount > 0 && (
+                            <Text color="cyan" bold> (C: {tokensCache})</Text>
+                        )}
+                        <Text color="green" bold> ↓ {tokensOut}</Text>
+                        <Text color="gray"> · {provider} · {model}</Text>
+                        {effort && (
+                            <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
+                        )}
+                    </Text>
+                </Box>
+            </Box>
+        );
+    }
+
     return (
         <Box width="100%" flexShrink={0} justifyContent="space-between">
             <Box paddingX={1} flexShrink={0}>
-                <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
-                {isAuto && <Text color="green" bold> · auto</Text>}
-                <Text color="gray"> · {cwdDisplay}</Text>
+                {leftContent}
             </Box>
             <Box paddingX={1} flexShrink={1}>
-                <Text wrap="truncate-end">
-                    <Text color="gray">{session.title ? `${session.title} · ` : ''}{session.id} · {ctxPercent}% ctx · </Text>
-                    <Text color="yellow" bold>↑ {tokensIn}</Text>
-                    {cacheCount > 0 && (
-                        <Text color="cyan" bold> (C: {tokensCache})</Text>
-                    )}
-                    <Text color="green" bold> ↓ {tokensOut}</Text>
-                    <Text color="gray"> · {provider} · {model}</Text>
-                    {effort && (
-                        <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
-                    )}
-                </Text>
+                {rightContent}
             </Box>
         </Box>
     );
