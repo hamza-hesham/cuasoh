@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { TextInput, PasswordInput } from '@inkjs/ui';
+import TextInput from './TextInput.js';
 import { getProvider, registerProvider } from '../providers/registry.js';
 import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
@@ -517,6 +517,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                         <Box marginY={1}>
                             <Text color="green" bold>{'> '}</Text>
                             <TextInput
+                                key="providerName"
                                 placeholder="LocalAI"
                                 onChange={(value) => setProviderNameInput(value)}
                                 onSubmit={handleProviderNameSubmit}
@@ -538,6 +539,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                         <Box marginY={1}>
                             <Text color="green" bold>{'> '}</Text>
                             <TextInput
+                                key="baseUrl"
                                 placeholder={baseUrl || defaultBaseUrlFor(selectedProvider)}
                                 onChange={(value) => setBaseUrl(value)}
                                 onSubmit={handleBaseUrlSubmit}
@@ -554,7 +556,9 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                         <Text color="gray">Enter your API key (input is masked for security):</Text>
                         <Box marginY={1}>
                             <Text color="green" bold>{'> '}</Text>
-                            <PasswordInput
+                            <TextInput
+                                key="apiKey"
+                                mask="*"
                                 placeholder="sk-..."
                                 onSubmit={handleApiKeySubmit}
                             />
