@@ -100,12 +100,8 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     // Auto-accept state from the Tab cycle: shown as "auto" while on.
     const isAuto = session.settings?.autoAcceptEdits ?? false;
 
-    const leftTextLength =
-        session.agentMode.length +
-        (isAuto ? ' · auto'.length : 0) +
-        ' · '.length +
-        cwdDisplay.length +
-        2; // paddingX=1
+    const leftMeta = `${session.agentMode}${isAuto ? ' · auto' : ''}`;
+    const leftTextLength = leftMeta.length + ' · '.length + cwdDisplay.length + 2; // paddingX=1
 
     const sessionLabel = session.title ? `${session.title} · ${session.id}` : session.id;
     const rightTextLength =
@@ -119,7 +115,14 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
         effectiveWidth < COMPACT_FOOTER_WIDTH ||
         leftTextLength + rightTextLength + 2 > effectiveWidth;
 
-    const leftContent = (
+    const leftModeLine = (
+        <Text wrap="truncate-end">
+            <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
+            {isAuto && <Text color="green" bold> · auto</Text>}
+        </Text>
+    );
+
+    const leftSingleLineContent = (
         <Text wrap="truncate-end">
             <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
             {isAuto && <Text color="green" bold> · auto</Text>}
@@ -127,54 +130,65 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
         </Text>
     );
 
-    const rightContent = (
-        <Text wrap="truncate-end">
-            <Text color="gray">{sessionLabel} · {ctxPercent}% ctx · </Text>
+    const tokenMetricsLength =
+        `${ctxPercent}% ctx · ↑ ${tokensIn}`.length +
+        (cacheCount > 0 ? ` (C: ${tokensCache})`.length : 0) +
+        ` ↓ ${tokensOut}`.length;
+
+    const tokenMetricsContent = (
+        <>
+            <Text color="gray">{ctxPercent}% ctx · </Text>
             <Text color="yellow" bold>↑ {tokensIn}</Text>
             {cacheCount > 0 && (
                 <Text color="cyan" bold> (C: {tokensCache})</Text>
             )}
             <Text color="green" bold> ↓ {tokensOut}</Text>
-            <Text color="gray"> · {provider} · {model}</Text>
+        </>
+    );
+
+    const modelMetricsContent = (
+        <>
+            <Text color="gray">{provider} · {model}</Text>
             {effort && (
                 <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
             )}
+        </>
+    );
+
+    const rightSingleLineContent = (
+        <Text wrap="truncate-end">
+            <Text color="gray">{sessionLabel} · </Text>
+            {tokenMetricsContent}
+            <Text color="gray"> · </Text>
+            {modelMetricsContent}
         </Text>
     );
 
     if (isDoubleLine) {
-        const canShowFullSessionOnRow1 = leftTextLength + sessionLabel.length + 2 <= effectiveWidth;
-        const canShowIdOnRow1 = leftTextLength + session.id.length + 2 <= effectiveWidth;
-        const row1Session = canShowFullSessionOnRow1
+        const innerWidth = Math.max(20, effectiveWidth - 2); // paddingX=1 on outer row
+        const reservedLeft = Math.max(leftMeta.length, Math.min(cwdDisplay.length, 24));
+        const availableRightRow1 = Math.max(0, innerWidth - reservedLeft - 1);
+        const canShowFullSession = sessionLabel.length + 3 + tokenMetricsLength <= availableRightRow1;
+        const canShowIdOnly = session.id.length + 3 + tokenMetricsLength <= availableRightRow1;
+        const row1Session = canShowFullSession
             ? sessionLabel
-            : canShowIdOnRow1
+            : canShowIdOnly
                 ? session.id
                 : null;
 
         return (
-            <Box width="100%" flexShrink={0} flexDirection="column">
-                <Box paddingX={1} width="100%" justifyContent="space-between">
-                    <Box flexShrink={1}>
-                        {leftContent}
-                    </Box>
-                    {row1Session && (
-                        <Box flexShrink={0} marginLeft={1}>
-                            <Text color="gray">{row1Session}</Text>
-                        </Box>
-                    )}
+            <Box width="100%" paddingX={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
+                <Box flexDirection="column" alignItems="flex-start" minWidth={leftMeta.length} flexShrink={1}>
+                    {leftModeLine}
+                    <Text color="gray" wrap="truncate-middle">{cwdDisplay}</Text>
                 </Box>
-                <Box paddingX={1} width="100%">
+                <Box flexDirection="column" alignItems="flex-end" flexShrink={1} marginLeft={1}>
                     <Text wrap="truncate-end">
-                        <Text color="gray">{ctxPercent}% ctx · </Text>
-                        <Text color="yellow" bold>↑ {tokensIn}</Text>
-                        {cacheCount > 0 && (
-                            <Text color="cyan" bold> (C: {tokensCache})</Text>
-                        )}
-                        <Text color="green" bold> ↓ {tokensOut}</Text>
-                        <Text color="gray"> · {provider} · {model}</Text>
-                        {effort && (
-                            <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
-                        )}
+                        {row1Session && <Text color="gray">{row1Session} · </Text>}
+                        {tokenMetricsContent}
+                    </Text>
+                    <Text wrap="truncate-end">
+                        {modelMetricsContent}
                     </Text>
                 </Box>
             </Box>
@@ -184,10 +198,10 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     return (
         <Box width="100%" flexShrink={0} justifyContent="space-between">
             <Box paddingX={1} flexShrink={0}>
-                {leftContent}
+                {leftSingleLineContent}
             </Box>
             <Box paddingX={1} flexShrink={1}>
-                {rightContent}
+                {rightSingleLineContent}
             </Box>
         </Box>
     );

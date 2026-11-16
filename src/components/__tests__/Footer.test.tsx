@@ -27,22 +27,27 @@ afterEach(() => {
 });
 const flush = () => new Promise(resolve => setTimeout(resolve, 40));
 
-async function renderFooter(width: number) {
+async function renderFooter(width: number, preserveLeadingSpace = false) {
     const stdout = new PassThrough();
     Object.assign(stdout, { columns: width, rows: 24 });
-    let output = "";
-    stdout.on("data", chunk => { output += chunk.toString(); });
+    let lastFrame = "";
+    stdout.on("data", chunk => {
+        const str = chunk.toString();
+        if (str.trim().length > 0) {
+            lastFrame = str;
+        }
+    });
     const instance = render(
         <Footer model="claude-sonnet-4" provider="Anthropic" effort="high" terminalWidth={width} />,
         { stdout, debug: true, patchConsole: false },
     );
     cleanup.push(() => instance.unmount());
     await flush();
-    return output
+    return lastFrame
         .replace(/\u001b\[[0-9;]*m/g, "")
         .split("\n")
-        .map(line => line.trim())
-        .filter(Boolean);
+        .map(line => (preserveLeadingSpace ? line.replace(/\s+$/, "") : line.trim()))
+        .filter(line => line.trim().length > 0);
 }
 
 describe("Footer responsive layout", () => {
@@ -55,23 +60,30 @@ describe("Footer responsive layout", () => {
         expect(lines[0]).toContain("claude-sonnet-4");
     });
 
-    it("renders as two lines when terminal width is low", async () => {
-        const lines = await renderFooter(80);
+    it("renders as 2 columns spanning 2 lines when terminal width is low", async () => {
+        const lines = await renderFooter(80, true);
         expect(lines).toHaveLength(2);
-        expect(lines[0]).toContain("build");
-        expect(lines[0]).toContain("auto");
-        expect(lines[1]).toContain("Anthropic");
-        expect(lines[1]).toContain("claude-sonnet-4");
-        expect(lines[1]).toContain("↑ 1.2k");
-        expect(lines[1]).toContain("↓ 350");
+
+        // Left column spans down on the left (mode/auto above cwd)
+        expect(lines[0]).toMatch(/^\sbuild · auto\s+/);
+        expect(lines[1]).toMatch(/^\sdemo-project\s+/);
+
+        // Right column spans down on the right (tokens/ctx above provider/model/effort)
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[0]).toContain("↑ 1.2k");
+        expect(lines[0]).toContain("↓ 350");
+        expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
+        expect(lines[0]!.length).toBeLessThanOrEqual(80);
+        expect(lines[1]!.length).toBeLessThanOrEqual(80);
     });
 
-    it("omits session label at very narrow widths so model and tokens remain visible", async () => {
-        const lines = await renderFooter(55);
+    it("omits session label at very narrow widths so tokens and model remain aligned in 2 columns", async () => {
+        const lines = await renderFooter(55, true);
         expect(lines).toHaveLength(2);
-        expect(lines[0]).toContain("build");
-        expect(lines[1]).not.toContain("sess_abc123");
-        expect(lines[1]).toContain("20.0% ctx");
-        expect(lines[1]).toContain("Anthropic");
+        expect(lines[0]).toMatch(/^\sbuild · auto/);
+        expect(lines[1]).toMatch(/^\sdemo-project/);
+        expect(lines[0]).not.toContain("sess_abc123");
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
     });
 });
