@@ -2,6 +2,7 @@ import React, { useRef, useCallback } from 'react';
 import { useInput } from 'ink';
 import type { ScrollViewRef } from 'ink-scroll-view';
 import { sessionStore } from '../state/SessionProvider.js';
+import { getResolvedSettings } from '../helpers/settings.js';
 import { useUI } from '../state/UIProvider.js';
 import { otherMode } from '../agents/modes.js';
 
@@ -48,10 +49,24 @@ export function useKeyboard(
         if (key.ctrl && input === 'y') {
             const prev = sessionStore.getSnapshot();
             if (!prev) return;
-            const auto = prev.settings?.autoAcceptEdits ?? false;
+            const auto = getResolvedSettings(prev.settings).autoAcceptEdits;
             sessionStore.updateSession(p => ({
                 ...p!,
                 settings: { ...p!.settings, autoAcceptEdits: !auto },
+            }));
+            return;
+        }
+        // Ctrl+B: toggle skip permissions setting
+        if (key.ctrl && input === 'b') {
+            const prev = sessionStore.getSnapshot();
+            if (!prev) return;
+            const nextSkip = !getResolvedSettings(prev.settings).skipPermissions;
+            sessionStore.updateSession(p => ({
+                ...p!,
+                settings: {
+                    ...p!.settings,
+                    skipPermissions: nextSkip,
+                },
             }));
             return;
         }

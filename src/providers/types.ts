@@ -28,11 +28,11 @@ export interface ChatMessage {
             guardVerdict?: {
                 action: string;
                 reason?: string | undefined;
-                tier?: "static" | "system_one" | "llm" | undefined;
+                tier?: "static" | "system_one" | "llm" | "skip-permission" | undefined;
                 category?: string | undefined;
                 probability?: number | undefined;
             } | undefined;
-            classifierTier?: "static" | "system_one" | "llm" | undefined;
+            classifierTier?: "static" | "system_one" | "llm" | "skip-permission" | undefined;
             classifierCategory?: string | undefined;
             filesModified?: string[] | undefined;
             filesRead?: string[] | undefined;

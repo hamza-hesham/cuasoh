@@ -2,6 +2,7 @@ import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js"
 import { sessionStore } from "./state/SessionProvider.js";
 import { createSession, getSessionDir } from "./state/sessions.js";
 import { compactSession } from "./helpers/compaction.js";
+import { getResolvedSettings } from "./helpers/settings.js";
 import { toolRegistry } from "./tools/registry.js";
 import {
     addAllowedDir,
@@ -23,9 +24,11 @@ export const commands = [
     { name: "/provider", description: "Switch active provider" },
     { name: "/providers", description: "Open provider manager (view/edit all providers)" },
     { name: "/sessions", description: "Open sessions manager (resume/new/delete sessions)" },
+    { name: "/settings", description: "Open settings" },
     { name: "/dirs", description: "Manage allowed directories (/dirs, /dirs add <path>, /dirs remove <path>)" },
     { name: "/add-dir", description: "Add a directory to allowed directories (/add-dir <path>)" },
     { name: "/auto", description: "Toggle auto accept edits" },
+    { name: "/skip-permissions", description: "Toggle skip permissions setting (run without classifier or confirmation)" },
     { name: "/clear", description: "Starts a new session" },
     { name: "/new", description: "Starts a new session (alias of /clear)" },
     { name: "/compact", description: "Summarize and compress conversation history" },
@@ -104,10 +107,27 @@ export async function handleCommand(
 
     if (trimmed === "/auto") {
         const current = sessionStore.getSnapshot();
+        const nextAuto = !getResolvedSettings(current?.settings).autoAcceptEdits;
         sessionStore.updateSession(
-            (prev) => ({ ...prev!, settings: { ...prev!.settings, autoAcceptEdits: !prev!.settings.autoAcceptEdits } })
+            (prev) => ({ ...prev!, settings: { ...prev!.settings, autoAcceptEdits: nextAuto } })
         );
-        return { type: "success", message: `Auto accept edits ${current?.settings?.autoAcceptEdits ? "disabled" : "enabled"}.` };
+        return { type: "success", message: `Auto accept edits ${nextAuto ? "enabled" : "disabled"}.` };
+    }
+
+    if (trimmed === "/skip-permissions") {
+        const current = sessionStore.getSnapshot();
+        const nextState = !getResolvedSettings(current?.settings).skipPermissions;
+        sessionStore.updateSession((prev) => ({
+            ...prev!,
+            settings: {
+                ...prev!.settings,
+                skipPermissions: nextState,
+            },
+        }));
+        return {
+            type: "success",
+            message: `Skip permissions setting ${nextState ? "enabled" : "disabled"}.`,
+        };
     }
 
     if (trimmed === "/dirs" || trimmed === "/dirs list") {
@@ -161,12 +181,14 @@ export async function handleCommand(
     }
 
     if (trimmed === "/compact") {
+        const resolvedSettings = getResolvedSettings(sessionStore.getSnapshot()?.settings);
         const result = await compactSession({
             provider,
             model,
             providerConfig,
             keepRecentCount: 10,
             tools: toolRegistry.getDefinitions(),
+            compactionBudget: resolvedSettings.compactionBudget,
         });
 
         if (!result.success) {

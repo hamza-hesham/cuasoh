@@ -44,7 +44,7 @@ export interface ToolContext {
 }
 
 
-export type ClassifierTier = "static" | "system_one" | "llm";
+export type ClassifierTier = "static" | "system_one" | "llm" | "skip-permission";
 
 /**
  * The verdict returned by a tool's guard function.

@@ -14,6 +14,7 @@ import { sanitizeOutput } from "./output/sanitize.js";
 import { truncate } from "./output/truncate.js";
 import { spillToDisk } from "./output/spill.js";
 import { TOOL_OUTPUT_LIMIT } from "../constants/defaults.js";
+import { getResolvedSettings } from "../helpers/settings.js";
 
 // ── Re-exports for backwards compatibility ─────────────────────
 // Consumers that imported these from registry.ts keep working.
@@ -230,8 +231,10 @@ export class ToolRegistry {
         if (verdict.action === "confirm") {
             const session = sessionStore.getSnapshot();
             const isForced = verdict.forceConfirm === true;
-            // Skip confirmation if auto-accept is enabled, UNLESS forceConfirm is set
-            const mustConfirm = !session?.settings?.autoAcceptEdits || isForced;
+            const resolvedSettings = getResolvedSettings(session?.settings);
+            const isSkip = resolvedSettings.skipPermissions;
+            // Skip confirmation if skip permissions is enabled, or if auto-accept is enabled (UNLESS forceConfirm is set)
+            const mustConfirm = !isSkip && (!resolvedSettings.autoAcceptEdits || isForced);
             if (mustConfirm) {
                 if (confirm) {
                     const preview = this.getPreview(name, coercedArgs);

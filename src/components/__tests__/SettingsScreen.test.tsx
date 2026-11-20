@@ -1,0 +1,393 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import React, { useEffect, useState } from "react";
+import { render, type Key } from "ink";
+import { PassThrough } from "stream";
+import type { AppConfig } from "../../config.js";
+import type { Session } from "../../state/sessions.js";
+import { sessionStore } from "../../state/SessionProvider.js";
+import { setGlobalSettings } from "../../helpers/settings.js";
+import { SettingsScreen } from "../SettingsScreen.js";
+
+const inputHandlers = vi.hoisted(() => new Set<(input: string, key: Key) => void>());
+
+vi.mock("ink", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("ink")>();
+    const react = await import("react");
+    return {
+        ...actual,
+        useInput: (handler: (input: string, key: Key) => void) => {
+            react.useEffect(() => {
+                inputHandlers.add(handler);
+                return () => {
+                    inputHandlers.delete(handler);
+                };
+            }, [handler]);
+        },
+    };
+});
+
+const diskState = vi.hoisted(() => ({
+    config: {
+        activeProvider: "openai",
+        model: "gpt-5.2",
+        providers: { openai: { apiKey: "sk-test" } },
+        settings: {},
+    } as AppConfig,
+}));
+
+vi.mock("../../config.js", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../config.js")>();
+    return {
+        ...actual,
+        loadConfig: vi.fn(async () => JSON.parse(JSON.stringify(diskState.config))),
+        saveConfig: vi.fn(async (cfg: AppConfig) => {
+            diskState.config = JSON.parse(JSON.stringify(cfg));
+            const { setGlobalSettings: setGS } = await import("../../helpers/settings.js");
+            setGS(cfg.settings);
+        }),
+    };
+});
+
+vi.mock("../../state/sessions.js", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../state/sessions.js")>();
+    return {
+        ...actual,
+        saveSession: vi.fn(async () => {}),
+    };
+});
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+    cleanup.splice(0).forEach(fn => fn());
+    inputHandlers.clear();
+    sessionStore._setSession(null);
+    setGlobalSettings(undefined);
+    diskState.config = {
+        activeProvider: "openai",
+        model: "gpt-5.2",
+        providers: { openai: { apiKey: "sk-test" } },
+        settings: {},
+    };
+});
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 40));
+
+function makeSession(overrides: Partial<Session["settings"]> = {}): Session {
+    return {
+        id: "sess-123",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        tokensIn: 0,
+        tokensOut: 0,
+        lastPromptTokens: 0,
+        contextLength: 131_072,
+        messages: [],
+        tasks: [],
+        flags: [],
+        agentMode: "build",
+        rootPath: "/tmp/project",
+        settings: {
+            ...overrides,
+        },
+    };
+}
+
+async function mountScreen(options: {
+    scope?: "global" | "session";
+    config?: AppConfig;
+    sessionSettings?: Partial<Session["settings"]>;
+    model?: string;
+    terminalHeight?: number;
+    terminalWidth?: number;
+} = {}) {
+    const initialConfig = options.config ?? diskState.config;
+    diskState.config = JSON.parse(JSON.stringify(initialConfig));
+    setGlobalSettings(initialConfig.settings);
+    sessionStore._setSession(makeSession(options.sessionSettings));
+
+    const stdout = new PassThrough();
+    Object.assign(stdout, { columns: options.terminalWidth ?? 100, rows: options.terminalHeight ?? 30 });
+    let output = "";
+    stdout.on("data", chunk => { output += chunk.toString(); });
+
+    const onClose = vi.fn();
+    const onConfigChange = vi.fn();
+
+    function Wrapper() {
+        const [cfg, setCfg] = useState<AppConfig>(initialConfig);
+        return (
+            <SettingsScreen
+                scope={options.scope ?? "global"}
+                initialConfig={cfg}
+                model={options.model ?? cfg.model}
+                onConfigChange={(next) => {
+                    setCfg(next);
+                    onConfigChange(next);
+                }}
+                onClose={onClose}
+                terminalHeight={options.terminalHeight ?? 30}
+                terminalWidth={options.terminalWidth ?? 100}
+            />
+        );
+    }
+
+    const instance = render(<Wrapper />, { stdout, debug: true, patchConsole: false });
+    cleanup.push(() => instance.unmount());
+    await flush();
+
+    return {
+        onClose,
+        onConfigChange,
+        output: () => output.replace(/\u001b\[[0-9;]*m/g, ""),
+        async press(input = "", key: Partial<Key> = {}) {
+            output = "";
+            for (const handler of [...inputHandlers]) {
+                handler(input, key as Key);
+            }
+            await flush();
+        },
+    };
+}
+
+describe("SettingsScreen", () => {
+    it("displays the resolved config file path and toggles global/session scope via Tab", async () => {
+        const view = await mountScreen({ scope: "global" });
+        expect(view.output()).toContain("[Global] / Session (Tab)");
+        expect(view.output()).toContain("core/config.json");
+
+        await view.press("", { tab: true });
+        expect(view.output()).toContain("Global / [Session] (Tab)");
+        expect(view.output()).toContain("session sess-123");
+
+        await view.press("", { tab: true });
+        expect(view.output()).toContain("[Global] / Session (Tab)");
+    });
+
+    it("supports bidirectional cycling (Enter forward, -/Backspace backward)", async () => {
+        const view = await mountScreen({ scope: "global" });
+        // Default compactionThreshold is 0.8 (80%)
+        expect(view.output()).toContain("80% (default)");
+
+        // Forward -> 90%
+        await view.press("", { return: true });
+        expect(view.output()).toContain("90% (global)");
+
+        // Backward via '-' -> 80%
+        await view.press("-");
+        expect(view.output()).toContain("80% (global)");
+
+        // Backward via Backspace -> 70%
+        await view.press("", { backspace: true });
+        expect(view.output()).toContain("70% (global)");
+    });
+
+    it("supports inline numeric editing with validation and Esc cancellation", async () => {
+        const view = await mountScreen({ scope: "session" });
+        await view.press("e");
+        expect(view.output()).toContain("Edit value:");
+
+        // Cancel with Esc without closing the settings screen
+        await view.press("", { escape: true });
+        expect(view.onClose).not.toHaveBeenCalled();
+        expect(view.output()).not.toContain("Edit value:");
+
+        // Re-open inline edit, clear and enter invalid input, then valid input
+        await view.press("e");
+        // Clear existing "80%" (3 chars)
+        await view.press("", { backspace: true });
+        await view.press("", { backspace: true });
+        await view.press("", { backspace: true });
+        await view.press("x");
+        await view.press("", { return: true });
+        expect(view.output()).toContain("Enter a percentage or ratio");
+
+        await view.press("", { backspace: true });
+        await view.press("6");
+        await view.press("5");
+        await view.press("%");
+        await view.press("", { return: true });
+
+        expect(sessionStore.getSnapshot()?.settings.compactionThreshold).toBe(0.65);
+        expect(view.output()).toContain("65% (session · default: 80%)");
+    });
+
+    it("shows inherited fallback hints for session overrides", async () => {
+        const view = await mountScreen({
+            scope: "session",
+            config: {
+                activeProvider: "openai",
+                model: "gpt-5.2",
+                providers: {},
+                settings: { compactionThreshold: 0.7 },
+            },
+            sessionSettings: { compactionThreshold: 0.55 },
+        });
+        expect(view.output()).toContain("55% (session · global: 70%)");
+
+        await view.press("d");
+        expect(view.output()).toContain("70% (global)");
+    });
+
+    it("scrolls long option lists inside short terminals", async () => {
+        const view = await mountScreen({ scope: "global", terminalHeight: 17 });
+        // Context has 5 options; maxVisibleOptions = max(2, 17 - 15) = 2
+        expect(view.output()).toContain("↓ 3 more");
+
+        await view.press("", { downArrow: true });
+        await view.press("", { downArrow: true });
+        await view.press("", { downArrow: true });
+        expect(view.output()).toContain("↑ ");
+    });
+
+    it("exposes reasoning effort in Models (session) and active provider/model in Models (global)", async () => {
+        const view = await mountScreen({ scope: "global" });
+        // Context -> Models
+        await view.press("", { rightArrow: true });
+        expect(view.output()).toContain("Active provider");
+        expect(view.output()).toContain("openai");
+        expect(view.output()).toContain("Active model");
+        expect(view.output()).toContain("gpt-5.2");
+
+        // Switch to Session scope -> Reasoning effort appears
+        await view.press("", { tab: true });
+        expect(view.output()).toContain("Reasoning effort");
+        await view.press("", { return: true });
+        expect(sessionStore.getSnapshot()?.settings.reasoningEffort).toBeDefined();
+    });
+
+    it("manages allowedDirs and shellApprovalRules under Permissions (session)", async () => {
+        const view = await mountScreen({
+            scope: "session",
+            sessionSettings: {
+                allowedDirs: ["/tmp/extra-a", "/tmp/extra-b"],
+                shellApprovalRules: [
+                    {
+                        kind: "semantic",
+                        operation: "git status",
+                        decision: "allow",
+                        constraints: {},
+                        lifetime: "session",
+                        label: "Allow git status",
+                        scopeDescription: ["Read-only git status inside project root"],
+                    },
+                ],
+            },
+        });
+
+        // Context -> Models -> Permissions
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+        expect(view.output()).toContain("Allowed directories");
+        expect(view.output()).toContain("2 dirs");
+        expect(view.output()).toContain("Shell approval rules");
+        expect(view.output()).toContain("1 rule");
+
+        // Open AllowedDirsView
+        await view.press("", { downArrow: true });
+        await view.press("", { downArrow: true });
+        await view.press("", { return: true });
+        expect(view.output()).toContain("Allowed Directories (Session)");
+        expect(view.output()).toContain("/tmp/extra-a");
+
+        // Remove first dir
+        await view.press("d");
+        expect(sessionStore.getSnapshot()?.settings.allowedDirs).toHaveLength(1);
+
+        await view.press("", { escape: true });
+        expect(view.output()).toContain("1 dir");
+
+        // Open ShellRulesView and revoke rule
+        await view.press("", { downArrow: true });
+        await view.press("", { return: true });
+        expect(view.output()).toContain("Shell Approval Rules (Session)");
+        expect(view.output()).toContain("Allow git status");
+        await view.press("d");
+        expect(sessionStore.getSnapshot()?.settings.shellApprovalRules).toHaveLength(0);
+    });
+
+    it("exposes System One settings in General (global) with masked API key", async () => {
+        const view = await mountScreen({
+            scope: "global",
+            config: {
+                activeProvider: "openai",
+                model: "gpt-5.2",
+                providers: {},
+                settings: {
+                    systemOne: {
+                        model: "typesafe/jev-1.13",
+                        apiKey: "sk-or-v1-secret1234",
+                        threshold: 0.3,
+                    },
+                },
+            },
+        });
+
+        // Context -> Models -> Permissions -> General
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+
+        // Navigate down to see System One options (index 0: Max concurrent subagents, index 1: System One model)
+        await view.press("", { downArrow: true });
+        expect(view.output()).toContain("System One model");
+        expect(view.output()).toContain("typesafe/jev-1.13");
+        await view.press("", { downArrow: true });
+        await view.press("", { downArrow: true });
+        expect(view.output()).toContain("sk-o••••1234");
+        expect(view.output()).not.toContain("secret1234");
+    });
+
+    it("edits and resets System One model inline and does not expose tool output limit", async () => {
+        const view = await mountScreen({ scope: "global" });
+
+        // Context -> Models -> Permissions -> General
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+        expect(view.output()).not.toContain("Tool output limit");
+
+        // Select System One model
+        await view.press("", { downArrow: true });
+        expect(view.output()).toContain("System One model");
+        expect(view.output()).toContain("disabled");
+
+        // Enter inline edit and type model id
+        await view.press("", { return: true });
+        for (const ch of "clef-flash") {
+            await view.press(ch);
+        }
+        await view.press("", { return: true });
+        await flush();
+
+        expect(diskState.config.settings?.systemOne).toEqual({ model: "clef-flash" });
+        expect(view.output()).toContain("clef-flash");
+
+        // Press d to reset/disable
+        await view.press("d");
+        await flush();
+        expect(diskState.config.settings?.systemOne).toBeUndefined();
+        expect(view.output()).toContain("disabled");
+    });
+
+    it("propagates global autoAcceptEdits changes to session without creating a fake session override", async () => {
+        const view = await mountScreen({
+            scope: "global",
+            sessionSettings: { autoAcceptEdits: false },
+        });
+
+        // Context -> Models -> Permissions
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+        expect(view.output()).toContain("Auto-accept edits");
+        expect(view.output()).toContain("OFF (default)");
+
+        // Toggle ON globally
+        await view.press("", { return: true });
+        expect(view.output()).toContain("ON (global)");
+        expect(sessionStore.getSnapshot()?.settings.autoAcceptEdits).toBeUndefined();
+
+        // Switch to Session scope: it should inherit ON (global), not show (session)
+        await view.press("", { tab: true });
+        expect(view.output()).toContain("ON (global)");
+    });
+});

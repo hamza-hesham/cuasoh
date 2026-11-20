@@ -3,6 +3,7 @@ import os from "os";
 import path from "path";
 import { sessionStore } from "../../state/SessionProvider.js";
 import { getBaseDir, getSessionDir, getUserSkillsDir } from "../../state/paths.js";
+import { getResolvedSettings } from "../../helpers/settings.js";
 import type { GuardVerdict, ToolContext } from "../types.js";
 
 function expandLeadingTilde(rawPath: string): string {
@@ -337,10 +338,15 @@ export function pathSafetyGuard(
 
     const normalizedPath = resolvePhysicalPath(rawPath);
     const session = sessionStore.getSnapshot();
+    const isSkip = getResolvedSettings(session?.settings).skipPermissions;
 
     // In plan mode, only allow writes to the session directory
-    if (session?.agentMode === "plan" && !isSessionPath(normalizedPath)) {
+    if (!isSkip && session?.agentMode === "plan" && !isSessionPath(normalizedPath)) {
         return { action: "deny", reason: "Writes are not allowed in plan mode" };
+    }
+
+    if (isSkip) {
+        return { action: "allow" };
     }
 
     // Block direct writes/edits inside .git/ (prevents core.fsmonitor / core.pager / hook execution in Auto Mode)
@@ -386,6 +392,11 @@ export function pathReadGuard(
 
     const normalizedPath = resolvePhysicalPath(rawPath);
     const session = sessionStore.getSnapshot();
+    const isSkip = getResolvedSettings(session?.settings).skipPermissions;
+
+    if (isSkip) {
+        return { action: "allow" };
+    }
 
     if (!isWithinAllowedPaths(normalizedPath)) {
         const isDir = args.filePath === undefined;

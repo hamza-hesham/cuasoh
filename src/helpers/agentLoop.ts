@@ -4,7 +4,7 @@ import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolRes
 import { applyModeContext, type AgentMode } from '../agents/modes.js';
 import { isRetryableError } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag, type CompactionStrategy } from './compaction.js';
-import { COMPACTION_THRESHOLD } from '../constants/defaults.js';
+import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
 import { truncate } from '../tools/output/truncate.js';
 
 export type AgentEvent =
@@ -35,6 +35,14 @@ export interface RunAgentLoopOptions {
     lastUsageTokens?: number | undefined;
     contextLength?: number | undefined;
     compactionStrategy?: CompactionStrategy | undefined;
+    /** Context usage ratio that triggers automatic compaction. */
+    compactionThreshold?: number | undefined;
+    /** Tokens preserved after compaction. */
+    compactionBudget?: number | undefined;
+    /** When false, automatic compaction is skipped. */
+    autoCompact?: boolean | undefined;
+    /** Resolved context window override (session → global → default). */
+    contextWindow?: number | undefined;
 
     // Tool Context
     dispatchContext?: ToolContext;
@@ -115,6 +123,10 @@ export async function* runAgentLoop({
     lastUsageTokens,
     contextLength,
     compactionStrategy,
+    compactionThreshold,
+    compactionBudget,
+    autoCompact,
+    contextWindow,
     dispatchContext = {},
     requestToolConfirmation,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
@@ -124,7 +136,9 @@ export async function* runAgentLoop({
     
     let effectiveFlags = [...(flags || [])];
     let currentUsageTokens = lastUsageTokens ?? 0;
-    const resolvedContextLength = contextLength ?? 131_072;
+    const resolvedContextLength = contextWindow ?? contextLength ?? 131_072;
+    const resolvedCompactionThreshold = compactionThreshold ?? COMPACTION_THRESHOLD;
+    const resolvedCompactionBudget = compactionBudget ?? COMPACTION_BUDGET;
     
     let highestContextTokens = getHighestContextTokens(effectiveFlags);
 
@@ -143,6 +157,9 @@ export async function* runAgentLoop({
             strategy: compactionStrategy ?? 'cache',
             signal,
             tools,
+            compactionThreshold: resolvedCompactionThreshold,
+            compactionBudget: resolvedCompactionBudget,
+            autoCompact,
         });
 
         effectiveMessages = applyModeContext(prepResult.effectiveMessages);
@@ -258,6 +275,7 @@ export async function* runAgentLoop({
                     highestContextTokens,
                     resolvedContextLength,
                     messageCount: newHistory.length,
+                    compactionBudget: resolvedCompactionBudget,
                 });
                 highestContextTokens = contextResult.highestContextTokens;
                 if (contextResult.flag) {
@@ -321,7 +339,7 @@ export async function* runAgentLoop({
                 }
 
                 // Enforce multi-tool per-turn budget ONLY when context approaches compaction threshold
-                const approachingCompaction = (currentUsageTokens / resolvedContextLength) >= (COMPACTION_THRESHOLD - 0.1);
+                const approachingCompaction = (currentUsageTokens / resolvedContextLength) >= Math.max(0, resolvedCompactionThreshold - 0.1);
                 if (approachingCompaction && toolCalls.length > 1) {
                     const turnToolMessages = newHistory.slice(-toolCalls.length);
                     const turnTotalChars = turnToolMessages.reduce(

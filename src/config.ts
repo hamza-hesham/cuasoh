@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import { getCoreDir, getConfigFile } from "./state/paths.js";
+import { setGlobalSettings, type GlobalSettings } from "./helpers/settings.js";
 
 export interface SystemOneConfig {
     /** Model identifier, e.g. "typesafe/jev-1.13" or "clef-flash" */
@@ -26,8 +27,7 @@ export interface AppConfig {
             customModels?: string;
         }
     };
-    settings?: {
-        autoCompact?: boolean;
+    settings?: GlobalSettings & {
         newChatAfterPlanning?: boolean;
         /** Global output limit. Positive integer, clamped to [1000, 500_000]. */
         toolOutputLimit?: number;
@@ -52,8 +52,11 @@ export async function loadConfig(): Promise<AppConfig> {
     try {
         const raw = await fs.readFile(CONFIG_FILE, "utf-8");
         const parsed = JSON.parse(raw);
-        return { ...DEFAULT_CONFIG, ...parsed };
+        const config = { ...DEFAULT_CONFIG, ...parsed };
+        setGlobalSettings(config.settings);
+        return config;
     } catch {
+        setGlobalSettings(DEFAULT_CONFIG.settings);
         return { ...DEFAULT_CONFIG };
     }
 }
@@ -61,6 +64,7 @@ export async function loadConfig(): Promise<AppConfig> {
 export async function saveConfig(config: AppConfig): Promise<void> {
     await fs.mkdir(CONFIG_DIR, { recursive: true });
     await fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), "utf-8");
+    setGlobalSettings(config.settings);
 }
 
 /**

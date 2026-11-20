@@ -4,6 +4,7 @@ import { getSystemPrompt } from "../constants/prompts.js";
 import { getProvider } from "../providers/registry.js";
 import { loadConfig } from "../config.js";
 import { resolveModel } from "../helpers/models.js";
+import { getResolvedSettings } from "../helpers/settings.js";
 import { ASCII_ART } from "../constants/asciiArt.js";
 
 export const getDefaultSession = async (sessionId: string, sessionRootPath: string, title?: string): Promise<Session> => {
@@ -30,12 +31,15 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         }) ?? 'ollama'
     }
     const provider = getProvider(providerName)
-    let contextLength = 131_072;
+    const resolvedSettings = getResolvedSettings(undefined);
+    let contextLength = resolvedSettings.contextWindow ?? 131_072;
     if (provider.getModelInfo) {
         try {
             const providerConfig = config.providers?.[provider.name];
             const modelInfo = await provider.getModelInfo(config.model!, providerConfig);
-            contextLength = modelInfo.contextLength ?? 131_072;
+            if (resolvedSettings.contextWindow === undefined) {
+                contextLength = modelInfo.contextLength ?? 131_072;
+            }
         } catch (e) {
             // Keep default contextLength if resolution fails
         }
@@ -56,7 +60,6 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         lastPromptTokens: 0,
         contextLength: contextLength,
         settings: {
-            autoAcceptEdits: false,
             reasoningEffort: resolveModel(config.model!).defaultEffort,
         },
     }

@@ -9,6 +9,7 @@ import { getProvider } from "../../providers/registry.js";
 import { sessionStore } from "../../state/SessionProvider.js";
 import { globalRequestToolConfirmation } from "../../state/UIProvider.js";
 import { getSessionDir } from "../../state/paths.js";
+import { getResolvedSettings } from "../../helpers/settings.js";
 import * as fs from "fs/promises";
 import * as path from "path";
 import os from "os";
@@ -41,17 +42,18 @@ export async function executeSubAgent(
     const provider = getProvider(config.activeProvider);
     const providerConfig = () => {
         if (config.providers?.[config.activeProvider]) {
-                    return config.providers?.[config.activeProvider];
-                }
-                if ((config as any).apiKey || (config as any).baseUrl) {
-                    const cfg: ProviderConnectionConfig = {};
-                    if ((config as any).apiKey) cfg.apiKey = (config as any).apiKey;
-                    if ((config as any).baseUrl) cfg.baseUrl = (config as any).baseUrl;
-                    return cfg;
-                }
-                return undefined;
+            return config.providers?.[config.activeProvider];
+        }
+        if ((config as any).apiKey || (config as any).baseUrl) {
+            const cfg: ProviderConnectionConfig = {};
+            if ((config as any).apiKey) cfg.apiKey = (config as any).apiKey;
+            if ((config as any).baseUrl) cfg.baseUrl = (config as any).baseUrl;
+            return cfg;
+        }
+        return undefined;
     }
     const session = sessionStore.getSnapshot();
+    const resolvedSettings = getResolvedSettings(session?.settings);
     const rootPath = session?.rootPath ?? process.cwd();
 
     const skillsBlock = await getSkillsCatalog(rootPath);
@@ -76,6 +78,11 @@ export async function executeSubAgent(
             messages: history,
             tools,
             signal: controller.signal,
+            compactionStrategy: resolvedSettings.compactionStrategy,
+            compactionThreshold: resolvedSettings.compactionThreshold,
+            compactionBudget: resolvedSettings.compactionBudget,
+            autoCompact: resolvedSettings.autoCompact,
+            contextWindow: resolvedSettings.contextWindow,
             dispatchContext: { agentId: id, agentRole: role, sessionId: session?.id },
             ...(globalRequestToolConfirmation ? { requestToolConfirmation: globalRequestToolConfirmation } : {}),
         });

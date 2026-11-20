@@ -16,6 +16,8 @@ import { resolveModel, getNextEffort, reconcileEffort } from '../helpers/models.
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
 import { SessionsManager } from './SessionsManager.js';
+import { SettingsScreen } from './SettingsScreen.js';
+import { getResolvedSettings } from '../helpers/settings.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
@@ -64,6 +66,7 @@ export function App({ initialConfig }: AppProps) {
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [showProviderManager, setShowProviderManager] = useState(false);
     const [showSessionsManager, setShowSessionsManager] = useState(false);
+    const [settingsScope, setSettingsScope] = useState<'global' | 'session' | null>(null);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
@@ -201,6 +204,11 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
+            if (trimmed === '/settings') {
+                setSettingsScope('global');
+                return;
+            }
+
             const result = await handleCommand(trimmed, provider, model, connConfig);
             if (result.type === 'exit') {
                 abortRef.current = true;
@@ -250,7 +258,7 @@ export function App({ initialConfig }: AppProps) {
 
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !pendingConfirmation && !showCommand,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !pendingConfirmation && !showCommand && settingsScope === null,
         abort,
         isStreaming,
         handleCycleEffort
@@ -377,6 +385,47 @@ export function App({ initialConfig }: AppProps) {
                             setShowSessionsManager(false);
                         }}
                         onClose={() => setShowSessionsManager(false)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
+                ) : settingsScope ? (
+                    <SettingsScreen
+                        scope={settingsScope}
+                        initialConfig={config}
+                        model={model}
+                        onConfigChange={(newConfig) => {
+                            setConfig(newConfig);
+                            const providerChanged = newConfig.activeProvider !== provider.name;
+                            const modelChanged = newConfig.model !== model;
+                            if (providerChanged || modelChanged) {
+                                let nextProvider = provider;
+                                try {
+                                    nextProvider = getProvider(newConfig.activeProvider);
+                                    setProvider(nextProvider);
+                                } catch {
+                                    // Keep current provider if unknown to the registry.
+                                }
+                                setModel(newConfig.model);
+                                const nextConnConfig = newConfig.providers?.[newConfig.activeProvider];
+                                setConnConfig(nextConnConfig);
+                                revalidateEffortForModel(newConfig.model);
+
+                                if (nextProvider.getModelInfo && newConfig.model) {
+                                    void nextProvider.getModelInfo(newConfig.model, nextConnConfig)
+                                        .then((info) => {
+                                            const current = sessionStore.getSnapshot();
+                                            if (
+                                                info.contextLength !== undefined &&
+                                                getResolvedSettings(current?.settings).contextWindow === undefined
+                                            ) {
+                                                updateSession(prev => prev ? { ...prev, contextLength: info.contextLength! } : prev!);
+                                            }
+                                        })
+                                        .catch(() => {});
+                                }
+                            }
+                        }}
+                        onClose={() => setSettingsScope(null)}
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                     />

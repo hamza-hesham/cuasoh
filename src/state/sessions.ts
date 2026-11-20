@@ -6,21 +6,20 @@ import type { ChatMessage } from "../providers/types.js";
 import type { Task } from "../helpers/types.js";
 import type { AgentMode } from "../agents/modes.js";
 import type { ShellApprovalRule } from "../tools/guards/shell-classifier/types.js";
+import type { SettingsValues } from "../helpers/settings.js";
 import { getDefaultSession } from "./appstate.js";
 import { getSessionDir, getSessionsDir, getSessionsIndexFile, getProjectsDir } from "./paths.js";
 
 export { getSessionDir };
 
-export type SessionSettings = {
-    autoAcceptEdits: boolean;
+export type SessionSettings = SettingsValues & {
     /** Optional so session files written before this field existed still parse. */
     reasoningEffort?: string | undefined;
-    compactionStrategy?: "transcript" | "cache" | undefined;
     /** Additional directories the agent is allowed to access and edit in this session. */
     allowedDirs?: string[] | undefined;
     /** Structured semantic and exact shell approval rules approved by the user for this session. */
     shellApprovalRules?: ShellApprovalRule[] | undefined;
-}
+};
 
 // --- Session Flag Types ---
 
@@ -145,9 +144,7 @@ export function serializeSessionMetadata(session: Session): string {
         contextLength: session.contextLength ?? 131_072,
         agentMode: session.agentMode || "plan",
         rootPath: session.rootPath || "",
-        settings: session.settings || {
-            autoAcceptEdits: false,
-        },
+        settings: session.settings || {},
         tasks: session.tasks || [],
     };
     if (session.title) {
@@ -532,9 +529,7 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                 contextLength: parsedMeta.contextLength ?? 131_072,
                 agentMode: parsedMeta.agentMode || "plan",
                 rootPath: parsedMeta.rootPath || "",
-                settings: parsedMeta.settings || {
-                    autoAcceptEdits: false,
-                },
+                settings: parsedMeta.settings || {},
                 tasks: parsedMeta.tasks || [],
                 messages,
                 flags,
@@ -621,11 +616,7 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
             contextLength: parsedMeta.contextLength ?? 131_072,
             agentMode: parsedMeta.agentMode || "plan",
             rootPath: parsedMeta.rootPath || "",
-            settings: parsedMeta.settings || {
-                autoAcceptEdits: false,
-                autoPlan: false,
-                fullMode: false,
-            },
+            settings: parsedMeta.settings || {},
             tasks: parsedMeta.tasks || [],
             messages: recoveredLog.messages,
             flags: recoveredLog.flags,

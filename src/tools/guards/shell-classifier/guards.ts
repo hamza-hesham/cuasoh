@@ -2,6 +2,7 @@ import path from "path";
 
 import { sessionStore } from "../../../state/SessionProvider.js";
 import { getSessionDir } from "../../../state/paths.js";
+import { getResolvedSettings } from "../../../helpers/settings.js";
 import { taskManager } from "../../shell/ShellTaskManager.js";
 import type { GuardVerdict, ToolContext } from "../../types.js";
 import {
@@ -78,13 +79,64 @@ export function addShellApprovalRules(rules: ShellApprovalRule[]): ShellApproval
     return updated;
 }
 
+/** Removes a single session shell approval rule by index. */
+export function removeShellApprovalRule(index: number): boolean {
+    let removed = false;
+    sessionStore.updateSession((session) => {
+        if (!session) return session!;
+        const existing = session.settings?.shellApprovalRules ?? [];
+        if (index < 0 || index >= existing.length) return session;
+        removed = true;
+        const nextRules = existing.filter((_, i) => i !== index);
+        return {
+            ...session,
+            settings: {
+                ...session.settings,
+                shellApprovalRules: nextRules,
+            },
+            updatedAt: new Date().toISOString(),
+        };
+    });
+    return removed;
+}
+
+/** Clears all session-approved shell rules. */
+export function clearShellApprovalRules(): void {
+    sessionStore.updateSession((session) => {
+        if (!session) return session!;
+        return {
+            ...session,
+            settings: {
+                ...session.settings,
+                shellApprovalRules: [],
+            },
+            updatedAt: new Date().toISOString(),
+        };
+    });
+}
+
 async function runShellGuardPipeline(
     command: string,
     rawCwd: string | undefined,
     ctx: ToolContext,
     parentTaskCommand?: string
 ): Promise<GuardVerdict> {
+    if (ctx?.signal?.aborted) {
+        return { action: "deny", reason: "Tool execution cancelled by user" };
+    }
+
     const session = sessionStore.getSnapshot();
+    const resolvedSettings = getResolvedSettings(session?.settings);
+    const isSkip = resolvedSettings.skipPermissions;
+    if (isSkip) {
+        return {
+            action: "allow",
+            tier: "skip-permission",
+            category: "safe_local",
+            reason: "Skip permissions setting enabled: running without classifier.",
+        };
+    }
+
     const projectRoot = resolvePhysicalPath(resolveSessionPath("."));
     const cwd = resolvePhysicalPath(rawCwd ?? ".", projectRoot);
     const sessionId = ctx?.sessionId ?? session?.id;
@@ -156,7 +208,7 @@ async function runShellGuardPipeline(
         ? { approvalChoice, approvalRules: approvalChoice.rules }
         : {};
 
-    if (!session?.settings?.autoAcceptEdits) {
+    if (!resolvedSettings.autoAcceptEdits) {
         return {
             action: "confirm",
             reason: parentTaskCommand
@@ -172,7 +224,7 @@ async function runShellGuardPipeline(
         cwd,
         projectRoot,
         sessionId,
-        allowedDirs: session.settings.allowedDirs,
+        allowedDirs: session?.settings?.allowedDirs,
         agentMode: context.agentMode,
         parentTaskCommand,
         ...history,

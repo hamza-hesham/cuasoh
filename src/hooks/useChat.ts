@@ -9,6 +9,7 @@ import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../agents/
 import { buildEffectiveMessages, isCompactingSession } from '../helpers/compaction.js';
 import { generateSessionTitle, shouldGenerateTitle } from '../agents/titleAgent.js';
 import { getSessionPath, loadSession, saveSession } from '../state/sessions.js';
+import { getResolvedSettings } from '../helpers/settings.js';
 
 interface RunningTool {
     toolName: string;
@@ -111,6 +112,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         try {
             const tools = toolRegistry.getDefinitions();
             const sessionSnapshot = sessionStore.getSnapshot();
+            const resolvedSettings = getResolvedSettings(sessionSnapshot?.settings);
             const generator = runAgentLoop({
                 provider,
                 providerConfig,
@@ -119,7 +121,11 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 flags: sessionSnapshot?.flags,
                 lastUsageTokens: sessionSnapshot?.lastPromptTokens,
                 contextLength: sessionSnapshot?.contextLength,
-                compactionStrategy: sessionSnapshot?.settings?.compactionStrategy,
+                compactionStrategy: resolvedSettings.compactionStrategy,
+                compactionThreshold: resolvedSettings.compactionThreshold,
+                compactionBudget: resolvedSettings.compactionBudget,
+                autoCompact: resolvedSettings.autoCompact,
+                contextWindow: resolvedSettings.contextWindow,
                 tools,
                 signal: controller.signal,
                 agentMode: liveMode,

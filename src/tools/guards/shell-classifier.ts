@@ -51,6 +51,8 @@ export {
 
 export {
     addShellApprovalRules,
+    removeShellApprovalRule,
+    clearShellApprovalRules,
     shellSafetyGuard,
     manageShellSafetyGuard,
 } from "./shell-classifier/guards.js";

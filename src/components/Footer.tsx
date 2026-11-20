@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink';
 import { useSession } from '../state/SessionProvider.js';
+import { useResolvedSettings } from '../hooks/useSettings.js';
 
 
 import { getModeColor } from '../agents/modes.js';
@@ -91,14 +92,17 @@ export function Footer({ model, provider, effort }: StatusBarProps) {
 
     const cwdDisplay = formatCwd(session.rootPath || process.cwd());
 
-    // Auto-accept state from the Tab cycle: shown as "auto" while on.
-    const isAuto = session.settings?.autoAcceptEdits ?? false;
+    // Settings indicators: "auto" and "skip-permissions"
+    const resolvedSettings = useResolvedSettings();
+    const isAuto = resolvedSettings.autoAcceptEdits;
+    const isSkip = resolvedSettings.skipPermissions;
 
     return (
         <Box width="100%" flexShrink={0} justifyContent="space-between">
             <Box paddingX={1} flexShrink={0}>
                 <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
-                {isAuto && <Text color="green" bold> · auto</Text>}
+                {!isSkip && isAuto && <Text color="green" bold> · auto</Text>}
+                {isSkip && <Text color="yellow" bold> · skip-permissions</Text>}
                 <Text color="gray"> · {cwdDisplay}</Text>
             </Box>
             <Box paddingX={1} flexShrink={1}>

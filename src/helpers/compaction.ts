@@ -37,6 +37,8 @@ export interface CompactOptions {
     effectiveMessages?: ChatMessage[] | undefined;
     signal?: AbortSignal | undefined;
     tools?: ToolDefinition[] | undefined;
+    /** Tokens to preserve after compaction (defaults to COMPACTION_BUDGET). */
+    compactionBudget?: number | undefined;
 }
 
 export interface CompactResult {
@@ -308,7 +310,8 @@ export async function compactMessages(
 
     if (contextFlags.length > 0 && currentTokens != null) {
    
-        const targetTokens = currentTokens - COMPACTION_BUDGET;
+        const compactionBudget = options.compactionBudget ?? COMPACTION_BUDGET;
+        const targetTokens = currentTokens - compactionBudget;
 
         // Pick the largest flag.tokens that is <= targetTokens.
         // This guarantees the preserved tail is at least COMPACTION_BUDGET tokens.
@@ -721,6 +724,12 @@ export interface PrepareEffectiveMessagesOptions {
     effectiveMessages?: ChatMessage[] | undefined;
     signal?: AbortSignal | undefined;
     tools?: ToolDefinition[] | undefined;
+    /** Context usage ratio that triggers automatic compaction. */
+    compactionThreshold?: number | undefined;
+    /** Tokens preserved after compaction. */
+    compactionBudget?: number | undefined;
+    /** When false, automatic compaction is skipped. */
+    autoCompact?: boolean | undefined;
 }
 
 export interface PrepareEffectiveMessagesResult {
@@ -730,12 +739,12 @@ export interface PrepareEffectiveMessagesResult {
 }
 
 export async function prepareEffectiveMessages(options: PrepareEffectiveMessagesOptions): Promise<PrepareEffectiveMessagesResult> {
-    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages, signal, tools } = options;
+    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages, signal, tools, compactionThreshold, compactionBudget, autoCompact } = options;
     let newCompactionFlag: CompactionFlag | undefined;
     let compactedTokens: number | undefined;
     const activeFlags: SessionFlag[] = flags ? [...flags] : [];
 
-    if (!signal?.aborted && !isCompactingSession() && usageRatio >= COMPACTION_THRESHOLD) {
+    if (autoCompact !== false && !signal?.aborted && !isCompactingSession() && usageRatio >= (compactionThreshold ?? COMPACTION_THRESHOLD)) {
         isCompacting = true;
         setGlobalStatus('auto-compacting session...');
         try {
@@ -755,6 +764,7 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
                 effectiveMessages: customEffectiveMessages,
                 signal,
                 tools,
+                ...(compactionBudget !== undefined ? { compactionBudget } : {}),
             });
 
             if (!signal?.aborted && result.success && result.summary) {
@@ -795,6 +805,8 @@ export interface MaybeCreateContextLevelFlagOptions {
     highestContextTokens: number;
     resolvedContextLength: number;
     messageCount: number;
+    /** Tokens preserved after compaction; controls checkpoint spacing. */
+    compactionBudget?: number | undefined;
 }
 
 /**
@@ -807,8 +819,9 @@ export function maybeCreateContextLevelFlag({
     highestContextTokens,
     resolvedContextLength,
     messageCount,
+    compactionBudget,
 }: MaybeCreateContextLevelFlagOptions): { flag: ContextLevelFlag | null; highestContextTokens: number } {
-    const FLAG_INTERVAL = Math.max(1000, Math.floor(COMPACTION_BUDGET / 2));
+    const FLAG_INTERVAL = Math.max(1000, Math.floor((compactionBudget ?? COMPACTION_BUDGET) / 2));
     const flooredTokens = Math.floor(currentUsageTokens / FLAG_INTERVAL) * FLAG_INTERVAL;
     const flooredHighest = Math.floor(highestContextTokens / FLAG_INTERVAL) * FLAG_INTERVAL;
 
