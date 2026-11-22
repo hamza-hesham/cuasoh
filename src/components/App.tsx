@@ -151,13 +151,13 @@ export function App({ initialConfig }: AppProps) {
                     const seen = new Set<string>();
                     const uniqueModels = models.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
                     if (uniqueModels.length === 0) {
-                        handleCommandResult("No models available.", 'command');
+                        handleCommandResult("No models available.", 'command', { commandType: 'warning', commandLabel: '/model' });
                     } else {
                         setAvailableModels(uniqueModels);
                         setShowModelSelector(true);
                     }
                 } catch (error: any) {
-                    handleCommandResult(`Failed to fetch models: ${error.message}`, 'command');
+                    handleCommandResult(`Failed to fetch models: ${error.message}`, 'command', { commandType: 'error', commandLabel: '/model' });
                 } finally {
                     setStatus('Ready');
                 }
@@ -166,7 +166,7 @@ export function App({ initialConfig }: AppProps) {
 
             if (trimmed === '/effort') {
                 if (resolvedModel.supportedEfforts.length === 0) {
-                    handleCommandResult(`Model "${model}" does not support reasoning effort levels.`, 'command');
+                    handleCommandResult(`Model "${model}" does not support reasoning effort levels.`, 'command', { commandType: 'warning', commandLabel: '/effort' });
                     return;
                 }
                 setShowEffortSelector(true);
@@ -184,7 +184,7 @@ export function App({ initialConfig }: AppProps) {
                     setAvailableProviders(providers);
                     setShowProviderSelector(true);
                 } catch (error: any) {
-                    handleCommandResult(`Failed to fetch providers: ${error.message}`, 'command');
+                    handleCommandResult(`Failed to fetch providers: ${error.message}`, 'command', { commandType: 'error', commandLabel: '/provider' });
                 } finally {
                     setStatus('Ready');
                 }
@@ -206,7 +206,11 @@ export function App({ initialConfig }: AppProps) {
                 abortRef.current = true;
                 process.exit(0);
             }
-            handleCommandResult(result.message, 'command');
+            const commandLabel = trimmed.split(/\s+/)[0];
+            handleCommandResult(result.message, 'command', {
+                commandType: result.type,
+                ...(commandLabel ? { commandLabel } : {}),
+            });
             return;
         }
 
@@ -227,7 +231,7 @@ export function App({ initialConfig }: AppProps) {
     const handleCycleEffort = useCallback(() => {
         if (isStreaming) return;
         if (resolvedModel.supportedEfforts.length === 0) {
-            handleCommandResult(`Model "${model}" does not support reasoning effort levels.`, 'command');
+            handleCommandResult(`Model "${model}" does not support reasoning effort levels.`, 'command', { commandType: 'warning', commandLabel: '/effort' });
             return;
         }
 
@@ -242,7 +246,7 @@ export function App({ initialConfig }: AppProps) {
                 {
                     role: 'command',
                     content: `Reasoning effort set to "${nextEffort}".`,
-                    metadata: { time: new Date().toISOString() }
+                    metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/effort' }
                 }
             ]
         }));
@@ -334,10 +338,10 @@ export function App({ initialConfig }: AppProps) {
 
                                 updateSession(prev => ({
                                     ...prev!,
-                                    messages: [...prev!.messages, { role: 'command', content: `Active provider set to "${newProvider.displayName}".`, metadata: { time: new Date().toISOString() } }]
+                                    messages: [...prev!.messages, { role: 'command', content: `Active provider set to "${newProvider.displayName}".`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/provider' } }]
                                 }));
                             } catch (error: any) {
-                                updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Error switching provider: ${error.message}`, metadata: { time: new Date().toISOString() } }] }));
+                                updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Error switching provider: ${error.message}`, metadata: { time: new Date().toISOString(), commandType: 'error', commandLabel: '/provider' } }] }));
                             } finally {
                                 setStatus('Ready');
                             }
@@ -418,7 +422,7 @@ export function App({ initialConfig }: AppProps) {
                             updateSession(prev => ({
                                 ...prev!,
                                 contextLength: newCtxLength,
-                                messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".${effortNote}`, metadata: { time: new Date().toISOString() } }]
+                                messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".${effortNote}`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/model' } }]
                             }));
                         }}
                         onCancel={() => {
@@ -438,7 +442,7 @@ export function App({ initialConfig }: AppProps) {
                             updateSession(prev => ({
                                 ...prev!,
                                 settings: { ...prev!.settings, reasoningEffort: effort },
-                                messages: [...prev!.messages, { role: 'command', content: `Reasoning effort set to "${effort}".`, metadata: { time: new Date().toISOString() } }]
+                                messages: [...prev!.messages, { role: 'command', content: `Reasoning effort set to "${effort}".`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/effort' } }]
                             }));
                         }}
                         onCancel={() => {

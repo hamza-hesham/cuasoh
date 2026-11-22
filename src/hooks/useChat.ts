@@ -215,7 +215,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 const errorMessage: ChatMessage = {
                     role: 'command',
                     content: `Error: ${error.message}`,
-                    metadata: { time: new Date().toISOString() }
+                    metadata: { time: new Date().toISOString(), commandType: 'error' }
                 };
                 const latestMessages = sessionStore.getSnapshot()?.messages || newHistory;
                 const updated = [...latestMessages, errorMessage];
@@ -233,8 +233,16 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
 
     }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, onTokenUsage, onMessagesChange, setIsStreaming, setStatus]);
 
-    const handleCommandResult = useCallback((content: string, role: "system" | "user" | "assistant" | "tool" | "command" = 'command') => {
-        const msg: ChatMessage = { role, content, metadata: { time: new Date().toISOString() } };
+    const handleCommandResult = useCallback((
+        content: string,
+        role: "system" | "user" | "assistant" | "tool" | "command" = 'command',
+        extraMetadata?: { commandType?: "info" | "success" | "warning" | "error"; commandLabel?: string }
+    ) => {
+        const msg: ChatMessage = {
+            role,
+            content,
+            metadata: { time: new Date().toISOString(), ...extraMetadata }
+        };
         const latestMessages = sessionStore.getSnapshot()?.messages || messages;
         const updated = [...latestMessages, msg];
         onMessagesChange(updated);

@@ -20,6 +20,9 @@ export interface ChatMessage {
         /** On user messages: the mode info appended to the message when sent to the model. */
         modeContext?: { mode: AgentMode; full: boolean };
         isAsciiArt?: boolean;
+        /** Semantic severity and optional source label for role: "command" system messages. */
+        commandType?: "info" | "success" | "warning" | "error";
+        commandLabel?: string;
         /** Present on role: "tool" messages — structured tool execution data */
         tool?: {
             name: string;

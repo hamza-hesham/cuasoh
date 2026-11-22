@@ -392,7 +392,7 @@ export async function* runAgentLoop({
             const errorMessage: ChatMessage = {
                 role: 'command',
                 content: `Error: ${error.message}`,
-                metadata: { time: new Date().toISOString() }
+                metadata: { time: new Date().toISOString(), commandType: 'error' }
             };
             newHistory.push(errorMessage);
             effectiveMessages.push(errorMessage);

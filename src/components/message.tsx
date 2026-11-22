@@ -492,21 +492,98 @@ export const AssistantMessage = React.memo(
     }
 );
 
+export type CommandMessageVariant = "info" | "success" | "warning" | "error";
+
+export interface CommandMessageMetadata {
+    time?: string;
+    model?: string;
+    duration?: number;
+    commandType?: CommandMessageVariant;
+    commandLabel?: string;
+}
+
+export function resolveCommandVariant(content: string, explicit?: CommandMessageVariant): CommandMessageVariant {
+    if (explicit) return explicit;
+    const trimmed = content.trim();
+    if (/^(Error:|Failed\b|Unknown command\b|Directory not found\b|Usage:)/i.test(trimmed)) {
+        return "error";
+    }
+    if (/^(No models available|Model ".*" does not support|Directory is already)/i.test(trimmed)) {
+        return "warning";
+    }
+    if (/\b(set to|enabled|disabled|Added allowed|Removed allowed|Cleared all|compacted|started)\b/i.test(trimmed)) {
+        return "success";
+    }
+    return "info";
+}
+
+const COMMAND_VARIANT_STYLES: Record<CommandMessageVariant, { color: string; icon: string; title: string }> = {
+    info: { color: "cyan", icon: "\u25c6", title: "System" },
+    success: { color: "green", icon: "\u2713", title: "System" },
+    warning: { color: "yellow", icon: "!", title: "System \u00b7 Notice" },
+    error: { color: "red", icon: "\u2717", title: "System \u00b7 Error" },
+};
+
 export const CommandMessage = React.memo(
-    function CommandMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
-        const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
+    function CommandMessage({ content, metadata }: { content: string; metadata?: CommandMessageMetadata | undefined }) {
+        const timeString = metadata?.time
+            ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" })
+            : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
+        const variant = resolveCommandVariant(content, metadata?.commandType);
+        const theme = COMMAND_VARIANT_STYLES[variant];
+        const normalized = (content || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const lines = normalized.split("\n");
+        while (lines.length > 1 && lines[lines.length - 1]!.trim().length === 0) {
+            lines.pop();
+        }
+        const bodyColor = variant === "error" ? "red" : undefined;
+
         return (
             <Box flexDirection="column" marginBottom={1}>
-                <Box
-                    borderLeft borderBottom={false} borderRight={false} borderTop={false}
-                    borderStyle={"bold"}
-                    borderColor={"green"}
-                    paddingX={1} paddingY={0}>
-                    <Text color="green" wrap="wrap">{content}</Text>
+                <Box flexDirection="row" gap={1} flexWrap="wrap">
+                    <Text color={theme.color} bold>{theme.icon}</Text>
+                    {metadata?.commandLabel ? (
+                        <>
+                            <Text color={theme.color} bold>{metadata.commandLabel}</Text>
+                            <Text color="gray">{"\u00b7"} {theme.title}</Text>
+                        </>
+                    ) : (
+                        <Text color={theme.color} bold>{theme.title}</Text>
+                    )}
+                    <Text color="blackBright">{"\u00b7"} {timeString}</Text>
                 </Box>
-                <Box flexDirection="row" gap={1}>
-                    <Text color="blackBright">System</Text>
-                    <Text color="blackBright">{timeString}</Text>
+                <Box flexDirection="column">
+                    {lines.map((line, idx) => {
+                        const isLast = idx === lines.length - 1;
+                        const glyph = isLast ? "\u2514" : "\u2502";
+                        if (line.trim().length === 0) {
+                            return (
+                                <Box key={idx} flexDirection="row">
+                                    <Box width={2} flexShrink={0}>
+                                        <Text color={theme.color} dimColor>{glyph}</Text>
+                                    </Box>
+                                </Box>
+                            );
+                        }
+                        const isHeading = lines.length > 1 && /^[A-Za-z][A-Za-z0-9\s/()-]*:$/.test(line);
+                        const lineColor = isHeading ? theme.color : bodyColor;
+                        return (
+                            <Box key={idx} flexDirection="row">
+                                <Box width={2} flexShrink={0}>
+                                    <Text color={theme.color} dimColor>{glyph}</Text>
+                                </Box>
+                                <Box flexGrow={1} flexShrink={1}>
+                                    <Text
+                                        {...(lineColor ? { color: lineColor } : {})}
+                                        bold={isHeading}
+                                        wrap="wrap"
+                                    >
+                                        {line}
+                                    </Text>
+                                </Box>
+                            </Box>
+                        );
+                    })}
                 </Box>
             </Box>
         );
@@ -516,7 +593,9 @@ export const CommandMessage = React.memo(
             prevProps.content === nextProps.content &&
             prevProps.metadata?.time === nextProps.metadata?.time &&
             prevProps.metadata?.model === nextProps.metadata?.model &&
-            prevProps.metadata?.duration === nextProps.metadata?.duration
+            prevProps.metadata?.duration === nextProps.metadata?.duration &&
+            prevProps.metadata?.commandType === nextProps.metadata?.commandType &&
+            prevProps.metadata?.commandLabel === nextProps.metadata?.commandLabel
         );
     }
 );
