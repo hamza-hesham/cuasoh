@@ -1,11 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat, ListModelsOptions } from "./types.js";
+import { filterModelsByPurpose } from "../helpers/modelTypes.js";
 
 const ANTHROPIC_MODELS: ModelInfo[] = [
-    { name: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4" },
-    { name: "claude-opus-4-20250514", displayName: "Claude Opus 4" },
-    { name: "claude-3-5-sonnet-latest", displayName: "Claude 3.5 Sonnet" },
-    { name: "claude-3-5-haiku-latest", displayName: "Claude 3.5 Haiku" },
+    { name: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4", modelType: "chat" },
+    { name: "claude-opus-4-20250514", displayName: "Claude Opus 4", modelType: "chat" },
+    { name: "claude-3-5-sonnet-latest", displayName: "Claude 3.5 Sonnet", modelType: "chat" },
+    { name: "claude-3-5-haiku-latest", displayName: "Claude 3.5 Haiku", modelType: "chat" },
 ];
 
 function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
@@ -91,8 +92,8 @@ export class AnthropicProvider implements AIProvider {
         return !!(config?.apiKey || process.env.ANTHROPIC_API_KEY);
     }
 
-    async listModels(_config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
-        return ANTHROPIC_MODELS;
+    async listModels(_config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]> {
+        return filterModelsByPurpose(ANTHROPIC_MODELS, options?.purpose);
     }
 
     async *chat(options: {

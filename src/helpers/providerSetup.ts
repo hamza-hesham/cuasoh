@@ -1,5 +1,6 @@
 import type { AppConfig } from '../config.js';
 import {
+    KNOWN_PROVIDER_DESCRIPTIONS,
     resolveProviderBaseUrl,
     resolveProviderEnvVars,
     listRegistryProviders,
@@ -60,6 +61,11 @@ export function detectEnvForProvider(providerName: string): DetectedEnvInfo | nu
     if (norm === 'openrouter' && process.env.OPENROUTER_API_KEY) {
         return { envKeyName: 'OPENROUTER_API_KEY', envKeyValue: process.env.OPENROUTER_API_KEY };
     }
+    if (norm === 'vercel' && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_AI_GATEWAY_API_KEY)) {
+        const key = (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_AI_GATEWAY_API_KEY)!;
+        const name = process.env.AI_GATEWAY_API_KEY ? 'AI_GATEWAY_API_KEY' : 'VERCEL_AI_GATEWAY_API_KEY';
+        return { envKeyName: name, envKeyValue: key, baseUrl: 'https://ai-gateway.vercel.sh/v1' };
+    }
     if (norm === 'groq' && process.env.GROQ_API_KEY) {
         return { envKeyName: 'GROQ_API_KEY', envKeyValue: process.env.GROQ_API_KEY };
     }
@@ -111,32 +117,34 @@ export interface ProviderPreset {
 }
 
 export const WIZARD_PRESETS: ProviderPreset[] = [
-    { name: 'anthropic', displayName: 'Anthropic', description: 'Claude 3.7 / 3.5 Sonnet' },
-    { name: 'openai', displayName: 'OpenAI', description: 'GPT-4o, o3-mini, o1' },
-    { name: 'gemini', displayName: 'Google Gemini', description: 'Gemini 2.5 Pro & Flash' },
-    { name: 'ollama', displayName: 'Ollama', description: 'Local models (Llama 3, DeepSeek, Qwen)', defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL },
+    { name: 'anthropic', displayName: 'Anthropic', description: KNOWN_PROVIDER_DESCRIPTIONS['anthropic'] },
+    { name: 'openai', displayName: 'OpenAI', description: KNOWN_PROVIDER_DESCRIPTIONS['openai'] },
+    { name: 'gemini', displayName: 'Google Gemini', description: KNOWN_PROVIDER_DESCRIPTIONS['gemini'] },
+    { name: 'ollama', displayName: 'Ollama', description: KNOWN_PROVIDER_DESCRIPTIONS['ollama'], defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL },
     { name: 'custom', displayName: 'Custom (OpenAI-compatible)', description: 'LocalAI, vLLM, LM Studio, etc.', isCustom: true },
-    { name: 'openrouter', displayName: 'OpenRouter', description: 'Access 100+ models via unified API', isCustom: true, defaultBaseUrl: DEFAULT_OPENROUTER_BASE_URL },
-    { name: 'groq', displayName: 'Groq', description: 'Fast Llama 3 & DeepSeek inference', isCustom: true, defaultBaseUrl: DEFAULT_GROQ_BASE_URL },
-    { name: 'deepseek', displayName: 'DeepSeek', description: 'DeepSeek-V3 and DeepSeek-R1', isCustom: true, defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL },
+    { name: 'openrouter', displayName: 'OpenRouter', description: KNOWN_PROVIDER_DESCRIPTIONS['openrouter'], isCustom: true, defaultBaseUrl: DEFAULT_OPENROUTER_BASE_URL },
+    { name: 'vercel', displayName: 'Vercel AI Gateway', description: KNOWN_PROVIDER_DESCRIPTIONS['vercel'], isCustom: true, defaultBaseUrl: 'https://ai-gateway.vercel.sh/v1' },
+    { name: 'groq', displayName: 'Groq', description: KNOWN_PROVIDER_DESCRIPTIONS['groq'], isCustom: true, defaultBaseUrl: DEFAULT_GROQ_BASE_URL },
+    { name: 'deepseek', displayName: 'DeepSeek', description: KNOWN_PROVIDER_DESCRIPTIONS['deepseek'], isCustom: true, defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL },
 ];
 
 export const FEATURED_PRESETS: ProviderPreset[] = [
-    { name: 'anthropic', displayName: 'Anthropic', description: 'Claude 3.7 / 3.5 Sonnet' },
-    { name: 'openai', displayName: 'OpenAI', description: 'GPT-4o, o3-mini, o1' },
-    { name: 'gemini', displayName: 'Google Gemini', description: 'Gemini 2.5 Pro & Flash' },
-    { name: 'ollama', displayName: 'Ollama', description: 'Local models (Llama 3, DeepSeek, Qwen)', defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL },
+    { name: 'anthropic', displayName: 'Anthropic', description: KNOWN_PROVIDER_DESCRIPTIONS['anthropic'] },
+    { name: 'openai', displayName: 'OpenAI', description: KNOWN_PROVIDER_DESCRIPTIONS['openai'] },
+    { name: 'gemini', displayName: 'Google Gemini', description: KNOWN_PROVIDER_DESCRIPTIONS['gemini'] },
+    { name: 'ollama', displayName: 'Ollama', description: KNOWN_PROVIDER_DESCRIPTIONS['ollama'], defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL },
     { name: 'custom', displayName: 'Custom (OpenAI-compatible)', description: 'LocalAI, vLLM, LM Studio, etc.', isCustom: true },
-    { name: 'openrouter', displayName: 'OpenRouter', description: 'Access 100+ models via unified API', isCustom: true, defaultBaseUrl: DEFAULT_OPENROUTER_BASE_URL },
-    { name: 'groq', displayName: 'Groq', description: 'Fast Llama 3 & DeepSeek inference', isCustom: true, defaultBaseUrl: DEFAULT_GROQ_BASE_URL },
-    { name: 'deepseek', displayName: 'DeepSeek', description: 'DeepSeek-V3 and DeepSeek-R1', isCustom: true, defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL },
-    { name: 'mistral', displayName: 'Mistral AI', description: 'Mistral Large, Codestral, Pixtral', isCustom: true, defaultBaseUrl: 'https://api.mistral.ai/v1' },
-    { name: 'xai', displayName: 'xAI (Grok)', description: 'Grok 3, Grok 2, and vision models', isCustom: true, defaultBaseUrl: 'https://api.x.ai/v1' },
-    { name: 'togetherai', displayName: 'Together AI', description: 'Fast open-source model inference', isCustom: true, defaultBaseUrl: 'https://api.together.xyz/v1' },
-    { name: 'cerebras', displayName: 'Cerebras', description: 'Ultra-fast Llama inference on CS-3', isCustom: true, defaultBaseUrl: 'https://api.cerebras.ai/v1' },
-    { name: 'fireworks-ai', displayName: 'Fireworks AI', description: 'Fast inference for open-weights & reasoning models', isCustom: true, defaultBaseUrl: 'https://api.fireworks.ai/inference/v1' },
-    { name: 'perplexity', displayName: 'Perplexity', description: 'Sonar online search & reasoning models', isCustom: true, defaultBaseUrl: 'https://api.perplexity.ai' },
-    { name: 'cohere', displayName: 'Cohere', description: 'Command R+ and Command R', isCustom: true, defaultBaseUrl: 'https://api.cohere.com/v2' },
+    { name: 'openrouter', displayName: 'OpenRouter', description: KNOWN_PROVIDER_DESCRIPTIONS['openrouter'], isCustom: true, defaultBaseUrl: DEFAULT_OPENROUTER_BASE_URL },
+    { name: 'vercel', displayName: 'Vercel AI Gateway', description: KNOWN_PROVIDER_DESCRIPTIONS['vercel'], isCustom: true, defaultBaseUrl: 'https://ai-gateway.vercel.sh/v1' },
+    { name: 'groq', displayName: 'Groq', description: KNOWN_PROVIDER_DESCRIPTIONS['groq'], isCustom: true, defaultBaseUrl: DEFAULT_GROQ_BASE_URL },
+    { name: 'deepseek', displayName: 'DeepSeek', description: KNOWN_PROVIDER_DESCRIPTIONS['deepseek'], isCustom: true, defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL },
+    { name: 'mistral', displayName: 'Mistral AI', description: KNOWN_PROVIDER_DESCRIPTIONS['mistral'], isCustom: true, defaultBaseUrl: 'https://api.mistral.ai/v1' },
+    { name: 'xai', displayName: 'xAI (Grok)', description: KNOWN_PROVIDER_DESCRIPTIONS['xai'], isCustom: true, defaultBaseUrl: 'https://api.x.ai/v1' },
+    { name: 'togetherai', displayName: 'Together AI', description: KNOWN_PROVIDER_DESCRIPTIONS['togetherai'], isCustom: true, defaultBaseUrl: 'https://api.together.xyz/v1' },
+    { name: 'cerebras', displayName: 'Cerebras', description: KNOWN_PROVIDER_DESCRIPTIONS['cerebras'], isCustom: true, defaultBaseUrl: 'https://api.cerebras.ai/v1' },
+    { name: 'fireworks-ai', displayName: 'Fireworks AI', description: KNOWN_PROVIDER_DESCRIPTIONS['fireworks-ai'], isCustom: true, defaultBaseUrl: 'https://api.fireworks.ai/inference/v1' },
+    { name: 'perplexity', displayName: 'Perplexity', description: KNOWN_PROVIDER_DESCRIPTIONS['perplexity'], isCustom: true, defaultBaseUrl: 'https://api.perplexity.ai' },
+    { name: 'cohere', displayName: 'Cohere', description: KNOWN_PROVIDER_DESCRIPTIONS['cohere'], isCustom: true, defaultBaseUrl: 'https://api.cohere.com/v2' },
 ];
 
 /**

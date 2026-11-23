@@ -1,6 +1,8 @@
 import { Ollama } from "ollama";
 import type { Config as OllamaConfig } from "ollama";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat, ListModelsOptions } from "./types.js";
+import { filterModelsByPurpose, inferModelType } from "../helpers/modelTypes.js";
+import { getRegistryProviderModelType } from "../helpers/providerRegistry.js";
 
 function mapTools(tools?: ToolDefinition[]) {
     if (!tools || tools.length === 0) return undefined;
@@ -48,13 +50,20 @@ export class OllamaProvider implements AIProvider {
         return true;
     }
 
-    async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+    async listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]> {
         const ollama = new Ollama(createOllamaConfig(config));
         const res = await ollama.list();
-        return res.models.map((m: any) => ({
-            name: m.name,
-            displayName: m.name,
-        }));
+        const mapped: ModelInfo[] = res.models.map((m: any) => {
+            const { modelType: inferredType, outputModalities } = inferModelType(m);
+            const modelType = inferredType ?? getRegistryProviderModelType("ollama", m.name);
+            return {
+                name: m.name,
+                displayName: m.name,
+                ...(modelType ? { modelType } : {}),
+                ...(outputModalities ? { outputModalities } : {}),
+            };
+        });
+        return filterModelsByPurpose(mapped, options?.purpose);
     }
 
     async getModelInfo(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo> {

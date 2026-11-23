@@ -89,7 +89,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
             }
             // Timeout after 8s so connection attempts never hang
             const modelList = await Promise.race([
-                provider.listModels(providerConfig),
+                provider.listModels(providerConfig, { purpose: 'chat' }),
                 new Promise<never>((_, reject) =>
                     setTimeout(() => reject(new Error('Connection timed out after 8s')), 8000)
                 ),

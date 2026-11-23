@@ -5,6 +5,7 @@ import * as os from 'os';
 import {
     initializeModelCache,
     syncModelsInBackground,
+    MODELS_DEV_URL,
     type CacheMeta,
 } from '../modelsSync.js';
 import {
@@ -61,10 +62,11 @@ describe('modelsSync', () => {
     });
 
     describe('syncModelsInBackground', () => {
-        it('skips network fetch when cache is fresh and not forced', async () => {
+        it('skips network fetch when cache is fresh, url matches, and not forced', async () => {
             const mockMeta: CacheMeta = {
                 etag: 'test-etag-1',
                 lastChecked: Date.now(), // fresh
+                url: MODELS_DEV_URL,
             };
             await fs.writeFile(testMetaFile, JSON.stringify(mockMeta), 'utf-8');
 
@@ -80,10 +82,43 @@ describe('modelsSync', () => {
             expect(mockFetch).not.toHaveBeenCalled();
         });
 
+        it('invalidates fresh cache and omits stale ETag when models.dev URL changes', async () => {
+            const mockMeta: CacheMeta = {
+                etag: 'old-url-etag',
+                lastChecked: Date.now(), // fresh timestamp, but old/missing URL
+            };
+            await fs.writeFile(testMetaFile, JSON.stringify(mockMeta), 'utf-8');
+
+            const mockFetch = vi.fn().mockResolvedValueOnce({
+                status: 200,
+                ok: true,
+                headers: {
+                    get: (name: string) => (name.toLowerCase() === 'etag' ? 'new-url-etag' : null),
+                },
+                json: async () => ({}),
+            });
+
+            const result = await syncModelsInBackground({
+                cacheDir: testDir,
+                cacheFile: testCacheFile,
+                metaFile: testMetaFile,
+                fetchFn: mockFetch as any,
+            });
+
+            expect(result.status).toBe('updated');
+            expect(mockFetch).toHaveBeenCalledTimes(1);
+            expect(mockFetch.mock.calls[0]![1].headers['If-None-Match']).toBeUndefined();
+
+            const updatedMeta: CacheMeta = JSON.parse(await fs.readFile(testMetaFile, 'utf-8'));
+            expect(updatedMeta.url).toBe(MODELS_DEV_URL);
+            expect(updatedMeta.etag).toBe('new-url-etag');
+        });
+
         it('handles HTTP 304 Not Modified without rewriting cache file', async () => {
             const mockMeta: CacheMeta = {
                 etag: 'etag-304',
                 lastChecked: 0, // stale
+                url: MODELS_DEV_URL,
             };
             await fs.writeFile(testMetaFile, JSON.stringify(mockMeta), 'utf-8');
             await fs.writeFile(testCacheFile, JSON.stringify({ old: true }), 'utf-8');

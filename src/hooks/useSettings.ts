@@ -13,6 +13,7 @@ import {
     type SettingsValues,
 } from "../helpers/settings.js";
 import { resolveModel } from "../helpers/models.js";
+import { withSystemOneProviderAndModel } from "../helpers/systemOne.js";
 
 export type SettingsScope = "global" | "session";
 
@@ -53,6 +54,7 @@ export interface UseSettingsReturn {
     setValue: (key: SettingKey, value: SettingValue) => Promise<void>;
     resetValue: (key: SettingKey) => Promise<void>;
     setActiveProviderAndModel: (providerName: string, modelName: string) => Promise<void>;
+    setSystemOneProviderAndModel: (providerName: string | undefined, modelName: string | undefined) => Promise<void>;
     setSystemOneValue: (field: keyof SystemOneConfig, value: string | number | undefined) => Promise<void>;
     setReasoningEffort: (effort: string | undefined) => void;
     saving: boolean;
@@ -185,6 +187,13 @@ export function useSettings({
         }));
     }, [updateGlobalConfig]);
 
+    const setSystemOneProviderAndModel = useCallback(async (
+        providerName: string | undefined,
+        modelName: string | undefined,
+    ) => {
+        await updateGlobalConfig(disk => withSystemOneProviderAndModel(disk, providerName, modelName));
+    }, [updateGlobalConfig]);
+
     const setSystemOneValue = useCallback(async (
         field: keyof SystemOneConfig,
         value: string | number | undefined,
@@ -234,6 +243,7 @@ export function useSettings({
         setValue,
         resetValue,
         setActiveProviderAndModel,
+        setSystemOneProviderAndModel,
         setSystemOneValue,
         setReasoningEffort,
         saving,

@@ -1,11 +1,12 @@
 import { GoogleGenAI } from "@google/genai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat, ListModelsOptions } from "./types.js";
+import { filterModelsByPurpose } from "../helpers/modelTypes.js";
 
 const GEMINI_MODELS: ModelInfo[] = [
-    { name: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
-    { name: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
-    { name: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash" },
-    { name: "gemini-2.0-flash-lite", displayName: "Gemini 2.0 Flash Lite" },
+    { name: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", modelType: "chat" },
+    { name: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", modelType: "chat" },
+    { name: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash", modelType: "chat" },
+    { name: "gemini-2.0-flash-lite", displayName: "Gemini 2.0 Flash Lite", modelType: "chat" },
 ];
 
 function mapMessages(messages: ChatMessage[]): any[] {
@@ -83,8 +84,8 @@ export class GeminiProvider implements AIProvider {
         return !!(config?.apiKey || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY);
     }
 
-    async listModels(_config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
-        return GEMINI_MODELS;
+    async listModels(_config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]> {
+        return filterModelsByPurpose(GEMINI_MODELS, options?.purpose);
     }
 
     async *chat(options: {

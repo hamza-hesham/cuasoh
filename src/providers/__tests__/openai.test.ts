@@ -24,10 +24,14 @@ import type { ChatMessage } from '../types.js';
 const mockModelsRetrieve = vi.fn();
 const mockModelsList = vi.fn();
 const mockChatCompletionsCreate = vi.fn();
+const mockOpenAIConstructor = vi.fn();
 
 // Mock the OpenAI client
 vi.mock('openai', () => {
     class MockOpenAI {
+        constructor(options?: unknown) {
+            mockOpenAIConstructor(options);
+        }
         models = {
             retrieve: mockModelsRetrieve,
             list: mockModelsList,
@@ -730,6 +734,132 @@ describe('OpenAIProvider', () => {
                 total_tokens: 1700,
                 cached_tokens: 1024,
             });
+        });
+    });
+
+    describe('listModels', () => {
+        it('requests output_modalities=decisions on OpenRouter when purpose is decision', async () => {
+            mockModelsList.mockResolvedValueOnce({
+                data: [
+                    {
+                        id: 'typesafe/jev-1.13',
+                        architecture: { output_modalities: ['decisions'] },
+                    },
+                    {
+                        id: 'perplexity/pplx-decider-flash-v1.3',
+                        architecture: { output_modalities: ['decisions'] },
+                    },
+                ],
+            });
+
+            const models = await provider.listModels(
+                { baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'or-key' },
+                { purpose: 'decision' },
+            );
+
+            expect(mockModelsList).toHaveBeenCalledWith({
+                query: { output_modalities: 'decisions' },
+            });
+            expect(models).toEqual([
+                {
+                    name: 'perplexity/pplx-decider-flash-v1.3',
+                    displayName: 'perplexity/pplx-decider-flash-v1.3',
+                    modelType: 'decision',
+                    outputModalities: ['decisions'],
+                },
+                {
+                    name: 'typesafe/jev-1.13',
+                    displayName: 'typesafe/jev-1.13',
+                    modelType: 'decision',
+                    outputModalities: ['decisions'],
+                },
+            ]);
+        });
+
+        it('filters Vercel AI Gateway models by type for decision vs chat purposes', async () => {
+            const payload = {
+                data: [
+                    { id: 'anthropic/claude-sonnet-4', type: 'language' },
+                    { id: 'baseten/elephant-1', type: 'evaluation' },
+                    { id: 'openai/text-embedding-3-small', type: 'embedding' },
+                ],
+            };
+            mockModelsList.mockResolvedValueOnce(payload).mockResolvedValueOnce(payload);
+
+            const decisionModels = await provider.listModels(
+                { baseUrl: 'https://ai-gateway.vercel.sh/v1', apiKey: 'vg-key' },
+                { purpose: 'decision' },
+            );
+            expect(decisionModels.map(m => m.name)).toEqual(['baseten/elephant-1']);
+            expect(decisionModels[0]?.modelType).toBe('decision');
+
+            const chatModels = await provider.listModels(
+                { baseUrl: 'https://ai-gateway.vercel.sh/v1', apiKey: 'vg-key' },
+                { purpose: 'chat' },
+            );
+            expect(chatModels.map(m => m.name)).toEqual(['anthropic/claude-sonnet-4']);
+        });
+    });
+
+    describe('API key resolution', () => {
+        it('uses OPENAI_API_KEY fallback only for built-in openai targeting an OpenAI endpoint', async () => {
+            const origOpenAIKey = process.env.OPENAI_API_KEY;
+            const origGatewayKey = process.env.AI_GATEWAY_API_KEY;
+            process.env.OPENAI_API_KEY = 'sk-openai-env';
+            process.env.AI_GATEWAY_API_KEY = 'vg-env-key';
+
+            try {
+                // Built-in openai provider with default OpenAI endpoint -> uses OPENAI_API_KEY
+                expect(provider.isConfigured()).toBe(true);
+                mockModelsList.mockResolvedValueOnce({ data: [] });
+                await provider.listModels();
+                expect(mockOpenAIConstructor).toHaveBeenLastCalledWith(
+                    expect.objectContaining({
+                        apiKey: 'sk-openai-env',
+                        baseURL: 'https://api.openai.com/v1',
+                    }),
+                );
+
+                // Built-in openai provider pointed at a non-OpenAI baseUrl -> does NOT leak OPENAI_API_KEY
+                expect(provider.isConfigured({ baseUrl: 'https://openrouter.ai/api/v1' })).toBe(false);
+                mockModelsList.mockResolvedValueOnce({ data: [] });
+                await provider.listModels({ baseUrl: 'https://openrouter.ai/api/v1' });
+                expect(mockOpenAIConstructor).toHaveBeenLastCalledWith(
+                    expect.objectContaining({
+                        apiKey: '',
+                        baseURL: 'https://openrouter.ai/api/v1',
+                    }),
+                );
+
+                // Named non-OpenAI provider (e.g. vercel) -> does NOT fall back to OPENAI_API_KEY or AI_GATEWAY_API_KEY
+                const vercelProvider = new OpenAIProvider();
+                vercelProvider.name = 'vercel';
+                expect(vercelProvider.isConfigured({})).toBe(false);
+                mockModelsList.mockResolvedValueOnce({ data: [] });
+                await vercelProvider.listModels({});
+                expect(mockOpenAIConstructor).toHaveBeenLastCalledWith(
+                    expect.objectContaining({
+                        apiKey: '',
+                        baseURL: 'https://ai-gateway.vercel.sh/v1',
+                    }),
+                );
+
+                // Named non-OpenAI provider with explicit config.apiKey -> uses config.apiKey
+                expect(vercelProvider.isConfigured({ apiKey: 'vg-cfg-key' })).toBe(true);
+                mockModelsList.mockResolvedValueOnce({ data: [] });
+                await vercelProvider.listModels({ apiKey: 'vg-cfg-key' });
+                expect(mockOpenAIConstructor).toHaveBeenLastCalledWith(
+                    expect.objectContaining({
+                        apiKey: 'vg-cfg-key',
+                        baseURL: 'https://ai-gateway.vercel.sh/v1',
+                    }),
+                );
+            } finally {
+                if (origOpenAIKey === undefined) delete process.env.OPENAI_API_KEY;
+                else process.env.OPENAI_API_KEY = origOpenAIKey;
+                if (origGatewayKey === undefined) delete process.env.AI_GATEWAY_API_KEY;
+                else process.env.AI_GATEWAY_API_KEY = origGatewayKey;
+            }
         });
     });
 });

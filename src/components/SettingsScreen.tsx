@@ -8,7 +8,8 @@ import { ProviderSelector } from './ProviderSelector.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { AllowedDirsView, ShellRulesView, computeVisibleWindow } from './SettingsSubViews.js';
 import TextInput from './TextInput.js';
-import { getProvider, listProviders } from '../providers/registry.js';
+import { listProviders } from '../providers/registry.js';
+import { fetchModelsForProvider } from '../helpers/modelSelection.js';
 import { reconcileEffort, resolveModel } from '../helpers/models.js';
 import {
     COMPACTION_BUDGET_PRESETS,
@@ -22,7 +23,6 @@ import {
     formatHomePath,
     formatThreshold,
     formatTokenCount,
-    maskSecret,
     nextPreset,
     parseCountInput,
     parseThresholdInput,
@@ -34,7 +34,6 @@ import {
     DEFAULT_HIGH_RISK_THRESHOLD,
     DEFAULT_LOW_RISK_THRESHOLD,
     DEFAULT_RISK_THRESHOLD,
-    DEFAULT_SYSTEM_ONE_ENDPOINT,
 } from '../helpers/systemOne.js';
 
 interface SettingsScreenProps {
@@ -47,8 +46,8 @@ interface SettingsScreenProps {
     terminalWidth: number;
 }
 
-type OptionType = 'toggle' | 'cycle' | 'provider' | 'activeModel' | 'text' | 'secret' | 'subview';
-type EditKind = 'threshold' | 'tokens' | 'count' | 'text';
+type OptionType = 'toggle' | 'cycle' | 'provider' | 'activeModel' | 'systemOneModel' | 'subview';
+type EditKind = 'threshold' | 'tokens' | 'count';
 
 type OptionId =
     | SettingKey
@@ -58,8 +57,6 @@ type OptionId =
     | 'allowedDirs'
     | 'shellApprovalRules'
     | 'systemOne.model'
-    | 'systemOne.baseUrl'
-    | 'systemOne.apiKey'
     | 'systemOne.threshold'
     | 'systemOne.lowThreshold'
     | 'systemOne.highThreshold';
@@ -75,7 +72,6 @@ interface OptionDef {
     presets?: readonly (number | string)[];
     editKind?: EditKind;
     editBounds?: { min: number; max: number };
-    placeholder?: string;
 }
 
 const CATEGORIES = [
@@ -203,31 +199,9 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
             id: 'systemOne.model',
             systemOneField: 'model',
             label: 'System One model',
-            description: 'Fast decision model for Tier 2 shell safety checks (empty disables).',
-            type: 'text',
+            description: 'Fast decision model for Tier 2 shell safety checks (d disables).',
+            type: 'systemOneModel',
             scopes: ['global'],
-            editKind: 'text',
-            placeholder: 'typesafe/jev-1.13',
-        },
-        {
-            id: 'systemOne.baseUrl',
-            systemOneField: 'baseUrl',
-            label: 'System One endpoint',
-            description: `API endpoint for System One (default: ${DEFAULT_SYSTEM_ONE_ENDPOINT}).`,
-            type: 'text',
-            scopes: ['global'],
-            editKind: 'text',
-            placeholder: DEFAULT_SYSTEM_ONE_ENDPOINT,
-        },
-        {
-            id: 'systemOne.apiKey',
-            systemOneField: 'apiKey',
-            label: 'System One API key',
-            description: 'Dedicated API key for System One (falls back to OpenRouter/provider key).',
-            type: 'secret',
-            scopes: ['global'],
-            editKind: 'text',
-            placeholder: 'sk-or-...',
         },
         {
             id: 'systemOne.threshold',
@@ -265,10 +239,10 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
     ],
 };
 
-type PickerTarget = 'activeProvider' | 'activeModel';
+type PickerTarget = 'activeProvider' | 'activeModel' | 'systemOneModel';
 
 type PickerState =
-    | { stage: 'provider'; target: 'activeProvider' }
+    | { stage: 'provider'; target: PickerTarget }
     | { stage: 'loading'; target: PickerTarget; providerName: string }
     | { stage: 'model'; target: PickerTarget; providerName: string; models: Model[] }
     | { stage: 'error'; message: string };
@@ -303,10 +277,6 @@ function formatOptionValue(option: OptionDef, value: unknown): string {
             const modelVal = typeof value === 'string' ? value.trim() : '';
             return modelVal || 'disabled';
         }
-        case 'systemOne.baseUrl':
-            return typeof value === 'string' && value ? value : 'default';
-        case 'systemOne.apiKey':
-            return typeof value === 'string' && value ? maskSecret(value) : 'inherited';
         case 'allowedDirs': {
             const count = typeof value === 'number' ? value : 0;
             return count === 0 ? 'none' : `${count} ${count === 1 ? 'dir' : 'dirs'}`;
@@ -340,6 +310,7 @@ export function SettingsScreen({
         setValue,
         resetValue,
         setActiveProviderAndModel,
+        setSystemOneProviderAndModel,
         setSystemOneValue,
         setReasoningEffort,
         saving,
@@ -405,6 +376,12 @@ export function SettingsScreen({
         }
         if (option.id === 'allowedDirs') return session.settings?.allowedDirs?.length ?? 0;
         if (option.id === 'shellApprovalRules') return session.settings?.shellApprovalRules?.length ?? 0;
+        if (option.id === 'systemOne.model') {
+            const modelName = systemOne?.model?.trim();
+            if (!modelName) return undefined;
+            const providerName = systemOne?.provider?.trim();
+            return providerName ? `${providerName} / ${modelName}` : modelName;
+        }
         if (option.systemOneField) {
             const raw = systemOne?.[option.systemOneField];
             if (raw !== undefined) return raw;
@@ -476,30 +453,17 @@ export function SettingsScreen({
         setPicker({ stage: 'loading', target, providerName });
         try {
             const providerCfg = initialConfig.providers?.[providerName];
-            let rawModels: Model[] = [];
-            let fetchError: unknown;
-            try {
-                rawModels = await getProvider(providerName).listModels(providerCfg);
-            } catch (err) {
-                fetchError = err;
-            }
-            if (rawModels.length === 0 && providerCfg?.customModels) {
-                rawModels = providerCfg.customModels
-                    .split(',')
-                    .map(name => name.trim())
-                    .filter(Boolean)
-                    .map(name => ({ name, displayName: name }));
-            }
-            const seen = new Set<string>();
-            const unique = rawModels.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
+            const purpose = target === 'systemOneModel' ? 'decision' : 'chat';
+            const unique = await fetchModelsForProvider(providerName, providerCfg, purpose);
 
             if (pickerRequestIdRef.current !== requestId) return;
 
             if (unique.length === 0) {
-                if (fetchError) throw fetchError;
                 setPicker({
                     stage: 'error',
-                    message: 'This provider returned no models and has no custom models configured.',
+                    message: target === 'systemOneModel'
+                        ? `No decision models found for provider "${providerName}".`
+                        : 'This provider returned no models and has no custom models configured.',
                 });
                 return;
             }
@@ -522,8 +486,6 @@ export function SettingsScreen({
             initialText = `${Math.round(current * 100)}%`;
         } else if ((option.editKind === 'tokens' || option.editKind === 'count') && typeof current === 'number') {
             initialText = String(current);
-        } else if (option.editKind === 'text' && typeof current === 'string') {
-            initialText = current;
         }
         setInlineEdit({ option, value: initialText, error: null });
     }, [valueForOption]);
@@ -531,12 +493,6 @@ export function SettingsScreen({
     const commitInlineEdit = useCallback((rawInput: string) => {
         if (!inlineEdit) return;
         const { option } = inlineEdit;
-        if (option.editKind === 'text' && option.systemOneField) {
-            setInlineEdit(null);
-            const trimmed = rawInput.trim();
-            void setSystemOneValue(option.systemOneField, trimmed || undefined);
-            return;
-        }
         if (option.editKind === 'threshold') {
             const min = option.editBounds?.min ?? 0.1;
             const max = option.editBounds?.max ?? 0.95;
@@ -606,6 +562,10 @@ export function SettingsScreen({
             setReasoningEffort(undefined);
             return;
         }
+        if (option.id === 'systemOne.model') {
+            void setSystemOneProviderAndModel(undefined, undefined);
+            return;
+        }
         if (option.systemOneField) {
             void setSystemOneValue(option.systemOneField, undefined);
             return;
@@ -613,7 +573,7 @@ export function SettingsScreen({
         if (option.settingKey) {
             void resetValue(option.settingKey);
         }
-    }, [setReasoningEffort, setSystemOneValue, resetValue]);
+    }, [setReasoningEffort, setSystemOneProviderAndModel, setSystemOneValue, resetValue]);
 
     useInput((input, key) => {
         if (inlineEdit) {
@@ -683,14 +643,13 @@ export function SettingsScreen({
             case 'activeModel':
                 void loadModelsForProvider(initialConfig.activeProvider, 'activeModel');
                 return;
+            case 'systemOneModel':
+                setPicker({ stage: 'provider', target: 'systemOneModel' });
+                return;
             case 'subview':
                 if (selectedOption.id === 'allowedDirs' || selectedOption.id === 'shellApprovalRules') {
                     setSubview(selectedOption.id);
                 }
-                return;
-            case 'text':
-            case 'secret':
-                beginInlineEdit(selectedOption);
                 return;
             case 'toggle':
                 if (selectedOption.settingKey) {
@@ -736,10 +695,13 @@ export function SettingsScreen({
     }
 
     if (picker?.stage === 'loading') {
+        const isSystemOne = picker.target === 'systemOneModel';
         return (
             <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={2} paddingY={1}>
-                <Text bold color="cyan">Active model: {picker.providerName}</Text>
-                <Text color="yellow">Fetching models...</Text>
+                <Text bold color="cyan">
+                    {isSystemOne ? 'System One decision model' : 'Active model'}: {picker.providerName}
+                </Text>
+                <Text color="yellow">{isSystemOne ? 'Fetching decision models...' : 'Fetching models...'}</Text>
             </Box>
         );
     }
@@ -755,18 +717,27 @@ export function SettingsScreen({
     }
 
     if (picker?.stage === 'model') {
+        const isSystemOne = picker.target === 'systemOneModel';
         return (
             <ModelSelector
                 models={picker.models}
                 terminalHeight={terminalHeight}
                 terminalWidth={terminalWidth}
-                title={`Active model (${picker.providerName}):`}
+                title={
+                    isSystemOne
+                        ? `System One decision model (${picker.providerName}):`
+                        : `Active model (${picker.providerName}):`
+                }
                 titleColor="cyan"
                 actionVerb="select"
                 onSelect={(selected) => {
                     const providerName = picker.providerName;
                     closePicker();
-                    void setActiveProviderAndModel(providerName, selected.name);
+                    if (isSystemOne) {
+                        void setSystemOneProviderAndModel(providerName, selected.name);
+                    } else {
+                        void setActiveProviderAndModel(providerName, selected.name);
+                    }
                 }}
                 onCancel={closePicker}
             />
@@ -852,7 +823,6 @@ export function SettingsScreen({
                                                     value={inlineEdit.value}
                                                     onChange={(v) => setInlineEdit(prev => prev ? { ...prev, value: v, error: null } : null)}
                                                     onSubmit={commitInlineEdit}
-                                                    placeholder={option.placeholder ?? ''}
                                                 />
                                             </Box>
                                             {inlineEdit.error && <Text color="red">{inlineEdit.error}</Text>}
@@ -870,14 +840,19 @@ export function SettingsScreen({
                                                     Enter opens selector (updates global config and active session)
                                                 </Text>
                                             )}
+                                            {option.type === 'systemOneModel' && (
+                                                <Text color="gray" wrap="truncate-end">
+                                                    Enter opens provider & model selector
+                                                </Text>
+                                            )}
                                             {option.type === 'subview' && (
                                                 <Text color="gray" wrap="truncate-end">
                                                     Enter inspects and manages entries
                                                 </Text>
                                             )}
-                                            {(option.type === 'text' || option.type === 'secret' || option.editKind) && (
+                                            {option.editKind && (
                                                 <Text color="gray" wrap="truncate-end">
-                                                    {option.type === 'text' || option.type === 'secret' ? 'Enter or e edits value' : 'e enters a custom value'}
+                                                    e enters a custom value
                                                 </Text>
                                             )}
                                             {(option.settingKey || option.systemOneField || option.id === 'reasoningEffort') && (

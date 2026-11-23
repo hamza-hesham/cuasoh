@@ -3,12 +3,10 @@ import { getCoreDir, getConfigFile } from "./state/paths.js";
 import { setGlobalSettings, type GlobalSettings } from "./helpers/settings.js";
 
 export interface SystemOneConfig {
+    /** Configured provider name, e.g. "openrouter", "vercel", "ollama" */
+    provider?: string;
     /** Model identifier, e.g. "typesafe/jev-1.13" or "clef-flash" */
     model?: string;
-    /** Endpoint URL, defaults to "https://openrouter.ai/api/v1/systemone" */
-    baseUrl?: string;
-    /** Optional dedicated API key; falls back to OpenRouter/active provider key or env vars */
-    apiKey?: string;
     /** Probability threshold (0..1) above which `is_risky` rejects the command (default: 0.3) */
     threshold?: number;
     /** Lower probability bound (0..1) below which System One confidently allows without LLM escalation (default: 0.15) */

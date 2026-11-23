@@ -1,6 +1,8 @@
 import * as path from 'path';
 import * as fsSync from 'fs';
 import { getCacheDir } from '../state/paths.js';
+import type { ModelPurpose, ModelType } from '../providers/types.js';
+import { filterModelsByPurpose, inferModelType } from './modelTypes.js';
 
 export interface RegistryProviderInfo {
     id: string;
@@ -10,6 +12,7 @@ export interface RegistryProviderInfo {
     docUrl?: string;
     isOpenAICompatible: boolean;
     models: string[];
+    modelTypes?: Record<string, ModelType>;
     npm?: string;
     description?: string;
 }
@@ -21,6 +24,7 @@ export interface RegistryProviderInfo {
 export const KNOWN_PROVIDER_BASE_URLS: Record<string, string> = {
     'openai': 'https://api.openai.com/v1',
     'openrouter': 'https://openrouter.ai/api/v1',
+    'vercel': 'https://ai-gateway.vercel.sh/v1',
     'groq': 'https://api.groq.com/openai/v1',
     'deepseek': 'https://api.deepseek.com/v1',
     'mistral': 'https://api.mistral.ai/v1',
@@ -38,22 +42,24 @@ export const KNOWN_PROVIDER_BASE_URLS: Record<string, string> = {
 };
 
 export const KNOWN_PROVIDER_DESCRIPTIONS: Record<string, string> = {
-    'openai': 'GPT-4o, o3-mini, o1',
-    'anthropic': 'Claude 3.7 / 3.5 Sonnet',
-    'gemini': 'Gemini 2.5 Pro & Flash',
-    'ollama': 'Local models (Llama 3, DeepSeek, Qwen)',
-    'openrouter': 'Access 100+ models via unified API',
-    'groq': 'Fast Llama 3 & DeepSeek inference',
-    'deepseek': 'DeepSeek-V3 and DeepSeek-R1',
-    'xai': 'Grok 3, Grok 2, and vision models',
-    'mistral': 'Mistral Large, Codestral, Pixtral',
-    'togetherai': 'Fast open-source model inference',
-    'cerebras': 'Ultra-fast Llama inference on CS-3',
-    'fireworks-ai': 'Fast inference for open-weights & reasoning models',
-    'perplexity': 'Sonar online search & reasoning models',
-    'cohere': 'Command R+ and Command R',
-    'sambanova': 'Samba-1 and fast Llama inference',
-    'deepinfra': 'Cost-effective open-weights inference',
+    'openai': 'GPT-6.2 Astra & Sol, GPT-6.1 Terra, Luna',
+    'anthropic': 'Claude Fable 5.2, Opus/Sonnet/Haiku 5.5',
+    'gemini': 'Gemini 4 Neon/Hydrogen/Carbon & 3.8 Flash',
+    'google': 'Gemini 4 Neon/Hydrogen/Carbon & 3.8 Flash',
+    'ollama': 'Local models (Llama 4, DeepSeek V4, Qwen)',
+    'openrouter': 'Access 500+ models via unified API',
+    'vercel': 'Vercel AI Gateway (400+ unified models)',
+    'groq': 'Fast Qwen3.8, GPT-OSS & Llama inference',
+    'deepseek': 'DeepSeek-V4 Pro & DeepSeek-V4.1 Flash',
+    'xai': 'Grok 4.7, Grok 4.20 & Grok Imagine models',
+    'mistral': 'Mistral Large 4, Small 4 & Devstral 2',
+    'togetherai': 'Fast Kimi K3.1, DeepSeek-V4.1 & GLM-5.3',
+    'cerebras': 'Ultra-fast Qwen3.8 & GPT-OSS on CS-3',
+    'fireworks-ai': 'Fast DeepSeek-V4.1, Kimi K3.1 & GLM-5.3',
+    'perplexity': 'Sonar Pro, Reasoning Pro & Deep Research',
+    'cohere': 'Command A+, Command A & North Mini Code',
+    'sambanova': 'Fast GLM-5.3, MiniMax-M3.1 & Gemma 4',
+    'deepinfra': 'Cost-effective Qwen4 Max & DeepSeek-V4.1',
 };
 
 const PROVIDER_ALIASES: Record<string, string> = {
@@ -113,6 +119,15 @@ export function updateDynamicProviderRegistry(apiJson: Record<string, any>): voi
         const models = providerData.models && typeof providerData.models === 'object'
             ? Object.keys(providerData.models)
             : [];
+        const modelTypes: Record<string, ModelType> = {};
+        if (providerData.models && typeof providerData.models === 'object') {
+            for (const [modelId, modelMeta] of Object.entries(providerData.models)) {
+                const { modelType } = inferModelType(modelMeta);
+                if (modelType) {
+                    modelTypes[modelId] = modelType;
+                }
+            }
+        }
         const description = generateDescription(id, providerData);
 
         const info: RegistryProviderInfo = {
@@ -123,6 +138,7 @@ export function updateDynamicProviderRegistry(apiJson: Record<string, any>): voi
             docUrl,
             isOpenAICompatible,
             models,
+            ...(Object.keys(modelTypes).length > 0 ? { modelTypes } : {}),
             npm,
             description,
         };
@@ -190,11 +206,27 @@ export function listRegistryProviders(): RegistryProviderInfo[] {
 }
 
 /**
- * Returns model names associated with a provider in the registry.
+ * Returns the normalized model type from the dynamic registry, if known.
  */
-export function getRegistryProviderModels(providerId: string): string[] {
+export function getRegistryProviderModelType(providerId: string, modelId: string): ModelType | undefined {
     const info = getRegistryProvider(providerId);
-    return info?.models ?? [];
+    return info?.modelTypes?.[modelId];
+}
+
+/**
+ * Returns model names associated with a provider in the registry, optionally filtered by purpose.
+ */
+export function getRegistryProviderModels(providerId: string, purpose?: ModelPurpose): string[] {
+    const info = getRegistryProvider(providerId);
+    if (!info) return [];
+    if (!purpose || purpose === 'all') {
+        return info.models;
+    }
+    const typed = info.models.map((name) => ({
+        name,
+        modelType: info.modelTypes?.[name],
+    }));
+    return filterModelsByPurpose(typed, purpose).map((m) => m.name);
 }
 
 /**

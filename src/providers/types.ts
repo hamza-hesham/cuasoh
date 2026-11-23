@@ -83,6 +83,23 @@ export interface ChatStreamResponse {
     stream: AsyncIterable<ChatChunk>;
 }
 
+export type ModelType =
+    | "chat"
+    | "decision"
+    | "embedding"
+    | "image"
+    | "video"
+    | "audio"
+    | "rerank"
+    | "other";
+
+export type ModelPurpose = "chat" | "decision" | "all";
+
+export interface ListModelsOptions {
+    /** Optional filter hint for callers ('chat', 'decision', or 'all'). */
+    purpose?: ModelPurpose;
+}
+
 export interface ModelInfo {
     name: string;
     displayName?: string;
@@ -90,6 +107,8 @@ export interface ModelInfo {
     supportedReasoningEfforts?: string[] | undefined;
     defaultReasoningEffort?: string | undefined;
     thinkingSupported?: boolean | undefined;
+    modelType?: ModelType | undefined;
+    outputModalities?: string[] | undefined;
 }
 
 export interface ProviderConnectionConfig {
@@ -105,7 +124,7 @@ export interface AIProvider {
     name: string;
     displayName: string;
     isConfigured(config?: ProviderConnectionConfig): boolean;
-    listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]>;
+    listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]>;
     getModelInfo?(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo>;
     chat(options: {
         model: string;

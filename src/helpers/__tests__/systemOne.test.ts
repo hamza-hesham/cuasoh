@@ -5,6 +5,7 @@ import {
     score,
     normalizeSystemOneEndpoint,
     resolveSystemOneConfig,
+    withSystemOneProviderAndModel,
     normalizeSystemOneAnswer,
     querySystemOne,
     DEFAULT_SYSTEM_ONE_ENDPOINT,
@@ -16,13 +17,9 @@ describe("systemOne helper", () => {
 
     beforeEach(() => {
         delete process.env.SYSTEM_ONE_MODEL;
-        delete process.env.SYSTEM_ONE_BASE_URL;
-        delete process.env.SYSTEM_ONE_API_KEY;
         delete process.env.SYSTEM_ONE_THRESHOLD;
         delete process.env.SYSTEM_ONE_LOW_THRESHOLD;
         delete process.env.SYSTEM_ONE_HIGH_THRESHOLD;
-        delete process.env.TYPESAFE_API_KEY;
-        delete process.env.OPENROUTER_API_KEY;
         delete process.env.OPENAI_API_KEY;
     });
 
@@ -52,6 +49,18 @@ describe("systemOne helper", () => {
             );
             expect(normalizeSystemOneEndpoint("https://api.typesafe.ai")).toBe(
                 "https://api.typesafe.ai/v1/systemone"
+            );
+        });
+
+        it("normalizes Vercel AI Gateway /v1 URLs to /typesafe/v1/systemone", () => {
+            expect(normalizeSystemOneEndpoint("https://ai-gateway.vercel.sh/v1")).toBe(
+                "https://ai-gateway.vercel.sh/typesafe/v1/systemone"
+            );
+            expect(normalizeSystemOneEndpoint("https://ai-gateway.vercel.sh")).toBe(
+                "https://ai-gateway.vercel.sh/typesafe/v1/systemone"
+            );
+            expect(normalizeSystemOneEndpoint("https://ai-gateway.vercel.sh/v1/decisions")).toBe(
+                "https://ai-gateway.vercel.sh/v1/decisions"
             );
         });
     });
@@ -93,16 +102,25 @@ describe("systemOne helper", () => {
             });
         });
 
-        it("resolves from environment variables when config has no systemOne block", () => {
-            process.env.SYSTEM_ONE_MODEL = "clef-flash";
-            process.env.SYSTEM_ONE_API_KEY = "sys1-secret";
-            process.env.SYSTEM_ONE_BASE_URL = "https://custom.gateway.ai/v1";
+        it("resolves provider::model from SYSTEM_ONE_MODEL env var using configured provider", () => {
+            process.env.SYSTEM_ONE_MODEL = "vercel::baseten/elephant-1";
 
-            const resolved = resolveSystemOneConfig(null);
-            expect(resolved).toEqual({
-                model: "clef-flash",
-                baseUrl: "https://custom.gateway.ai/v1/systemone",
-                apiKey: "sys1-secret",
+            const cfg: AppConfig = {
+                activeProvider: "anthropic",
+                model: "claude-sonnet-4",
+                providers: {
+                    vercel: {
+                        apiKey: "vg-cfg-key",
+                        baseUrl: "https://ai-gateway.vercel.sh/v1",
+                    },
+                },
+            };
+
+            expect(resolveSystemOneConfig(cfg)).toEqual({
+                provider: "vercel",
+                model: "baseten/elephant-1",
+                baseUrl: "https://ai-gateway.vercel.sh/typesafe/v1/systemone",
+                apiKey: "vg-cfg-key",
                 threshold: 0.3,
             });
         });
@@ -122,25 +140,98 @@ describe("systemOne helper", () => {
             });
         });
 
-        it("never sends activeProvider or OPENAI_API_KEY fallback to OpenRouter or non-matching endpoints", () => {
+        it("never leaks unrelated provider keys or env vars when provider apiKey is missing", () => {
             process.env.OPENAI_API_KEY = "sk-openai-secret";
+            process.env.AI_GATEWAY_API_KEY = "vg-env-secret";
             const cfg: AppConfig = {
                 activeProvider: "anthropic",
                 model: "claude-sonnet-4",
                 providers: {
                     anthropic: { apiKey: "sk-ant-secret" },
                     openai: { apiKey: "sk-openai-cfg" },
+                    vercel: {},
                 },
                 settings: {
                     systemOne: {
-                        model: "typesafe/jev-1.13",
+                        provider: "vercel",
+                        model: "baseten/elephant-1",
                     },
                 },
             };
 
             const resolved = resolveSystemOneConfig(cfg);
-            expect(resolved?.baseUrl).toBe(DEFAULT_SYSTEM_ONE_ENDPOINT);
+            expect(resolved?.baseUrl).toBe("https://ai-gateway.vercel.sh/typesafe/v1/systemone");
             expect(resolved?.apiKey).toBeUndefined();
+        });
+
+        it("resolves Ollama baseUrl when systemOne.provider is ollama without an apiKey", () => {
+            process.env.OPENAI_API_KEY = "sk-openai-secret";
+            const cfg: AppConfig = {
+                activeProvider: "openai",
+                model: "gpt-4o",
+                providers: {
+                    openai: { apiKey: "sk-openai-cfg" },
+                    ollama: { baseUrl: "http://127.0.0.1:11434" },
+                },
+                settings: {
+                    systemOne: {
+                        provider: "ollama",
+                        model: "clef-flash",
+                    },
+                },
+            };
+
+            expect(resolveSystemOneConfig(cfg)).toEqual({
+                provider: "ollama",
+                model: "clef-flash",
+                baseUrl: "http://127.0.0.1:11434/v1/systemone",
+                apiKey: undefined,
+                threshold: 0.3,
+            });
+        });
+    });
+
+    describe("withSystemOneProviderAndModel", () => {
+        it("sets and clears provider/model, strips legacy baseUrl/apiKey, and preserves thresholds", () => {
+            const cfg: AppConfig = {
+                activeProvider: "kiro",
+                model: "m",
+                providers: {},
+                settings: {
+                    systemOne: {
+                        provider: "ollama",
+                        model: "clef-flash",
+                        baseUrl: "http://localhost:11434",
+                        apiKey: "stale-key",
+                        threshold: 0.4,
+                    } as any,
+                },
+            };
+
+            const updated = withSystemOneProviderAndModel(cfg, "openrouter", "respan/span-01-lite:free");
+            expect(updated.settings?.systemOne).toEqual({
+                provider: "openrouter",
+                model: "respan/span-01-lite:free",
+                threshold: 0.4,
+            });
+
+            const cleared = withSystemOneProviderAndModel(cfg, undefined, undefined);
+            expect(cleared.settings?.systemOne).toEqual({
+                threshold: 0.4,
+            });
+
+            const emptyCfg: AppConfig = {
+                activeProvider: "kiro",
+                model: "m",
+                providers: {},
+                settings: {
+                    systemOne: {
+                        provider: "openrouter",
+                        model: "respan/span-01-lite:free",
+                    },
+                },
+            };
+            expect(withSystemOneProviderAndModel(emptyCfg, undefined, undefined).settings?.systemOne).toBeUndefined();
         });
     });
 

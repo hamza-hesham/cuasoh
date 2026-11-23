@@ -1,4 +1,6 @@
 import type { AppConfig, SystemOneConfig } from "../config.js";
+import { resolveProviderBaseUrl } from "./providerRegistry.js";
+import { parseModelRef } from "./settings.js";
 
 /**
  * Default OpenRouter System One endpoint compatible with TypeSafe Jev / Cloudflare Clef.
@@ -131,6 +133,7 @@ export interface SystemOneResponse<TQuestions extends Record<string, SystemOneQu
 }
 
 export interface ResolvedSystemOneConfig {
+    provider?: string | undefined;
     model: string;
     baseUrl: string;
     apiKey?: string | undefined;
@@ -157,13 +160,35 @@ export interface QuerySystemOneOptions<TQuestions extends Record<string, SystemO
 export function normalizeSystemOneEndpoint(rawUrl?: string): string {
     const trimmed = (rawUrl ?? "").trim().replace(/\/+$/, "");
     if (!trimmed) return DEFAULT_SYSTEM_ONE_ENDPOINT;
-    if (trimmed.endsWith("/systemone") || trimmed.endsWith("/decisions")) {
+    if (trimmed.endsWith("/systemone") || trimmed.endsWith("/decisions") || trimmed.endsWith("/evaluate")) {
         return trimmed;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.hostname.toLowerCase() === "ai-gateway.vercel.sh") {
+            if (trimmed.endsWith("/v1") || parsed.pathname === "" || parsed.pathname === "/") {
+                return "https://ai-gateway.vercel.sh/typesafe/v1/systemone";
+            }
+            if (trimmed.endsWith("/typesafe")) {
+                return `${trimmed}/v1/systemone`;
+            }
+        }
+    } catch {
+        // Non-URL inputs fall through to standard suffix normalization
     }
     if (trimmed.endsWith("/v1") || trimmed.endsWith("/alpha")) {
         return `${trimmed}/systemone`;
     }
     return `${trimmed}/v1/systemone`;
+}
+
+function getHostname(urlStr: string | undefined): string {
+    if (!urlStr) return "";
+    try {
+        return new URL(urlStr).hostname.toLowerCase();
+    } catch {
+        return "";
+    }
 }
 
 function parseUnitIntervalNumber(raw: unknown): number | undefined {
@@ -181,54 +206,45 @@ export function resolveSystemOneConfig(config?: AppConfig | null): ResolvedSyste
     const settingsSysOne: SystemOneConfig | undefined =
         config?.settings?.systemOne ?? (config as any)?.systemOne;
 
-    const model = (
+    const rawModel = (
         settingsSysOne?.model ||
         process.env.SYSTEM_ONE_MODEL ||
         ""
     ).trim();
 
-    if (!model) {
+    if (!rawModel) {
         return null;
     }
 
-    const rawBaseUrl =
-        settingsSysOne?.baseUrl ||
-        process.env.SYSTEM_ONE_BASE_URL ||
-        process.env.TYPESAFE_BASE_URL ||
-        DEFAULT_SYSTEM_ONE_ENDPOINT;
+    const parsedRef = parseModelRef(rawModel);
+    const providerName = settingsSysOne?.provider?.trim() || parsedRef?.provider || undefined;
+    const model = parsedRef?.model || rawModel;
 
-    const baseUrl = normalizeSystemOneEndpoint(rawBaseUrl);
+    const providerCfg = providerName ? config?.providers?.[providerName] : undefined;
+    const providerBaseUrl = providerName
+        ? (providerCfg?.baseUrl || resolveProviderBaseUrl(providerName))
+        : undefined;
 
-    // Resolve API key strictly matching the target endpoint's host (never leak a non-matching provider key)
-    let endpointHost = "";
-    try {
-        endpointHost = new URL(baseUrl).hostname.toLowerCase();
-    } catch {
-        endpointHost = "";
-    }
+    const baseUrl = normalizeSystemOneEndpoint(providerBaseUrl || DEFAULT_SYSTEM_ONE_ENDPOINT);
+
+    const endpointHost = getHostname(baseUrl);
     const isOpenRouterHost = endpointHost === "openrouter.ai" || endpointHost.endsWith(".openrouter.ai");
-    const isTypeSafeHost = endpointHost === "typesafe.ai" || endpointHost.endsWith(".typesafe.ai");
+    const isOllamaProvider = providerName?.toLowerCase() === "ollama";
 
-    let apiKey: string | undefined =
-        settingsSysOne?.apiKey ||
-        process.env.SYSTEM_ONE_API_KEY;
-
-    if (!apiKey && isTypeSafeHost) {
-        apiKey = process.env.TYPESAFE_API_KEY;
-    }
-
-    if (!apiKey && isOpenRouterHost) {
-        apiKey = process.env.OPENROUTER_API_KEY;
-        if (!apiKey && config?.providers) {
-            for (const [providerName, provCfg] of Object.entries(config.providers)) {
-                if (
-                    provCfg?.apiKey &&
-                    (providerName.toLowerCase().includes("openrouter") ||
-                        provCfg.baseUrl?.toLowerCase().includes("openrouter.ai"))
-                ) {
-                    apiKey = provCfg.apiKey;
-                    break;
-                }
+    let apiKey: string | undefined;
+    if (providerName) {
+        if (!isOllamaProvider && providerCfg?.apiKey) {
+            apiKey = providerCfg.apiKey;
+        }
+    } else if (isOpenRouterHost && config?.providers) {
+        for (const [cfgProviderName, provCfg] of Object.entries(config.providers)) {
+            if (
+                provCfg?.apiKey &&
+                (cfgProviderName.toLowerCase().includes("openrouter") ||
+                    provCfg.baseUrl?.toLowerCase().includes("openrouter.ai"))
+            ) {
+                apiKey = provCfg.apiKey;
+                break;
             }
         }
     }
@@ -250,12 +266,53 @@ export function resolveSystemOneConfig(config?: AppConfig | null): ResolvedSyste
     const highThreshold = parseUnitIntervalNumber(rawHighThreshold);
 
     return {
+        ...(providerName ? { provider: providerName } : {}),
         model,
         baseUrl,
         apiKey,
         threshold,
         ...(lowThreshold !== undefined ? { lowThreshold } : {}),
         ...(highThreshold !== undefined ? { highThreshold } : {}),
+    };
+}
+
+/**
+ * Updates `settings.systemOne` provider and model (or clears them when undefined)
+ * while stripping stale `baseUrl` and `apiKey` overrides so endpoint/key resolution
+ * cleanly follows the selected provider.
+ */
+export function withSystemOneProviderAndModel(
+    config: AppConfig,
+    providerName: string | undefined,
+    modelName: string | undefined,
+): AppConfig {
+    const nextSystemOne: Record<string, any> = { ...(config.settings?.systemOne ?? {}) };
+    delete nextSystemOne.baseUrl;
+    delete nextSystemOne.apiKey;
+
+    const normalizedProvider = providerName?.trim();
+    const normalizedModel = modelName?.trim();
+    if (normalizedProvider) {
+        nextSystemOne.provider = normalizedProvider;
+    } else {
+        delete nextSystemOne.provider;
+    }
+    if (normalizedModel) {
+        nextSystemOne.model = normalizedModel;
+    } else {
+        delete nextSystemOne.model;
+    }
+
+    const nextSettings: Record<string, any> = { ...(config.settings ?? {}) };
+    if (Object.keys(nextSystemOne).length === 0) {
+        delete nextSettings.systemOne;
+    } else {
+        nextSettings.systemOne = nextSystemOne;
+    }
+
+    return {
+        ...config,
+        settings: nextSettings,
     };
 }
 

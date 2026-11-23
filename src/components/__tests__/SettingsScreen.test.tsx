@@ -48,6 +48,21 @@ vi.mock("../../config.js", async (importOriginal) => {
     };
 });
 
+const fetchModelsMock = vi.hoisted(() =>
+    vi.fn(async () => [
+        { name: "clef-flash", displayName: "clef-flash" },
+        { name: "typesafe/jev-1.13", displayName: "typesafe/jev-1.13" },
+    ]),
+);
+
+vi.mock("../../helpers/modelSelection.js", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../helpers/modelSelection.js")>();
+    return {
+        ...actual,
+        fetchModelsForProvider: fetchModelsMock,
+    };
+});
+
 vi.mock("../../state/sessions.js", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../../state/sessions.js")>();
     return {
@@ -60,6 +75,7 @@ const cleanup: Array<() => void> = [];
 afterEach(() => {
     cleanup.splice(0).forEach(fn => fn());
     inputHandlers.clear();
+    fetchModelsMock.mockClear();
     sessionStore._setSession(null);
     setGlobalSettings(undefined);
     diskState.config = {
@@ -305,40 +321,15 @@ describe("SettingsScreen", () => {
         expect(sessionStore.getSnapshot()?.settings.shellApprovalRules).toHaveLength(0);
     });
 
-    it("exposes System One settings in General (global) with masked API key", async () => {
+    it("selects and resets System One model via provider and model selectors and does not expose tool output limit", async () => {
         const view = await mountScreen({
             scope: "global",
             config: {
-                activeProvider: "openai",
-                model: "gpt-5.2",
-                providers: {},
-                settings: {
-                    systemOne: {
-                        model: "typesafe/jev-1.13",
-                        apiKey: "sk-or-v1-secret1234",
-                        threshold: 0.3,
-                    },
-                },
+                activeProvider: "ollama",
+                model: "qwen3:4b",
+                providers: { ollama: {} },
             },
         });
-
-        // Context -> Models -> Permissions -> General
-        await view.press("", { rightArrow: true });
-        await view.press("", { rightArrow: true });
-        await view.press("", { rightArrow: true });
-
-        // Navigate down to see System One options (index 0: Max concurrent subagents, index 1: System One model)
-        await view.press("", { downArrow: true });
-        expect(view.output()).toContain("System One model");
-        expect(view.output()).toContain("typesafe/jev-1.13");
-        await view.press("", { downArrow: true });
-        await view.press("", { downArrow: true });
-        expect(view.output()).toContain("sk-o••••1234");
-        expect(view.output()).not.toContain("secret1234");
-    });
-
-    it("edits and resets System One model inline and does not expose tool output limit", async () => {
-        const view = await mountScreen({ scope: "global" });
 
         // Context -> Models -> Permissions -> General
         await view.press("", { rightArrow: true });
@@ -350,19 +341,36 @@ describe("SettingsScreen", () => {
         await view.press("", { downArrow: true });
         expect(view.output()).toContain("System One model");
         expect(view.output()).toContain("disabled");
+        expect(view.output()).toContain("Enter opens provider & model selector");
 
-        // Enter inline edit and type model id
+        // Open provider selector, then cancel with Esc without changing config
         await view.press("", { return: true });
-        for (const ch of "clef-flash") {
-            await view.press(ch);
-        }
+        expect(view.output()).toContain("Select a provider:");
+        await view.press("", { escape: true });
+        expect(diskState.config.settings?.systemOne).toBeUndefined();
+        expect(view.output()).toContain("System One model");
+
+        // Re-open provider selector, pick first provider (ollama), then pick second decision model
+        await view.press("", { return: true });
+        expect(view.output()).toContain("Select a provider:");
         await view.press("", { return: true });
         await flush();
 
-        expect(diskState.config.settings?.systemOne).toEqual({ model: "clef-flash" });
+        expect(fetchModelsMock).toHaveBeenCalledWith("ollama", {}, "decision");
+        expect(view.output()).toContain("System One decision model (ollama):");
         expect(view.output()).toContain("clef-flash");
 
-        // Press d to reset/disable
+        await view.press("", { downArrow: true });
+        await view.press("", { return: true });
+        await flush();
+
+        expect(diskState.config.settings?.systemOne).toEqual({
+            provider: "ollama",
+            model: "typesafe/jev-1.13",
+        });
+        expect(view.output()).toContain("ollama / typesafe/jev-1.13");
+
+        // Press d to reset/disable both provider and model
         await view.press("d");
         await flush();
         expect(diskState.config.settings?.systemOne).toBeUndefined();

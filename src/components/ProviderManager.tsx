@@ -189,7 +189,7 @@ export function ProviderManager({
             let fetchError: string | null = null;
             try {
                 const { getProvider } = await import('../providers/registry.js');
-                models = await getProvider(provider.name).listModels(provider.config);
+                models = await getProvider(provider.name).listModels(provider.config, { purpose: 'chat' });
             } catch (err: any) {
                 fetchError = err?.message || String(err);
             }
@@ -202,7 +202,7 @@ export function ProviderManager({
             }
             if (models.length === 0) {
                 const { getRegistryProviderModels } = await import('../helpers/providerRegistry.js');
-                const regModels = getRegistryProviderModels(provider.name);
+                const regModels = getRegistryProviderModels(provider.name, 'chat');
                 if (regModels.length > 0) {
                     models = regModels.map(name => ({ name }));
                 }

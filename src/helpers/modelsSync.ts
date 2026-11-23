@@ -7,12 +7,13 @@ import { updateDynamicProviderRegistry } from './providerRegistry.js';
 export const CACHE_DIR = getCacheDir();
 export const CACHE_FILE = path.join(CACHE_DIR, 'models-dev.json');
 export const META_FILE = path.join(CACHE_DIR, 'models-dev.meta.json');
-export const MODELS_DEV_URL = 'https://models.dev/api.json';
+export const MODELS_DEV_URL = 'https://models.dev/api.json?type=all';
 export const SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export interface CacheMeta {
     etag?: string | undefined;
     lastChecked: number;
+    url?: string | undefined;
 }
 
 /**
@@ -64,14 +65,15 @@ export async function syncModelsInBackground(options?: {
         }
 
         const now = Date.now();
-        if (!force && now - meta.lastChecked < SYNC_INTERVAL_MS) {
+        const urlMatches = meta.url === url;
+        if (!force && urlMatches && now - meta.lastChecked < SYNC_INTERVAL_MS) {
             return { status: 'fresh', modelCount: getDynamicModelCatalogSize() };
         }
 
         const headers: Record<string, string> = {
             'Accept-Encoding': 'gzip, deflate, br',
         };
-        if (meta.etag) {
+        if (urlMatches && meta.etag) {
             headers['If-None-Match'] = meta.etag;
         }
 
@@ -82,6 +84,7 @@ export async function syncModelsInBackground(options?: {
 
         if (response.status === 304) {
             meta.lastChecked = now;
+            meta.url = url;
             await fs.writeFile(metaFile, JSON.stringify(meta), 'utf-8');
             return { status: 'not_modified', modelCount: getDynamicModelCatalogSize() };
         }
@@ -93,6 +96,7 @@ export async function syncModelsInBackground(options?: {
             await fs.writeFile(cacheFile, JSON.stringify(data), 'utf-8');
             meta.etag = newEtag;
             meta.lastChecked = now;
+            meta.url = url;
             await fs.writeFile(metaFile, JSON.stringify(meta), 'utf-8');
 
             // Hot-update in-memory registry

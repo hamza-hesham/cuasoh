@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ToolCall, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ToolCall, ResponseFormat, ListModelsOptions } from "./types.js";
 import {
     DEFAULT_OPENAI_BASE_URL,
     type ReasoningEffortLevel,
@@ -12,6 +12,8 @@ import {
     isOpenAIEndpoint,
     isOpenRouter,
 } from "../helpers/models.js";
+import { filterModelsByPurpose, inferModelType } from "../helpers/modelTypes.js";
+import { getRegistryProviderModelType, resolveProviderBaseUrl } from "../helpers/providerRegistry.js";
 import { ThinkTagParser } from "./thinkTagParser.js";
 
 function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatCompletionTool[] {
@@ -216,12 +218,31 @@ export class OpenAIProvider implements AIProvider {
     displayName = "OpenAI";
 
     isConfigured(config?: ProviderConnectionConfig): boolean {
-        return !!(config?.apiKey || process.env.OPENAI_API_KEY);
+        const baseUrl = this.resolveBaseUrl(config);
+        return !!this.resolveApiKey(config, baseUrl);
+    }
+
+    private resolveBaseUrl(config?: ProviderConnectionConfig): string {
+        if (config?.baseUrl) return config.baseUrl;
+        if (this.name !== "openai") {
+            const known = resolveProviderBaseUrl(this.name);
+            if (known) return known;
+        }
+        return process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
+    }
+
+    private resolveApiKey(config?: ProviderConnectionConfig, baseUrl?: string): string {
+        if (config?.apiKey) return config.apiKey;
+        const resolvedBaseUrl = baseUrl ?? this.resolveBaseUrl(config);
+        if (this.name === "openai" && isOpenAIEndpoint(resolvedBaseUrl)) {
+            return process.env.OPENAI_API_KEY || "";
+        }
+        return "";
     }
 
     private createClient(config?: ProviderConnectionConfig): OpenAI {
-        const apiKey = config?.apiKey || process.env.OPENAI_API_KEY || "";
-        const baseUrl = config?.baseUrl || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
+        const baseUrl = this.resolveBaseUrl(config);
+        const apiKey = this.resolveApiKey(config, baseUrl);
         const defaultHeaders = config?.defaultHeaders && Object.keys(config.defaultHeaders).length > 0
             ? config.defaultHeaders
             : undefined;
@@ -232,22 +253,50 @@ export class OpenAIProvider implements AIProvider {
         });
     }
 
-    async listModels(config?: ProviderConnectionConfig): Promise<ModelInfo[]> {
+    async listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]> {
         const client = this.createClient(config);
+        const baseUrl = this.resolveBaseUrl(config);
         const customModelsStr = config?.customModels || process.env.OPENAI_CUSTOM_MODELS || "";
-        
+        const purpose = options?.purpose;
+
         try {
-            const res = await client.models.list();
-            return res.data
+            let res: Awaited<ReturnType<typeof client.models.list>>;
+            if (isOpenRouter(baseUrl, this.name) && (purpose === "decision" || purpose === "all")) {
+                const outputModalities = purpose === "decision" ? "decisions" : "all";
+                res = await client.models.list({ query: { output_modalities: outputModalities } });
+            } else {
+                res = await client.models.list();
+            }
+
+            const mapped: ModelInfo[] = res.data
                 .sort((a, b) => a.id.localeCompare(b.id))
-                .map((m) => ({ name: m.id, displayName: m.id }));
+                .map((m) => {
+                    const { modelType: inferredType, outputModalities } = inferModelType(m);
+                    const modelType = inferredType ?? getRegistryProviderModelType(this.name, m.id);
+                    return {
+                        name: m.id,
+                        displayName: m.id,
+                        ...(modelType ? { modelType } : {}),
+                        ...(outputModalities ? { outputModalities } : {}),
+                    };
+                });
+
+            return filterModelsByPurpose(mapped, purpose);
         } catch (error) {
             if (customModelsStr) {
-                return customModelsStr
+                const customList: ModelInfo[] = customModelsStr
                     .split(",")
                     .map((m) => m.trim())
                     .filter(Boolean)
-                    .map((m) => ({ name: m, displayName: m }));
+                    .map((m) => {
+                        const modelType = getRegistryProviderModelType(this.name, m);
+                        return {
+                            name: m,
+                            displayName: m,
+                            ...(modelType ? { modelType } : {}),
+                        };
+                    });
+                return filterModelsByPurpose(customList, purpose);
             }
             throw error;
         }

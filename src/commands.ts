@@ -23,6 +23,7 @@ export const commands = [
     { name: "/effort", description: "Set the reasoning effort level" },
     { name: "/provider", description: "Switch active provider" },
     { name: "/providers", description: "Open provider manager (view/edit all providers)" },
+    { name: "/systemone", description: "Select provider and decision model for System One" },
     { name: "/sessions", description: "Open sessions manager (resume/new/delete sessions)" },
     { name: "/settings", description: "Open settings" },
     { name: "/dirs", description: "Manage allowed directories (/dirs, /dirs add <path>, /dirs remove <path>)" },

@@ -13,11 +13,13 @@ import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { EffortSelector } from './EffortSelector.js';
 import { resolveModel, getNextEffort, reconcileEffort } from '../helpers/models.js';
+import { fetchModelsForProvider } from '../helpers/modelSelection.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
 import { SessionsManager } from './SessionsManager.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { getResolvedSettings } from '../helpers/settings.js';
+import { withSystemOneProviderAndModel } from '../helpers/systemOne.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
@@ -67,6 +69,8 @@ export function App({ initialConfig }: AppProps) {
     const [showProviderManager, setShowProviderManager] = useState(false);
     const [showSessionsManager, setShowSessionsManager] = useState(false);
     const [settingsScope, setSettingsScope] = useState<'global' | 'session' | null>(null);
+    const [selectorPurpose, setSelectorPurpose] = useState<'active' | 'systemOne'>('active');
+    const [systemOnePickerProvider, setSystemOnePickerProvider] = useState<string | null>(null);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
@@ -149,13 +153,14 @@ export function App({ initialConfig }: AppProps) {
             if (trimmed === '/model') {
                 setStatus('Fetching models...');
                 try {
-                    const models = await provider.listModels(connConfig);
+                    const models = await provider.listModels(connConfig, { purpose: 'chat' });
                     // Duplicate ids break React keys and make rows vanish
                     const seen = new Set<string>();
                     const uniqueModels = models.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
                     if (uniqueModels.length === 0) {
                         handleCommandResult("No models available.", 'command');
                     } else {
+                        setSelectorPurpose('active');
                         setAvailableModels(uniqueModels);
                         setShowModelSelector(true);
                     }
@@ -176,7 +181,8 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
-            if (trimmed === '/provider') {
+            if (trimmed === '/provider' || trimmed === '/systemone') {
+                const isSystemOne = trimmed === '/systemone';
                 setStatus('Fetching providers...');
                 try {
                     const { listProviders } = await import('../providers/registry.js');
@@ -184,6 +190,7 @@ export function App({ initialConfig }: AppProps) {
                     // into a named custom provider. Surfacing it here would be confusing — the real "add new" flow
                     // lives inside the /providers manager (hotkey `n`).
                     const providers = listProviders().filter(p => p.name !== 'openai');
+                    setSelectorPurpose(isSystemOne ? 'systemOne' : 'active');
                     setAvailableProviders(providers);
                     setShowProviderSelector(true);
                 } catch (error: any) {
@@ -324,6 +331,33 @@ export function App({ initialConfig }: AppProps) {
                         onSelect={async (selected) => {
                             setShowProviderSelector(false);
                             setValue('');
+                            if (selectorPurpose === 'systemOne') {
+                                try {
+                                    const cfg = await loadConfig();
+                                    setStatus('Fetching decision models...');
+                                    const models = await fetchModelsForProvider(
+                                        selected.name,
+                                        cfg.providers?.[selected.name],
+                                        'decision',
+                                    );
+                                    if (models.length === 0) {
+                                        setSelectorPurpose('active');
+                                        setSystemOnePickerProvider(null);
+                                        handleCommandResult(`No decision models found for provider "${selected.name}".`, 'command');
+                                        return;
+                                    }
+                                    setSystemOnePickerProvider(selected.name);
+                                    setAvailableModels(models);
+                                    setShowModelSelector(true);
+                                } catch (error: any) {
+                                    setSelectorPurpose('active');
+                                    setSystemOnePickerProvider(null);
+                                    handleCommandResult(`Failed to fetch decision models: ${error.message}`, 'command');
+                                } finally {
+                                    setStatus('Ready');
+                                }
+                                return;
+                            }
                             try {
                                 const { getProvider } = await import('../providers/registry.js');
                                 const newProvider = getProvider(selected.name);
@@ -336,7 +370,7 @@ export function App({ initialConfig }: AppProps) {
                                 await saveConfig(config);
 
                                 setStatus('Fetching models...');
-                                const models = await newProvider.listModels(newConnConfig);
+                                const models = await newProvider.listModels(newConnConfig, { purpose: 'chat' });
                                 setAvailableModels(models);
                                 setShowModelSelector(true);
 
@@ -352,6 +386,8 @@ export function App({ initialConfig }: AppProps) {
                         }}
                         onCancel={() => {
                             setShowProviderSelector(false);
+                            setSelectorPurpose('active');
+                            setSystemOnePickerProvider(null);
                             setValue('');
                         }}
                     />
@@ -434,7 +470,37 @@ export function App({ initialConfig }: AppProps) {
                         models={availableModels}
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
+                        title={
+                            selectorPurpose === 'systemOne' && systemOnePickerProvider
+                                ? `Select System One decision model (${systemOnePickerProvider}):`
+                                : 'Select a model:'
+                        }
                         onSelect={async (selected) => {
+                            if (selectorPurpose === 'systemOne' && systemOnePickerProvider) {
+                                const pickedProvider = systemOnePickerProvider;
+                                setShowModelSelector(false);
+                                setSelectorPurpose('active');
+                                setSystemOnePickerProvider(null);
+                                setValue('');
+
+                                try {
+                                    const disk = await loadConfig();
+                                    const nextConfig = withSystemOneProviderAndModel(disk, pickedProvider, selected.name);
+                                    await saveConfig(nextConfig);
+                                    setConfig(nextConfig);
+                                    handleCommandResult(
+                                        `System One decision model set to "${pickedProvider} / ${selected.name}".`,
+                                        'command',
+                                    );
+                                } catch (error: any) {
+                                    handleCommandResult(
+                                        `Failed to save System One model: ${error?.message || String(error)}`,
+                                        'command',
+                                    );
+                                }
+                                return;
+                            }
+
                             const prevEffort = activeEffort;
                             setModel(selected.name);
                             revalidateEffortForModel(selected.name);
@@ -472,6 +538,8 @@ export function App({ initialConfig }: AppProps) {
                         }}
                         onCancel={() => {
                             setShowModelSelector(false);
+                            setSelectorPurpose('active');
+                            setSystemOnePickerProvider(null);
                             setValue('');
                         }}
                     />

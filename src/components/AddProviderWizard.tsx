@@ -164,12 +164,12 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
         if (resolvedBaseUrl) probeConfig.baseUrl = resolvedBaseUrl;
 
         const probe = new OpenAIProvider();
-        probe.listModels(probeConfig).then((modelList) => {
+        probe.listModels(probeConfig, { purpose: 'chat' }).then((modelList) => {
             setLoading(false);
             const seen = new Set<string>();
             modelList = modelList.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
             if (modelList.length === 0) {
-                const regModels = getRegistryProviderModels(resolvedName);
+                const regModels = getRegistryProviderModels(resolvedName, 'chat');
                 if (regModels.length > 0) {
                     setModels(regModels.map(m => ({ name: m, displayName: m })));
                     setStep('done');
@@ -183,7 +183,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
             setStep('done');
         }).catch((err: any) => {
             setLoading(false);
-            const regModels = getRegistryProviderModels(resolvedName);
+            const regModels = getRegistryProviderModels(resolvedName, 'chat');
             if (regModels.length > 0) {
                 setModels(regModels.map(m => ({ name: m, displayName: m })));
                 setError(`Remote check failed: ${err.message || String(err)}. Using ${regModels.length} models from public registry.`);
