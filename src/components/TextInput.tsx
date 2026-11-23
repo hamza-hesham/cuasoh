@@ -3,13 +3,15 @@ import { Text, useInput } from 'ink';
 import chalk from 'chalk';
 
 interface TextInputProps {
-    value: string;
-    onChange: (value: string) => void;
+    value?: string;
+    defaultValue?: string;
+    onChange?: (value: string) => void;
     onSubmit?: (value: string) => void;
     placeholder?: string;
     focus?: boolean;
     showCursor?: boolean;
     tokenizePaste?: boolean;
+    mask?: string;
 }
 
 function findPrevWordBoundary(text: string, cursor: number): number {
@@ -56,20 +58,34 @@ function remapCursor(oldText: string, newText: string, cursor: number): number {
     return Math.max(0, Math.min(newText.length, result));
 }
 
+export function isTerminalControlInput(input: string): boolean {
+    if (!input) return false;
+    // Terminal focus reports (ESC[I / ESC[O, or [I / [O after Ink strips ESC)
+    if (/^(?:\x1b?\[[IO])+$/.test(input)) return true;
+    // Bracketed paste markers (ESC[200~ / ESC[201~)
+    if (/^(?:\x1b?\[20[01]~)+$/.test(input)) return true;
+    return false;
+}
+
 export default function TextInput({
     value,
+    defaultValue = '',
     onChange,
     onSubmit,
     placeholder = '',
     focus = true,
     showCursor = true,
     tokenizePaste = false,
+    mask,
 }: TextInputProps) {
+    const isControlled = value !== undefined;
+    const initialValue = isControlled ? value : defaultValue;
+
     // Refs are the source of truth for keystroke handling.
     // Updated synchronously so rapid keystrokes always see the latest state,
     // unlike props/useState which lag behind due to React batching.
-    const valueRef = useRef(value);
-    const cursorRef = useRef(value.length);
+    const valueRef = useRef(initialValue);
+    const cursorRef = useRef(initialValue.length);
 
     // Paste tokens storage and continuation tracking
     const pastedTextsRef = useRef<{ id: number; token: string; content: string }[]>([]);
@@ -82,7 +98,7 @@ export default function TextInput({
     // Sync from prop when the parent overrides the value externally
     // (e.g. replacing pasted text with a token, or clearing on submit).
     // This runs during render, before any useInput callbacks can fire.
-    if (valueRef.current !== value) {
+    if (isControlled && valueRef.current !== value) {
         if (value === '') {
             pastedTextsRef.current = [];
             activePasteRef.current = null;
@@ -101,10 +117,7 @@ export default function TextInput({
         //   - Plain Enter for submit
         //   - Ctrl+Backspace, Ctrl+W, Meta+Backspace for backward word deletion
         //   - Ctrl+Delete, Meta+Delete for forward word deletion
-        // Terminal focus reports (ESC[I / ESC[O) must never be typed as text.
-        if (/^(\x1b)?\[[IO]$/.test(input)) return;
-        // Bracketed paste markers (ESC[200~ / ESC[201~)
-        if (/^(\x1b)?\[20[01]~$/.test(input)) return;
+        if (isTerminalControlInput(input)) return;
         if (input === '\u000f' || (key.ctrl && input === 'o')) return;
         if (key.upArrow || key.downArrow) return;
         if (key.tab || (key.shift && key.tab)) return;
@@ -237,8 +250,11 @@ export default function TextInput({
         } else {
             if (!input) return;
 
-            // Strip bracketed paste control codes if embedded
-            const cleanedInput = input.replace(/\x1b\[20[01]~/g, '').replace(/\[20[01]~/g, '');
+            // Strip terminal focus reporting and bracketed paste control codes if embedded
+            const cleanedInput = input
+                .replace(/\x1b\[[IO]/g, '')
+                .replace(/\x1b\[20[01]~/g, '')
+                .replace(/\[20[01]~/g, '');
             if (!cleanedInput) return;
 
             // Normalize newlines (\r\n and \r to \n)
@@ -290,12 +306,13 @@ export default function TextInput({
 
         // Notify parent of value change
         if (next !== current) {
-            onChange(next);
+            onChange?.(next);
         }
     }, { isActive: focus });
 
     // --- Rendering ---
-    const displayValue = valueRef.current;
+    const rawValue = valueRef.current;
+    const displayValue = mask ? mask.repeat(rawValue.length) : rawValue;
     const cursor = cursorRef.current;
 
     // Hide cursor if showCursor is disabled

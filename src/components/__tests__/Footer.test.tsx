@@ -14,9 +14,9 @@ afterEach(() => {
     setGlobalSettings(undefined);
 });
 
-const flush = () => new Promise(resolve => setTimeout(resolve, 25));
+const flush = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms));
 
-function makeSession(settings: Partial<Session["settings"]> = {}): Session {
+function makeSession(overrides: Partial<Session> = {}): Session {
     return {
         id: "sess-123",
         createdAt: "2026-01-01T00:00:00.000Z",
@@ -30,14 +30,15 @@ function makeSession(settings: Partial<Session["settings"]> = {}): Session {
         flags: [],
         agentMode: "build",
         rootPath: "/tmp/project",
+        ...overrides,
         settings: {
-            ...settings,
+            ...overrides.settings,
         },
     };
 }
 
 async function renderFooter(settings: Partial<Session["settings"]>) {
-    sessionStore._setSession(makeSession(settings));
+    sessionStore._setSession(makeSession({ settings }));
     const stdout = new PassThrough();
     Object.assign(stdout, { columns: 120, rows: 10 });
     let output = "";
@@ -57,6 +58,52 @@ async function renderFooter(settings: Partial<Session["settings"]>) {
         read: () => output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, ""),
         clear: () => { output = ""; },
     };
+}
+
+async function renderResponsiveFooter(
+    width: number,
+    preserveLeadingSpace = false,
+    settings: Partial<Session["settings"]> = { autoAcceptEdits: true },
+) {
+    sessionStore._setSession(makeSession({
+        id: "sess_abc123",
+        title: "UI Fixes",
+        agentMode: "build",
+        rootPath: "/tmp/demo-project",
+        tokensIn: 1200,
+        tokensOut: 350,
+        tokensCache: 400,
+        lastPromptTokens: 2000,
+        contextLength: 10000,
+        settings,
+    }));
+    const stdout = new PassThrough();
+    Object.assign(stdout, { columns: width, rows: 24 });
+    let lastFrame = "";
+    stdout.on("data", chunk => {
+        const str = chunk.toString();
+        if (str.trim().length > 0) {
+            lastFrame = str;
+        }
+    });
+    const instance = render(
+        <Footer model="claude-sonnet-4" provider="Anthropic" effort="high" terminalWidth={width} />,
+        {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: new PassThrough() as unknown as NodeJS.ReadStream,
+            stderr: new PassThrough() as unknown as NodeJS.WriteStream,
+            debug: true,
+            patchConsole: false,
+            exitOnCtrlC: false,
+        },
+    );
+    cleanup.push(() => instance.unmount());
+    await flush(40);
+    return lastFrame
+        .replace(/\u001b\[[0-9;]*m/g, "")
+        .split("\n")
+        .map(line => (preserveLeadingSpace ? line.replace(/\s+$/, "") : line.trim()))
+        .filter(line => line.trim().length > 0);
 }
 
 describe("Footer", () => {
@@ -80,5 +127,50 @@ describe("Footer", () => {
         setGlobalSettings({ skipPermissions: true });
         await flush();
         expect(view.read()).toContain("· skip-permissions");
+    });
+});
+
+describe("Footer responsive layout", () => {
+    it("renders on a single line when width is sufficient", async () => {
+        const lines = await renderResponsiveFooter(160);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("build");
+        expect(lines[0]).toContain("auto");
+        expect(lines[0]).toContain("Anthropic");
+        expect(lines[0]).toContain("claude-sonnet-4");
+    });
+
+    it("renders as 2 columns spanning 2 lines when terminal width is low", async () => {
+        const lines = await renderResponsiveFooter(80, true);
+        expect(lines).toHaveLength(2);
+
+        // Left column spans down on the left (mode/auto above cwd)
+        expect(lines[0]).toMatch(/^\sbuild · auto\s+/);
+        expect(lines[1]).toMatch(/^\sdemo-project\s+/);
+
+        // Right column spans down on the right (tokens/ctx above provider/model/effort)
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[0]).toContain("↑ 1.2k");
+        expect(lines[0]).toContain("↓ 350");
+        expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
+        expect(lines[0]!.length).toBeLessThanOrEqual(80);
+        expect(lines[1]!.length).toBeLessThanOrEqual(80);
+    });
+
+    it("omits session label at very narrow widths so tokens and model remain aligned in 2 columns", async () => {
+        const lines = await renderResponsiveFooter(55, true);
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^\sbuild · auto/);
+        expect(lines[1]).toMatch(/^\sdemo-project/);
+        expect(lines[0]).not.toContain("sess_abc123");
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
+    });
+
+    it("shows · skip-permissions instead of · auto in compact 2-line layout", async () => {
+        const lines = await renderResponsiveFooter(80, true, { autoAcceptEdits: true, skipPermissions: true });
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^\sbuild · skip-permissions\s+/);
+        expect(lines[0]).not.toContain("· auto");
     });
 });

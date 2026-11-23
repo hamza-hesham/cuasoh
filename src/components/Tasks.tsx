@@ -27,9 +27,15 @@ export function Task({ task }: { task: Task }) {
             break;
     }
     return (
-        <Box flexDirection="row" gap={1} key={task.id}>
-            <Text color={statusColor}>{statusIcon}</Text>
-            <Text color={statusColor} dimColor={isCompleted} strikethrough={isCompleted}>{task.name}</Text>
+        <Box flexDirection="row" gap={1} key={task.id} width="100%">
+            <Box flexShrink={0}>
+                <Text color={statusColor}>{statusIcon}</Text>
+            </Box>
+            <Box flexShrink={1}>
+                <Text color={statusColor} dimColor={isCompleted} strikethrough={isCompleted} wrap="wrap">
+                    {task.name}
+                </Text>
+            </Box>
         </Box>
     );
 }

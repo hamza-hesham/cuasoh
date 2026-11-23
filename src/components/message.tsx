@@ -44,7 +44,7 @@ export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({ content }: { 
     const lines = React.useMemo(() => content.split('\n'), [content]);
 
     return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexShrink={0}>
             {lines.map((line, lineIdx) => {
                 const chunks: Array<{ text: string; char: string }> = [];
                 for (const ch of line) {
@@ -85,17 +85,26 @@ function getEffectiveWidth(width?: number): number {
     return width ?? (typeof process !== 'undefined' ? process.stdout?.columns : undefined) ?? 80;
 }
 
+function getEffectiveHeight(height?: number): number {
+    return height ?? (typeof process !== 'undefined' ? process.stdout?.rows : undefined) ?? 24;
+}
+
+export const ASCII_ART_MIN_WIDTH = 100;
+export const ASCII_ART_MIN_HEIGHT = 22;
+
 export const WelcomeMessage = React.memo(
     function WelcomeMessage({
         content = ASCII_ART,
         model,
         provider,
         terminalWidth: propWidth,
+        terminalHeight: propHeight,
     }: {
         content?: string | undefined;
         model?: string | undefined;
         provider?: string | undefined;
         terminalWidth?: number | undefined;
+        terminalHeight?: number | undefined;
     }) {
         if (initialModel === undefined && model) {
             initialModel = model;
@@ -107,13 +116,15 @@ export const WelcomeMessage = React.memo(
         const displayProvider = initialProvider ?? provider;
 
         const terminalWidth = getEffectiveWidth(propWidth);
-        const cacheKey = `${terminalWidth}:${content}`;
+        const terminalHeight = getEffectiveHeight(propHeight);
+        const cacheKey = `${terminalWidth}x${terminalHeight}:${content}`;
 
         if (cachedWelcomeElements.has(cacheKey)) {
             return cachedWelcomeElements.get(cacheKey)!;
         }
 
-        const isWide = terminalWidth >= 80;
+        const showAsciiArt = terminalWidth >= ASCII_ART_MIN_WIDTH && terminalHeight >= ASCII_ART_MIN_HEIGHT;
+        const isCompact = terminalWidth < 70;
 
         const env = getStartupEnv();
         const gitBranch = env?.gitBranch ?? null;
@@ -121,7 +132,9 @@ export const WelcomeMessage = React.memo(
         const ecosystem = env?.ecosystem ?? null;
 
         const rootDir = process.cwd();
-        const maxPathLen = isWide ? Math.min(36, Math.max(20, terminalWidth - 52)) : 30;
+        const maxPathLen = !isCompact
+            ? Math.min(36, Math.max(20, terminalWidth - (showAsciiArt ? 52 : 30)))
+            : Math.max(16, terminalWidth - 20);
         const displayPath = truncateMiddle(formatPath(rootDir), maxPathLen);
 
         if (initialIsFreshSession === undefined) {
@@ -155,7 +168,7 @@ export const WelcomeMessage = React.memo(
             </Box>
         );
 
-        if (!isWide) {
+        if (isCompact) {
             const compactElement = (
                 <Box flexDirection="column" gap={1} marginBottom={1}>
                     <Box flexDirection="column">
@@ -212,6 +225,7 @@ export const WelcomeMessage = React.memo(
         const card = (
             <Box
                 flexDirection="column"
+                flexShrink={1}
                 borderStyle="round"
                 borderColor="gray"
                 paddingX={1}
@@ -264,6 +278,16 @@ export const WelcomeMessage = React.memo(
             </Box>
         );
 
+        if (!showAsciiArt) {
+            const cardOnlyElement = (
+                <Box flexDirection="column" marginBottom={1}>
+                    {card}
+                </Box>
+            );
+            cachedWelcomeElements.set(cacheKey, cardOnlyElement);
+            return cardOnlyElement;
+        }
+
         const wideElement = (
             <Box flexDirection="row" gap={2} marginBottom={1} alignItems="flex-start">
                 <ShadedAsciiArt content={content} />
@@ -275,7 +299,8 @@ export const WelcomeMessage = React.memo(
     },
     (prevProps, nextProps) =>
         prevProps.content === nextProps.content &&
-        getEffectiveWidth(prevProps.terminalWidth) === getEffectiveWidth(nextProps.terminalWidth)
+        getEffectiveWidth(prevProps.terminalWidth) === getEffectiveWidth(nextProps.terminalWidth) &&
+        getEffectiveHeight(prevProps.terminalHeight) === getEffectiveHeight(nextProps.terminalHeight)
 );
 
 export const AsciiArtMessage = WelcomeMessage;
@@ -467,21 +492,98 @@ export const AssistantMessage = React.memo(
     }
 );
 
+export type CommandMessageVariant = "info" | "success" | "warning" | "error";
+
+export interface CommandMessageMetadata {
+    time?: string;
+    model?: string;
+    duration?: number;
+    commandType?: CommandMessageVariant;
+    commandLabel?: string;
+}
+
+export function resolveCommandVariant(content: string, explicit?: CommandMessageVariant): CommandMessageVariant {
+    if (explicit) return explicit;
+    const trimmed = content.trim();
+    if (/^(Error:|Failed\b|Unknown command\b|Directory not found\b|Usage:)/i.test(trimmed)) {
+        return "error";
+    }
+    if (/^(No models available|Model ".*" does not support|Directory is already)/i.test(trimmed)) {
+        return "warning";
+    }
+    if (/\b(set to|enabled|disabled|Added allowed|Removed allowed|Cleared all|compacted|started)\b/i.test(trimmed)) {
+        return "success";
+    }
+    return "info";
+}
+
+const COMMAND_VARIANT_STYLES: Record<CommandMessageVariant, { color: string; icon: string; title: string }> = {
+    info: { color: "cyan", icon: "\u25c6", title: "System" },
+    success: { color: "green", icon: "\u2713", title: "System" },
+    warning: { color: "yellow", icon: "!", title: "System \u00b7 Notice" },
+    error: { color: "red", icon: "\u2717", title: "System \u00b7 Error" },
+};
+
 export const CommandMessage = React.memo(
-    function CommandMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
-        const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
+    function CommandMessage({ content, metadata }: { content: string; metadata?: CommandMessageMetadata | undefined }) {
+        const timeString = metadata?.time
+            ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" })
+            : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
+        const variant = resolveCommandVariant(content, metadata?.commandType);
+        const theme = COMMAND_VARIANT_STYLES[variant];
+        const normalized = (content || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const lines = normalized.split("\n");
+        while (lines.length > 1 && lines[lines.length - 1]!.trim().length === 0) {
+            lines.pop();
+        }
+        const bodyColor = variant === "error" ? "red" : undefined;
+
         return (
             <Box flexDirection="column" marginBottom={1}>
-                <Box
-                    borderLeft borderBottom={false} borderRight={false} borderTop={false}
-                    borderStyle={"bold"}
-                    borderColor={"green"}
-                    paddingX={1} paddingY={0}>
-                    <Text color="green" wrap="wrap">{content}</Text>
+                <Box flexDirection="row" gap={1} flexWrap="wrap">
+                    <Text color={theme.color} bold>{theme.icon}</Text>
+                    {metadata?.commandLabel ? (
+                        <>
+                            <Text color={theme.color} bold>{metadata.commandLabel}</Text>
+                            <Text color="gray">{"\u00b7"} {theme.title}</Text>
+                        </>
+                    ) : (
+                        <Text color={theme.color} bold>{theme.title}</Text>
+                    )}
+                    <Text color="blackBright">{"\u00b7"} {timeString}</Text>
                 </Box>
-                <Box flexDirection="row" gap={1}>
-                    <Text color="blackBright">System</Text>
-                    <Text color="blackBright">{timeString}</Text>
+                <Box flexDirection="column">
+                    {lines.map((line, idx) => {
+                        const isLast = idx === lines.length - 1;
+                        const glyph = isLast ? "\u2514" : "\u2502";
+                        if (line.trim().length === 0) {
+                            return (
+                                <Box key={idx} flexDirection="row">
+                                    <Box width={2} flexShrink={0}>
+                                        <Text color={theme.color} dimColor>{glyph}</Text>
+                                    </Box>
+                                </Box>
+                            );
+                        }
+                        const isHeading = lines.length > 1 && /^[A-Za-z][A-Za-z0-9\s/()-]*:$/.test(line);
+                        const lineColor = isHeading ? theme.color : bodyColor;
+                        return (
+                            <Box key={idx} flexDirection="row">
+                                <Box width={2} flexShrink={0}>
+                                    <Text color={theme.color} dimColor>{glyph}</Text>
+                                </Box>
+                                <Box flexGrow={1} flexShrink={1}>
+                                    <Text
+                                        {...(lineColor ? { color: lineColor } : {})}
+                                        bold={isHeading}
+                                        wrap="wrap"
+                                    >
+                                        {line}
+                                    </Text>
+                                </Box>
+                            </Box>
+                        );
+                    })}
                 </Box>
             </Box>
         );
@@ -491,7 +593,9 @@ export const CommandMessage = React.memo(
             prevProps.content === nextProps.content &&
             prevProps.metadata?.time === nextProps.metadata?.time &&
             prevProps.metadata?.model === nextProps.metadata?.model &&
-            prevProps.metadata?.duration === nextProps.metadata?.duration
+            prevProps.metadata?.duration === nextProps.metadata?.duration &&
+            prevProps.metadata?.commandType === nextProps.metadata?.commandType &&
+            prevProps.metadata?.commandLabel === nextProps.metadata?.commandLabel
         );
     }
 );

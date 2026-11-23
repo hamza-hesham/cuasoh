@@ -180,4 +180,38 @@ describe('TextInput paste tokenization and long message handling', () => {
 
         vi.restoreAllMocks();
     });
+
+    it('filters terminal focus reporting sequences ([O, [I, [O[I, ESC[O, ESC[I)', () => {
+        const onChange = vi.fn();
+        const onSubmit = vi.fn();
+        const handler = mountTextInput({ value: '', onChange, onSubmit, tokenizePaste: false });
+
+        handler('[O', {});
+        handler('[I', {});
+        handler('[O[I', {});
+        handler('\x1b[O', {});
+        handler('\x1b[I', {});
+        expect(onChange).not.toHaveBeenCalled();
+
+        handler('groq', {});
+        handler('[O', {});
+        handler('[I', {});
+        handler('\r', { return: true });
+        expect(onSubmit).toHaveBeenCalledWith('groq');
+    });
+
+    it('supports uncontrolled mode with onSubmit', () => {
+        const onChange = vi.fn();
+        const onSubmit = vi.fn();
+        refIndex = 0;
+        TextInput({ onChange, onSubmit, mask: '*' });
+        const handler = capturedInputHandler!;
+
+        handler('sk-secret', {});
+        handler('[I', {});
+        expect(onChange).toHaveBeenCalledWith('sk-secret');
+
+        handler('\r', { return: true });
+        expect(onSubmit).toHaveBeenCalledWith('sk-secret');
+    });
 });

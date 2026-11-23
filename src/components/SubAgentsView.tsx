@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
 import Spinner from "ink-spinner";
 import { useSubAgents } from "../hooks/useSubAgents.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { formatTokenCount } from "./Footer.js";
 import type { SubAgentInfo, SubAgentUsage } from "../tools/subagent/types.js";
 
@@ -19,6 +20,12 @@ function formatUsage(usage: SubAgentUsage): string {
     return `${formatTokenCount(total)}${cached}`;
 }
 
+function clipLine(text: string, maxWidth: number): string {
+    const singleLine = text.replace(/[\r\n]+/g, ' ').trim();
+    if (maxWidth <= 3) return singleLine.slice(0, Math.max(1, maxWidth));
+    return singleLine.length > maxWidth ? singleLine.slice(0, maxWidth - 1) + '…' : singleLine;
+}
+
 function StatusIcon({ status }: { status: SubAgentInfo['status'] }) {
     switch (status) {
         case 'running': return <Text color="cyan"><Spinner type="dots" /></Text>;
@@ -28,7 +35,7 @@ function StatusIcon({ status }: { status: SubAgentInfo['status'] }) {
     }
 }
 
-function AgentRow({ agent }: { agent: SubAgentInfo }) {
+function AgentRow({ agent, terminalWidth }: { agent: SubAgentInfo; terminalWidth: number }) {
     const [now, setNow] = useState(Date.now());
 
     useEffect(() => {
@@ -38,47 +45,107 @@ function AgentRow({ agent }: { agent: SubAgentInfo }) {
     }, [agent.status]);
 
     const elapsed = (agent.endTime ?? now) - agent.startTime;
+    const isNarrow = terminalWidth < 70;
+    const isVeryNarrow = terminalWidth < 55;
+    // paddingX(2) + paddingLeft(2) + "└ "(2) + safety margin(2)
+    const maxDetailWidth = Math.max(16, terminalWidth - 8);
+    const maxRoleWidth = Math.max(10, terminalWidth - agent.id.length - (isNarrow ? 16 : 36));
 
     return (
-        <Box flexDirection="column" marginBottom={1}>
-            <Box gap={1}>
-                <StatusIcon status={agent.status} />
-                <Text bold color="white">{agent.id}</Text>
-                <Text color="cyan">{agent.role}</Text>
-                <Text color="gray">[{agent.permissions}]</Text>
-                <Text color="gray">{formatDuration(elapsed)}</Text>
+        <Box flexDirection="column" marginBottom={1} width="100%">
+            <Box flexDirection="row" justifyContent="space-between" width="100%">
+                <Box flexDirection="row" gap={1} flexShrink={1}>
+                    <Box flexShrink={0}>
+                        <StatusIcon status={agent.status} />
+                    </Box>
+                    <Text bold color="white">{agent.id}</Text>
+                    <Text color="cyan" wrap="truncate-end">{clipLine(agent.role, maxRoleWidth)}</Text>
+                    {!isNarrow && (
+                        <Text color="gray">[{agent.permissions}]</Text>
+                    )}
+                </Box>
+                <Box flexDirection="row" gap={1} flexShrink={0} marginLeft={1}>
+                    <Text color="gray">{formatDuration(elapsed)}</Text>
+                    {terminalWidth >= 85 && agent.usage && (
+                        <Text color="gray">{formatUsage(agent.usage)}</Text>
+                    )}
+                </Box>
+            </Box>
+            <Box flexDirection="column" paddingLeft={2} width="100%">
+                {agent.status === 'running' && agent.currentTool && (
+                    <Box flexDirection="row" width="100%">
+                        <Box flexShrink={0}><Text color="gray">└ </Text></Box>
+                        <Box flexShrink={1}>
+                            <Text color="gray" wrap="truncate-end">
+                                {isVeryNarrow ? clipLine(agent.currentTool, maxDetailWidth) : `Executing: ${clipLine(agent.currentTool, maxDetailWidth - 11)}`}
+                            </Text>
+                        </Box>
+                    </Box>
+                )}
+                {agent.lastMessage && (
+                    <Box flexDirection="row" width="100%">
+                        <Box flexShrink={0}><Text color="gray">└ </Text></Box>
+                        <Box flexShrink={1}>
+                            <Text color="gray" wrap="truncate-end">{clipLine(agent.lastMessage, maxDetailWidth)}</Text>
+                        </Box>
+                    </Box>
+                )}
+                {agent.status === 'error' && agent.error && (
+                    <Box flexDirection="row" width="100%">
+                        <Box flexShrink={0}><Text color="red">└ </Text></Box>
+                        <Box flexShrink={1}>
+                            <Text color="red" wrap="truncate-end">Error: {clipLine(agent.error, maxDetailWidth - 7)}</Text>
+                        </Box>
+                    </Box>
+                )}
                 {agent.usage && (
-                    <Text color="gray">{formatUsage(agent.usage)}</Text>
+                    <Box flexDirection="row" width="100%">
+                        <Box flexShrink={0}><Text color="gray">└ </Text></Box>
+                        <Box flexShrink={1}>
+                            <Text color="gray" wrap="truncate-end">
+                                {!isVeryNarrow && 'Tokens: '}
+                                <Text color="yellow">↑ {formatTokenCount(agent.usage.tokensIn)}</Text>
+                                <Text color="green"> ↓ {formatTokenCount(agent.usage.tokensOut)}</Text>
+                                {agent.usage.tokensCache > 0 && !isVeryNarrow && (
+                                    <Text color="cyan"> (C: {formatTokenCount(agent.usage.tokensCache)})</Text>
+                                )}
+                                <Text color="gray"> · {agent.usage.turns}t</Text>
+                                {isNarrow && <Text color="gray"> · [{agent.permissions}]</Text>}
+                            </Text>
+                        </Box>
+                    </Box>
                 )}
             </Box>
-            {agent.status === 'running' && agent.currentTool && (
-                <Text color="gray">    └ Executing: {agent.currentTool}</Text>
-            )}
-            {agent.lastMessage && (
-                <Text color="gray" wrap="truncate">    └ {agent.lastMessage}</Text>
-            )}
-            {agent.status === 'error' && agent.error && (
-                <Text color="red">    └ Error: {agent.error}</Text>
-            )}
-            {agent.usage && (
-                <Text color="gray">
-                    {'    └ Tokens: '}
-                    <Text color="yellow">↑ {formatTokenCount(agent.usage.tokensIn)}</Text>
-                    <Text color="green"> ↓ {formatTokenCount(agent.usage.tokensOut)}</Text>
-                    {agent.usage.tokensCache > 0 && (
-                        <Text color="cyan"> (C: {formatTokenCount(agent.usage.tokensCache)})</Text>
-                    )}
-                    <Text color="gray"> · {agent.usage.turns} turns</Text>
-                </Text>
-            )}
         </Box>
     );
 }
 
-export function SubAgentsView({ terminalHeight, scrollRef }: { terminalHeight: number, scrollRef: React.RefObject<ScrollViewRef> }) {
+export function SubAgentsView({
+    terminalHeight,
+    terminalWidth,
+    scrollRef,
+}: {
+    terminalHeight: number;
+    terminalWidth?: number;
+    scrollRef: React.RefObject<ScrollViewRef>;
+}) {
     const agents = useSubAgents();
+    const { columns } = useTerminalSize();
+    const effectiveWidth = terminalWidth ?? columns;
+    const isNarrow = effectiveWidth < 75;
+
+    const [scrollOffset, setScrollOffset] = useState(0);
+    const [contentHeight, setContentHeight] = useState(0);
+    const [viewportHeight, setViewportHeight] = useState(0);
+
+    useEffect(() => {
+        scrollRef.current?.remeasure();
+    }, [effectiveWidth, terminalHeight, agents.length, scrollRef]);
+
     const viewHeight = Math.max(10, Math.floor(terminalHeight * 0.4));
     const VISIBLE_LINES = viewHeight - 4;
+    const canScrollUp = scrollOffset > 0;
+    const canScrollDown = contentHeight - scrollOffset > viewportHeight;
 
     const running = agents.filter(a => a.status === 'running').length;
     const total = agents.length;
@@ -89,25 +156,36 @@ export function SubAgentsView({ terminalHeight, scrollRef }: { terminalHeight: n
     const hasUsage = agents.some(a => a.usage);
 
     return (
-        <Box flexDirection="column" paddingX={1} borderStyle="single" borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
-            <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color="cyan">Sub-Agents ({running} running / {total} total)</Text>
-                <Box>
+        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
+            <Box flexDirection="row" justifyContent="space-between" width="100%">
+                <Box flexShrink={1}>
+                    <Text bold color="cyan" wrap="truncate-end">
+                        {isNarrow ? `Agents (${running}/${total})` : `Sub-Agents (${running} running / ${total} total)`}
+                    </Text>
+                </Box>
+                <Box flexShrink={0} marginLeft={1}>
+                    {canScrollUp && <Text color="yellow">↑ </Text>}
+                    {canScrollDown && <Text color="yellow">↓ </Text>}
                     {hasUsage && (
                         <Text color="gray">
-                            {formatTokenCount(tokensIn + tokensOut)} tokens
-                            {tokensCache > 0 && ` (C: ${formatTokenCount(tokensCache)})`}
+                            {formatTokenCount(tokensIn + tokensOut)} {isNarrow ? 'tok' : 'tokens'}
+                            {!isNarrow && tokensCache > 0 && ` (C: ${formatTokenCount(tokensCache)})`}
                         </Text>
                     )}
-                    <Text color="gray"> (Esc to exit)</Text>
+                    <Text color="gray"> {isNarrow ? '(Esc)' : '(Esc to exit, ↑↓ scroll)'}</Text>
                 </Box>
             </Box>
-            <Box flexDirection="column" overflow="hidden" height={VISIBLE_LINES}>
-                <ScrollView ref={scrollRef}>
+            <Box flexDirection="column" overflow="hidden" height={VISIBLE_LINES} width="100%">
+                <ScrollView
+                    ref={scrollRef}
+                    onScroll={setScrollOffset}
+                    onContentHeightChange={setContentHeight}
+                    onViewportSizeChange={(s) => setViewportHeight(s.height)}
+                >
                     {agents.length > 0 ? (
-                        <Box flexDirection="column" marginTop={1}>
+                        <Box flexDirection="column" marginTop={1} width="100%">
                             {agents.map(agent => (
-                                <AgentRow key={agent.id} agent={agent} />
+                                <AgentRow key={agent.id} agent={agent} terminalWidth={effectiveWidth} />
                             ))}
                         </Box>
                     ) : (

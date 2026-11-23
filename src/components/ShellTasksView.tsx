@@ -3,6 +3,8 @@ import { Box, Text } from "ink";
 import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
 import Spinner from "ink-spinner";
 import { useShellTasks } from "../hooks/useShellTasks.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
+import { formatCwd } from "./Footer.js";
 import type { ShellTask } from "../tools/shell/ShellTaskManager.js";
 
 function formatDuration(ms: number): string {
@@ -10,6 +12,12 @@ function formatDuration(ms: number): string {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
     const s = (seconds % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
+}
+
+function clipLine(text: string, maxWidth: number): string {
+    const singleLine = text.replace(/[\r\n]+/g, ' ').trim();
+    if (maxWidth <= 3) return singleLine.slice(0, Math.max(1, maxWidth));
+    return singleLine.length > maxWidth ? singleLine.slice(0, maxWidth - 1) + '…' : singleLine;
 }
 
 function StatusIcon({ status }: { status: ShellTask['status'] }) {
@@ -27,7 +35,7 @@ function StatusIcon({ status }: { status: ShellTask['status'] }) {
     }
 }
 
-function ShellTaskRow({ task }: { task: ShellTask }) {
+function ShellTaskRow({ task, terminalWidth }: { task: ShellTask; terminalWidth: number }) {
     const [now, setNow] = useState(Date.now());
 
     useEffect(() => {
@@ -42,60 +50,113 @@ function ShellTaskRow({ task }: { task: ShellTask }) {
     const lastLine = lines.length > 0 ? lines[lines.length - 1] : null;
 
     const isMainOwner = !task.owner || task.owner === 'main';
+    const isNarrow = terminalWidth < 70;
+    // paddingX(2) + paddingLeft(2) + "└ "(2) + quotes/margin(4)
+    const maxDetailWidth = Math.max(16, terminalWidth - 10);
+    const cwdLabel = task.cwd ? formatCwd(task.cwd) : '';
+    const cmdText = clipLine(task.command, maxDetailWidth);
 
     return (
-        <Box flexDirection="column" marginBottom={1}>
-            <Box gap={1}>
-                <StatusIcon status={task.status} />
-                <Text bold color="white">{task.id}</Text>
-                <Text color={isMainOwner ? "blue" : "magenta"}>[{task.owner || 'main'}]</Text>
-                <Text color="cyan">[{task.shell}]</Text>
-                <Text color="yellow" wrap="truncate">"{task.command}"</Text>
-                {task.cwd && <Text color="gray" wrap="truncate">in {task.cwd}</Text>}
-                <Text color="gray">({task.status})</Text>
-                <Text color="gray">{formatDuration(elapsed)}</Text>
-                {task.exitCode !== undefined && task.exitCode !== null && (
-                    <Text color={task.exitCode === 0 ? "green" : "red"}>exit: {task.exitCode}</Text>
+        <Box flexDirection="column" marginBottom={1} width="100%">
+            <Box flexDirection="row" justifyContent="space-between" width="100%">
+                <Box flexDirection="row" gap={1} flexShrink={1}>
+                    <Box flexShrink={0}>
+                        <StatusIcon status={task.status} />
+                    </Box>
+                    <Text bold color="white">{task.id}</Text>
+                    <Text color={isMainOwner ? "blue" : "magenta"}>[{task.owner || 'main'}]</Text>
+                    {!isNarrow && <Text color="cyan">[{task.shell}]</Text>}
+                </Box>
+                <Box flexDirection="row" gap={1} flexShrink={0} marginLeft={1}>
+                    {terminalWidth >= 75 && <Text color="gray">({task.status})</Text>}
+                    <Text color="gray">{formatDuration(elapsed)}</Text>
+                    {task.exitCode !== undefined && task.exitCode !== null && (
+                        <Text color={task.exitCode === 0 ? "green" : "red"}>exit:{task.exitCode}</Text>
+                    )}
+                </Box>
+            </Box>
+            <Box flexDirection="column" paddingLeft={2} width="100%">
+                <Box flexDirection="row" width="100%">
+                    <Box flexShrink={0}><Text color="gray">└ </Text></Box>
+                    <Box flexShrink={1}>
+                        <Text wrap="truncate-end">
+                            <Text color="yellow">"{cmdText}"</Text>
+                            {cwdLabel && !isNarrow && (
+                                <Text color="gray"> in {clipLine(cwdLabel, Math.max(10, Math.floor(maxDetailWidth * 0.4)))}</Text>
+                            )}
+                        </Text>
+                    </Box>
+                </Box>
+                {lastLine && (
+                    <Box flexDirection="row" width="100%">
+                        <Box flexShrink={0}><Text color="gray">└ </Text></Box>
+                        <Box flexShrink={1}>
+                            <Text color="gray" wrap="truncate-end">{clipLine(lastLine, maxDetailWidth)}</Text>
+                        </Box>
+                    </Box>
                 )}
             </Box>
-            {lastLine && (
-                <Text color="gray" wrap="truncate">    └ {lastLine}</Text>
-            )}
         </Box>
     );
 }
 
-export function ShellTasksView({ terminalHeight, scrollRef }: { terminalHeight: number, scrollRef: React.RefObject<ScrollViewRef> }) {
+export function ShellTasksView({
+    terminalHeight,
+    terminalWidth,
+    scrollRef,
+}: {
+    terminalHeight: number;
+    terminalWidth?: number;
+    scrollRef: React.RefObject<ScrollViewRef>;
+}) {
     const tasks = useShellTasks();
+    const { columns } = useTerminalSize();
+    const effectiveWidth = terminalWidth ?? columns;
+    const isNarrow = effectiveWidth < 70;
+
     const [scrollOffset, setScrollOffset] = useState(0);
+    const [contentHeight, setContentHeight] = useState(0);
+    const [viewportHeight, setViewportHeight] = useState(0);
+
+    useEffect(() => {
+        scrollRef.current?.remeasure();
+    }, [effectiveWidth, terminalHeight, tasks.length, scrollRef]);
 
     const viewHeight = Math.max(10, Math.floor(terminalHeight * 0.4));
     const VISIBLE_LINES = viewHeight - 4;
-    const totalLines = tasks ? tasks.length : 0;
     const canScrollUp = scrollOffset > 0;
-    const canScrollDown = totalLines - scrollOffset > VISIBLE_LINES;
+    const canScrollDown = contentHeight - scrollOffset > viewportHeight;
 
     const running = tasks.filter(t => t.status === 'running').length;
     const total = tasks.length;
 
     return (
-        <Box flexDirection="column" paddingX={1} borderStyle="single" borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
-            <Box flexDirection="row" justifyContent="space-between">
-                <Box flexDirection="row" gap={2}>
-                    <Text bold color="cyan">Shell Tasks ({running} running / {total} total)</Text>
+        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
+            <Box flexDirection="row" justifyContent="space-between" width="100%">
+                <Box flexDirection="row" gap={2} flexShrink={1}>
+                    <Text bold color="cyan" wrap="truncate-end">
+                        {isNarrow ? `Shell (${running}/${total})` : `Shell Tasks (${running} running / ${total} total)`}
+                    </Text>
                 </Box>
-                <Box>
+                <Box flexShrink={0} marginLeft={1}>
                     {canScrollUp && <Text color="yellow">↑ </Text>}
                     {canScrollDown && <Text color="yellow">↓ </Text>}
-                    <Text color="gray"> (Esc to exit, arrows to scroll)</Text>
+                    <Text color="gray">
+                        {isNarrow ? "(Esc)" : "(Esc to exit, ↑↓ scroll)"}
+                    </Text>
                 </Box>
             </Box>
-            <Box flexDirection="column" overflow="hidden" height={VISIBLE_LINES}>
-                <ScrollView ref={scrollRef} onScroll={setScrollOffset}>
+            <Box flexDirection="column" overflow="hidden" height={VISIBLE_LINES} width="100%">
+                <ScrollView
+                    ref={scrollRef}
+                    onScroll={setScrollOffset}
+                    onContentHeightChange={setContentHeight}
+                    onViewportSizeChange={(s) => setViewportHeight(s.height)}
+                >
                     {tasks.length > 0 ? (
-                        <Box flexDirection="column" marginTop={1}>
+                        <Box flexDirection="column" marginTop={1} width="100%">
                             {tasks.map(task => (
-                                <ShellTaskRow key={task.id} task={task} />
+                                <ShellTaskRow key={task.id} task={task} terminalWidth={effectiveWidth} />
                             ))}
                         </Box>
                     ) : (

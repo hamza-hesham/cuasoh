@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
+import TextInput from './TextInput.js';
 import { AddProviderWizard } from './AddProviderWizard.js';
 import { ModelSelector } from './ModelSelector.js';
 import { useProviderManager, type ManagedProvider } from '../hooks/useProviderManager.js';
@@ -179,7 +180,7 @@ export function ProviderManager({
         if (input === 'e' && selectedProvider) {
             setEditingProvider(selectedProvider.name);
         }
-    });
+    }, { isActive: !editingProvider && !showAddProvider && !activation });
 
     const startActivation = async (provider: ManagedProvider) => {
         setActivationLoading(provider.name);
@@ -447,71 +448,78 @@ interface ProviderConfigViewProps {
     terminalWidth: number;
 }
 
-function ProviderConfigView({ provider, onDone, onClose, terminalHeight, terminalWidth }: ProviderConfigViewProps) {
+export function ProviderConfigView({ provider, onDone, onClose, terminalHeight }: ProviderConfigViewProps) {
     const [apiKey, setApiKey] = useState(provider.config.apiKey || '');
     const [baseUrl, setBaseUrl] = useState(provider.config.baseUrl || '');
     const [customModels, setCustomModels] = useState(provider.config.customModels || '');
     const [field, setField] = useState(0); // 0=apiKey, 1=baseUrl, 2=customModels
-    const fields = ['apiKey', 'baseUrl', 'customModels'];
+    const fields = ['apiKey', 'baseUrl', 'customModels'] as const;
     const labels = ['API Key', 'Base URL', 'Custom Models (comma-separated)'];
     const [saving, setSaving] = useState(false);
     const [saveError, setSaveError] = useState<string | null>(null);
 
     const values = [apiKey, baseUrl, customModels];
     const setters = [setApiKey, setBaseUrl, setCustomModels];
+    const placeholders = [
+        provider.builtInConfig?.apiKey ? 'Using env var (type to override)' : '[empty]',
+        provider.builtInConfig?.baseUrl || '[empty]',
+        provider.builtInConfig?.customModels || '[empty]',
+    ];
 
-    useInput((input, key) => {
+    const handleSave = (submittedField?: number, submittedValue?: string) => {
+        if (saving) return;
+        const nextApiKey = submittedField === 0 && submittedValue !== undefined ? submittedValue : apiKey;
+        const nextBaseUrl = submittedField === 1 && submittedValue !== undefined ? submittedValue : baseUrl;
+        const nextCustomModels = submittedField === 2 && submittedValue !== undefined ? submittedValue : customModels;
+        const cfg: { apiKey?: string; baseUrl?: string; customModels?: string } = {
+            apiKey: nextApiKey.trim(),
+            baseUrl: nextBaseUrl.trim(),
+            customModels: nextCustomModels.trim(),
+        };
+        setSaving(true);
+        setSaveError(null);
+        onDone(cfg).catch(err => {
+            setSaving(false);
+            setSaveError(err.message || String(err));
+        });
+    };
+
+    useInput((_input, key) => {
         if (saving) return;
         if (key.escape) { onClose(); return; }
-        if (key.tab) {
-            if (key.shift) {
-                setField((field + 2) % 3);
-            } else {
-                setField((field + 1) % 3);
-            }
+        if ((key.tab && key.shift) || key.upArrow) {
+            setField((prev) => (prev + 2) % 3);
             return;
         }
-        if (key.return) {
-            const cfg: { apiKey?: string; baseUrl?: string; customModels?: string } = {};
-            if (apiKey) cfg.apiKey = apiKey;
-            if (baseUrl) cfg.baseUrl = baseUrl;
-            if (customModels) cfg.customModels = customModels;
-            setSaving(true);
-            setSaveError(null);
-            onDone(cfg).catch(err => setSaveError(err.message));
+        if (key.tab || key.downArrow) {
+            setField((prev) => (prev + 1) % 3);
             return;
-        }
-        const setter = setters[field]!;
-        if (key.backspace || key.delete || (key.ctrl && input === 'h')) {
-            setter(v => v.slice(0, -1));
-            return;
-        }
-        if (input && input.length === 1 && !key.ctrl && !key.meta) {
-            setter(v => v + input);
         }
     });
 
-    const boxWidth = terminalWidth - 6;
-
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="yellow" width={boxWidth} height={terminalHeight - 4} paddingX={2} paddingY={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="yellow" width="100%" height={Math.max(10, terminalHeight - 4)} paddingX={1} paddingY={1}>
             <Text bold color="yellow">Edit: {provider.displayName} ({provider.name})</Text>
-            <Text color={saveError ? 'red' : 'gray'}>
-                {saveError || (saving ? 'Saving...' : 'Tab/Shift+Tab to switch fields • Enter to save • Esc to cancel • Backspace to delete')}
+            <Text color={saveError ? 'red' : 'gray'} wrap="truncate-end">
+                {saveError || (saving ? 'Saving...' : 'Tab/↑↓ switch fields · Enter save · Esc cancel')}
             </Text>
             {fields.map((f, i) => (
-                <Box key={f} flexDirection="column">
-                    <Text color={i === field ? 'green' : 'gray'}>
-                        {labels[i]}:
+                <Box key={f} flexDirection="column" marginTop={i === 0 ? 1 : 0}>
+                    <Text color={i === field ? 'green' : 'gray'} bold={i === field}>
+                        {i === field ? '> ' : '  '}{labels[i]}:
                     </Text>
-                    <Box>
-                        <Text color={i === field ? 'green' : 'gray'}>
-                            {'  '}
-                        </Text>
-                        <Text>
-                            {values[i] || <Text color="gray">[empty]</Text>}
-                            {i === field && !saving && <Text color="green">█</Text>}
-                        </Text>
+                    <Box paddingLeft={2} flexDirection="row">
+                        <TextInput
+                            value={values[i]!}
+                            onChange={(next) => {
+                                setters[i]!(next);
+                                setSaveError(null);
+                            }}
+                            onSubmit={(val) => handleSave(i, val)}
+                            placeholder={placeholders[i]!}
+                            focus={i === field && !saving}
+                            showCursor={i === field && !saving}
+                        />
                     </Box>
                 </Box>
             ))}

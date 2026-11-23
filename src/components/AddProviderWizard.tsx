@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { TextInput } from '@inkjs/ui';
+import TextInput from './TextInput.js';
 import { listProviders } from '../providers/registry.js';
 import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
@@ -384,6 +384,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                     <Box marginY={1}>
                         <Text color="green" bold>{'> '}</Text>
                         <TextInput
+                            key="name"
                             placeholder="lmstudio"
                             onChange={(value) => { setNameInput(value); setError(''); }}
                             onSubmit={handleNameSubmit}
@@ -400,6 +401,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                     <Box marginY={1}>
                         <Text color="green" bold>{'> '}</Text>
                         <TextInput
+                            key="baseUrl"
                             placeholder={resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}
                             onChange={(value) => { setBaseUrlInput(value); setError(''); }}
                             onSubmit={handleBaseUrlSubmit}
@@ -424,6 +426,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                         <Box marginY={1}>
                             <Text color="green" bold>{'> '}</Text>
                             <TextInput
+                                key="apiKey"
                                 placeholder={detected?.envKeyValue ? `[Use ${detected.envKeyName}]` : "sk-... (optional)"}
                                 onChange={(value) => { setApiKeyInput(value); setError(''); }}
                                 onSubmit={handleApiKeySubmit}
@@ -448,6 +451,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                     <Box marginY={1}>
                         <Text color="green" bold>{'> '}</Text>
                         <TextInput
+                            key="customModels"
                             placeholder="model-a, model-b"
                             onChange={(value) => { setCustomModelsInput(value); setError(''); }}
                             onSubmit={handleCustomModelsSubmit}
