@@ -37,7 +37,7 @@ export async function cleanupSpillFiles(sessionId: string, maxAgeMs = 7 * 24 * 6
             const filePath = path.join(dir, entry);
             try {
                 const stat = await fs.stat(filePath);
-                if (now - stat.mtimeMs >= maxAgeMs) {
+                if (now - stat.mtimeMs >= maxAgeMs || (maxAgeMs === 0 && now >= Math.floor(stat.mtimeMs))) {
                     await fs.unlink(filePath);
                 }
             } catch { /* ignore individual file errors */ }
