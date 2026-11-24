@@ -1,5 +1,22 @@
 import type { AgentMode } from "../agents/modes.js";
 
+export type ImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+
+export interface ImageAttachment {
+    /** Standard IANA media type supported across vision providers. */
+    mediaType: ImageMediaType;
+    /** Base64-encoded image bytes (without data URI prefix). */
+    data: string;
+    /** Original file path, if read from disk. */
+    filePath?: string | undefined;
+    /** Raw file size in bytes. */
+    byteLength?: number | undefined;
+    /** Image width in pixels, when detectable from headers. */
+    width?: number | undefined;
+    /** Image height in pixels, when detectable from headers. */
+    height?: number | undefined;
+}
+
 export interface ToolCall {
     id?: string;
     type?: string;
@@ -9,6 +26,8 @@ export interface ToolCall {
 export interface ChatMessage {
     role: "system" | "user" | "assistant" | "tool" | "command";
     content: string;
+    /** Optional image attachments (e.g. returned by read_file on an image). */
+    images?: ImageAttachment[] | undefined;
     tool_calls?: ToolCall[];
     tool_call_id?: string;
     thinking?: string
@@ -39,6 +58,11 @@ export interface ChatMessage {
             classifierCategory?: string | undefined;
             filesModified?: string[] | undefined;
             filesRead?: string[] | undefined;
+            bytesRead?: number | undefined;
+            isImage?: boolean | undefined;
+            imageMediaType?: ImageMediaType | undefined;
+            imageWidth?: number | undefined;
+            imageHeight?: number | undefined;
             exitCode?: number | undefined;
             truncated?: boolean | undefined;
             originalLength?: number | undefined;

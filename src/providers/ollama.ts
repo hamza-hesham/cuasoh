@@ -1,6 +1,6 @@
 import { Ollama } from "ollama";
 import type { Config as OllamaConfig } from "ollama";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat, ListModelsOptions } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ImageAttachment, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat, ListModelsOptions } from "./types.js";
 import { filterModelsByPurpose, inferModelType } from "../helpers/modelTypes.js";
 import { getRegistryProviderModelType } from "../helpers/providerRegistry.js";
 
@@ -14,6 +14,95 @@ function mapTools(tools?: ToolDefinition[]) {
             parameters: t.function.parameters,
         },
     }));
+}
+
+function buildPendingImagesPrefix(images: ImageAttachment[]): string {
+    const labels = images
+        .filter((img) => img.filePath)
+        .map((img) => `[Image: ${img.filePath}]`)
+        .join("\n");
+    return labels
+        ? `Attached image(s) from the preceding tool result:\n${labels}`
+        : "Attached image(s) from the preceding tool result:";
+}
+
+export function mapMessages(messages: ChatMessage[]) {
+    let pendingToolImages: ImageAttachment[] = [];
+    const result: Array<{
+        role: string;
+        content: string;
+        tool_calls?: ChatMessage["tool_calls"];
+        tool_name?: string;
+        images?: string[];
+    }> = [];
+
+    const flushPendingToolImagesAsUser = () => {
+        if (pendingToolImages.length === 0) return;
+        result.push({
+            role: "user",
+            content: buildPendingImagesPrefix(pendingToolImages),
+            images: pendingToolImages.map((img) => img.data),
+        });
+        pendingToolImages = [];
+    };
+
+    for (const m of messages.filter((m) => m.role !== "command")) {
+        if (m.role === "tool") {
+            result.push({
+                role: "tool",
+                content: m.content,
+                ...(m.metadata?.tool?.name ? { tool_name: m.metadata.tool.name } : {}),
+            });
+            if (m.images && m.images.length > 0) {
+                pendingToolImages.push(...m.images);
+            }
+            continue;
+        }
+
+        if (m.role === "user") {
+            const hasPending = pendingToolImages.length > 0;
+            const hasOwnImages = !!(m.images && m.images.length > 0);
+            if (hasPending || hasOwnImages) {
+                let content = m.content;
+                const images: string[] = [];
+
+                if (hasPending) {
+                    const prefix = buildPendingImagesPrefix(pendingToolImages);
+                    content = m.content ? `${prefix}\n\n${m.content}` : prefix;
+                    images.push(...pendingToolImages.map((img) => img.data));
+                    pendingToolImages = [];
+                }
+
+                if (hasOwnImages) {
+                    images.push(...m.images!.map((img) => img.data));
+                }
+
+                result.push({
+                    role: "user",
+                    content,
+                    images,
+                });
+            } else {
+                result.push({
+                    role: "user",
+                    content: m.content,
+                });
+            }
+            continue;
+        }
+
+        flushPendingToolImagesAsUser();
+
+        result.push({
+            role: m.role,
+            content: m.content,
+            ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
+        });
+    }
+
+    flushPendingToolImagesAsUser();
+
+    return result;
 }
 
 function createOllamaConfig(config?: ProviderConnectionConfig, signal?: AbortSignal): Partial<OllamaConfig> {
@@ -114,7 +203,7 @@ export class OllamaProvider implements AIProvider {
 
         const chatOptions: any = {
             model: options.model,
-            messages: options.messages.filter(m => m.role !== "command").map(m => ({ role: m.role, content: m.content, tool_calls: m.tool_calls })),
+            messages: mapMessages(options.messages),
             stream: true,
             // thinking: true,
             options: {

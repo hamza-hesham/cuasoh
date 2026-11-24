@@ -280,7 +280,8 @@ export function resolveSessionPaths(sessionPath: string): {
  */
 export function getMessageSignature(msg?: ChatMessage): string {
     if (!msg) return "";
-    return `${msg.role}:${msg.content?.length || 0}:${msg.metadata?.time || ""}`;
+    const imageCount = msg.images?.length || 0;
+    return `${msg.role}:${msg.content?.length || 0}:${msg.metadata?.time || ""}${imageCount > 0 ? `:img=${imageCount}` : ""}`;
 }
 
 /**
