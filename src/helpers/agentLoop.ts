@@ -319,6 +319,7 @@ export async function* runAgentLoop({
                     const toolMessage: ChatMessage = {
                         role: 'tool',
                         content: result.content,
+                        ...(result.images && result.images.length > 0 ? { images: result.images } : {}),
                         ...(toolCall.id ? { tool_call_id: toolCall.id } : {}),
                         metadata: {
                             time: new Date().toISOString(),

@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import * as path from "path";
 import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 const GEMINI_MODELS: ModelInfo[] = [
@@ -8,14 +9,50 @@ const GEMINI_MODELS: ModelInfo[] = [
     { name: "gemini-2.0-flash-lite", displayName: "Gemini 2.0 Flash Lite" },
 ];
 
-function mapMessages(messages: ChatMessage[]): any[] {
+function makeUniqueDisplayName(filePath: string, seen: Set<string>): string {
+    const base = path.basename(filePath);
+    if (!seen.has(base)) {
+        seen.add(base);
+        return base;
+    }
+    const ext = path.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    let counter = 2;
+    let candidate = `${stem}_${counter}${ext}`;
+    while (seen.has(candidate)) {
+        counter++;
+        candidate = `${stem}_${counter}${ext}`;
+    }
+    seen.add(candidate);
+    return candidate;
+}
+
+export function mapMessages(messages: ChatMessage[]): any[] {
     const result: any[] = [];
+    const seenDisplayNames = new Set<string>();
     for (const m of messages.filter(m => m.role !== "command")) {
+        if (m.role !== "tool") {
+            seenDisplayNames.clear();
+        }
         let mapped: any;
         if (m.role === "system") {
             mapped = { role: "system", parts: [{ text: m.content }] };
         } else if (m.role === "user") {
-            mapped = { role: "user", parts: [{ text: m.content }] };
+            const parts: any[] = [];
+            if (m.content || !m.images?.length) {
+                parts.push({ text: m.content });
+            }
+            if (m.images && m.images.length > 0) {
+                for (const img of m.images) {
+                    parts.push({
+                        inlineData: {
+                            mimeType: img.mediaType,
+                            data: img.data,
+                        },
+                    });
+                }
+            }
+            mapped = { role: "user", parts };
         } else if (m.role === "assistant") {
             const parts: any[] = [];
             if (m.content) {
@@ -33,29 +70,47 @@ function mapMessages(messages: ChatMessage[]): any[] {
             }
             mapped = { role: "model", parts };
         } else if (m.role === "tool") {
-            let functionName = "tool_result";
+            let functionName = m.metadata?.tool?.name || "tool_result";
             let functionResponse: any;
             try {
                 const parsed = JSON.parse(m.content);
-                functionName = parsed.name || "tool_result";
-                functionResponse = parsed.response !== undefined ? parsed.response : m.content;
+                if (parsed && typeof parsed === "object") {
+                    functionName = parsed.name || functionName;
+                    functionResponse = parsed.response !== undefined ? parsed.response : m.content;
+                } else {
+                    functionResponse = m.content;
+                }
             } catch {
                 functionResponse = m.content;
+            }
+            const fnResponse: any = {
+                name: functionName,
+                response: { name: functionName, content: functionResponse },
+            };
+            if (m.images && m.images.length > 0) {
+                fnResponse.parts = m.images.map((img) => ({
+                    inlineData: {
+                        mimeType: img.mediaType,
+                        data: img.data,
+                        ...(img.filePath ? { displayName: makeUniqueDisplayName(img.filePath, seenDisplayNames) } : {}),
+                    },
+                }));
             }
             mapped = {
                 role: "function",
                 parts: [{
-                    functionResponse: {
-                        name: functionName,
-                        response: { name: functionName, content: functionResponse },
-                    },
+                    functionResponse: fnResponse,
                 }],
             };
         } else {
             mapped = { role: m.role, parts: [{ text: m.content }] };
         }
 
-        if (mapped.role === "user" && result.length > 0 && result[result.length - 1].role === "user") {
+        if (
+            (mapped.role === "user" || mapped.role === "function") &&
+            result.length > 0 &&
+            result[result.length - 1].role === mapped.role
+        ) {
             result[result.length - 1].parts.push(...mapped.parts);
         } else {
             result.push(mapped);

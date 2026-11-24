@@ -78,6 +78,16 @@ export function formatMessagesForCompaction(messages: ChatMessage[]): string {
         .map((m) => {
             let rolePrefix = m.role.toUpperCase();
             let content = m.role === 'tool' ? truncateForSummary(m.content || '') : (m.content || '');
+            if (m.images && m.images.length > 0) {
+                const imagesText = m.images
+                    .map((img) => {
+                        const label = img.filePath || img.mediaType;
+                        const dims = img.width && img.height ? ` (${img.width}x${img.height})` : '';
+                        return `[Image: ${label}${dims}]`;
+                    })
+                    .join(' ');
+                content = content ? `${content}\n${imagesText}` : imagesText;
+            }
             if (m.tool_calls && m.tool_calls.length > 0) {
                 const callsText = m.tool_calls
                     .map((tc) => {

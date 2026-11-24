@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ToolCall, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ImageAttachment, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ToolCall, ResponseFormat } from "./types.js";
 import {
     DEFAULT_OPENAI_BASE_URL,
     type ReasoningEffortLevel,
@@ -36,17 +36,77 @@ function safelyParseJSON(json: string) {
     }
 }
 
-function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
-    let pendingToolCallIds: string[] = [];
-    let fallbackIdCounter = 0;
+function buildImageContentParts(images: ImageAttachment[]): OpenAI.Chat.Completions.ChatCompletionContentPart[] {
+    const parts: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
+    for (const img of images) {
+        if (img.filePath) {
+            parts.push({ type: "text", text: `[Image: ${img.filePath}]` });
+        }
+        parts.push({
+            type: "image_url",
+            image_url: {
+                url: `data:${img.mediaType};base64,${img.data}`,
+            },
+        });
+    }
+    return parts;
+}
 
-    return messages.filter(m => m.role !== "command").map((m) => {
+export function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+    const pendingToolCallIds: string[] = [];
+    let fallbackIdCounter = 0;
+    let pendingToolImages: ImageAttachment[] = [];
+    const result: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [];
+
+    const flushPendingToolImagesAsUser = () => {
+        if (pendingToolImages.length === 0) return;
+        result.push({
+            role: "user" as const,
+            content: [
+                { type: "text" as const, text: "Attached image(s) from the preceding tool result:" },
+                ...buildImageContentParts(pendingToolImages),
+            ],
+        });
+        pendingToolImages = [];
+    };
+
+    for (const m of messages.filter(m => m.role !== "command")) {
         if (m.role === "tool") {
             const toolCallId = m.tool_call_id || pendingToolCallIds.shift() || "1";
-            return { role: "tool" as const, tool_call_id: toolCallId, content: m.content };
+            result.push({ role: "tool" as const, tool_call_id: toolCallId, content: m.content });
+            if (m.images && m.images.length > 0) {
+                pendingToolImages.push(...m.images);
+            }
+            continue;
         }
+
+        if (m.role === "user") {
+            const hasPending = pendingToolImages.length > 0;
+            const hasOwnImages = !!(m.images && m.images.length > 0);
+            if (hasPending || hasOwnImages) {
+                const parts: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
+                if (hasPending) {
+                    parts.push({ type: "text" as const, text: "Attached image(s) from the preceding tool result:" });
+                    parts.push(...buildImageContentParts(pendingToolImages));
+                    pendingToolImages = [];
+                }
+                if (m.content) {
+                    parts.push({ type: "text" as const, text: m.content });
+                }
+                if (hasOwnImages) {
+                    parts.push(...buildImageContentParts(m.images!));
+                }
+                result.push({ role: "user" as const, content: parts });
+            } else {
+                result.push({ role: "user" as const, content: m.content });
+            }
+            continue;
+        }
+
+        flushPendingToolImagesAsUser();
+
         if (m.role === "assistant" && m.tool_calls) {
-            return {
+            result.push({
                 role: "assistant" as const,
                 content: m.content || null,
                 tool_calls: m.tool_calls.map((tc) => {
@@ -61,10 +121,16 @@ function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompl
                         },
                     };
                 }),
-            };
+            });
+            continue;
         }
-        return { role: m.role as any, content: m.content };
-    });
+
+        result.push({ role: m.role as any, content: m.content });
+    }
+
+    flushPendingToolImagesAsUser();
+
+    return result;
 }
 
 export class ToolCallAccumulator {

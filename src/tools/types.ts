@@ -1,9 +1,11 @@
 import type { ToolPreview } from "./utils/getToolPreview.js";
-import type { ChatMessage } from "../providers/types.js";
+import type { ChatMessage, ImageAttachment, ImageMediaType } from "../providers/types.js";
 import type {
     ShellApprovalChoice,
     ShellApprovalRule,
 } from "./guards/shell-classifier/types.js";
+
+export type { ImageAttachment, ImageMediaType };
 
 
 export interface ToolDefinition {
@@ -114,6 +116,10 @@ export interface ToolResultMetadata {
     filesModified?: string[] | undefined;
     bytesWritten?: number | undefined;
     bytesRead?: number | undefined;
+    isImage?: boolean | undefined;
+    imageMediaType?: ImageMediaType | undefined;
+    imageWidth?: number | undefined;
+    imageHeight?: number | undefined;
 
     // ── Shell tool metadata ──
     exitCode?: number | undefined;
@@ -137,6 +143,9 @@ export interface ToolResultMetadata {
 export interface ToolResult {
     /** The text content the LLM sees */
     content: string;
+
+    /** Optional image attachments returned by multimodal tools (e.g. read_file on an image) */
+    images?: ImageAttachment[] | undefined;
 
     /** Did the tool succeed or fail? */
     status: "success" | "error" | "denied";

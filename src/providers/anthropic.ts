@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { AIProvider, ChatMessage, ChatChunk, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
+import type { AIProvider, ChatMessage, ChatChunk, ImageAttachment, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat } from "./types.js";
 
 const ANTHROPIC_MODELS: ModelInfo[] = [
     { name: "claude-sonnet-4-20250514", displayName: "Claude Sonnet 4" },
@@ -8,14 +8,36 @@ const ANTHROPIC_MODELS: ModelInfo[] = [
     { name: "claude-3-5-haiku-latest", displayName: "Claude 3.5 Haiku" },
 ];
 
-function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
+function buildImageBlocks(images: ImageAttachment[]): Anthropic.ImageBlockParam[] {
+    return images.map((img) => ({
+        type: "image" as const,
+        source: {
+            type: "base64" as const,
+            media_type: img.mediaType,
+            data: img.data,
+        },
+    }));
+}
+
+export function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
     const filtered = messages.filter((m) => m.role !== "system" && m.role !== "command");
     const result: Anthropic.MessageParam[] = [];
+    const pendingToolCallIds: string[] = [];
+    let fallbackIdCounter = 0;
 
     for (const m of filtered) {
         let param: Anthropic.MessageParam;
         if (m.role === "user") {
-            param = { role: "user", content: m.content };
+            if (m.images && m.images.length > 0) {
+                const content: Anthropic.ContentBlockParam[] = [];
+                if (m.content) {
+                    content.push({ type: "text", text: m.content });
+                }
+                content.push(...buildImageBlocks(m.images));
+                param = { role: "user", content };
+            } else {
+                param = { role: "user", content: m.content };
+            }
         } else if (m.role === "assistant") {
             if (m.tool_calls && m.tool_calls.length > 0) {
                 const content: Anthropic.ContentBlockParam[] = [];
@@ -23,9 +45,11 @@ function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
                     content.push({ type: "text", text: m.content });
                 }
                 for (const tc of m.tool_calls) {
+                    const id = tc.id || `call_${tc.function.name}_${fallbackIdCounter++}`;
+                    pendingToolCallIds.push(id);
                     content.push({
                         type: "tool_use",
-                        id: `call_${tc.function.name}`,
+                        id,
                         name: tc.function.name,
                         input: tc.function.arguments,
                     });
@@ -35,22 +59,38 @@ function mapMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
                 param = { role: "assistant", content: m.content };
             }
         } else if (m.role === "tool") {
-            let toolName = "tool_result";
-            let toolContent = m.content;
+            let toolName = m.metadata?.tool?.name || "tool_result";
+            let toolContent: string = m.content;
             try {
                 const parsed = JSON.parse(m.content);
-                toolName = parsed.name || "tool_result";
-                toolContent = parsed.response !== undefined ? parsed.response : m.content;
+                if (parsed && typeof parsed === "object") {
+                    toolName = parsed.name || toolName;
+                    if (parsed.response !== undefined) {
+                        toolContent = typeof parsed.response === "string"
+                            ? parsed.response
+                            : JSON.stringify(parsed.response);
+                    }
+                }
             } catch {
                 // use as-is
+            }
+            const toolUseId = m.tool_call_id || pendingToolCallIds.shift() || `call_${toolName}`;
+            let blockContent: string | Array<Anthropic.TextBlockParam | Anthropic.ImageBlockParam> = toolContent;
+            if (m.images && m.images.length > 0) {
+                const blocks: Array<Anthropic.TextBlockParam | Anthropic.ImageBlockParam> = [];
+                if (toolContent) {
+                    blocks.push({ type: "text", text: toolContent });
+                }
+                blocks.push(...buildImageBlocks(m.images));
+                blockContent = blocks;
             }
             param = {
                 role: "user",
                 content: [
                     {
                         type: "tool_result",
-                        tool_use_id: `call_${toolName}`,
-                        content: toolContent,
+                        tool_use_id: toolUseId,
+                        content: blockContent,
                     },
                 ],
             };
@@ -136,6 +176,7 @@ export class AnthropicProvider implements AIProvider {
             ? await client.messages.create(params, { signal: options.signal })
             : await client.messages.create(params)) as any;
 
+        let currentToolId = "";
         let currentToolName = "";
         let currentToolInput = "";
         let toolCallsAccumulated: any[] = [];
@@ -180,6 +221,7 @@ export class AnthropicProvider implements AIProvider {
 
             if (event.type === "content_block_start") {
                 if (event.content_block?.type === "tool_use") {
+                    currentToolId = event.content_block.id || "";
                     currentToolName = event.content_block.name;
                     currentToolInput = "";
                 }
@@ -194,11 +236,13 @@ export class AnthropicProvider implements AIProvider {
                         parsedArgs = {};
                     }
                     toolCallsAccumulated.push({
+                        ...(currentToolId ? { id: currentToolId } : {}),
                         function: {
                             name: currentToolName,
                             arguments: parsedArgs,
                         },
                     });
+                    currentToolId = "";
                     currentToolName = "";
                     currentToolInput = "";
                 }
