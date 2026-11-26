@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import OpenAI from "openai";
 import type { AIProvider, ChatMessage, ChatChunk, ImageAttachment, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ToolCall, ResponseFormat, ListModelsOptions } from "./types.js";
 import {
@@ -135,6 +136,10 @@ export function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.Ch
     return result;
 }
 
+function generateFallbackToolCallId(): string {
+    return `call_${randomUUID().replace(/-/g, "")}`;
+}
+
 export class ToolCallAccumulator {
     private toolCalls = new Map<number, { id: string; name: string; args: string }>();
     private emitted = false;
@@ -145,7 +150,7 @@ export class ToolCallAccumulator {
             let entry = this.toolCalls.get(tc.index);
             if (!entry) {
                 entry = {
-                    id: tc.id || `call_${tc.index}`,
+                    id: tc.id || generateFallbackToolCallId(),
                     name: tc.function?.name || "",
                     args: "",
                 };
@@ -169,8 +174,8 @@ export class ToolCallAccumulator {
         this.emitted = true;
         return Array.from(this.toolCalls.entries())
             .sort(([a], [b]) => a - b)
-            .map(([index, tc]) => ({
-                id: tc.id || `call_${index}`,
+            .map(([, tc]) => ({
+                id: tc.id || generateFallbackToolCallId(),
                 type: "function" as const,
                 function: {
                     name: tc.name,

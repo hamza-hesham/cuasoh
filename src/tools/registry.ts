@@ -205,19 +205,20 @@ export class ToolRegistry {
         }
 
         // 2. Run guard
-        let verdict: GuardVerdict = { action: "allow" };
-        if (spec.guard) {
-            verdict = await spec.guard(coercedArgs, ctx);
-        }
+        const verdict: GuardVerdict | undefined = spec.guard
+            ? await spec.guard(coercedArgs, ctx)
+            : undefined;
 
-        const guardMetadata = {
-            guardVerdict: verdict,
-            ...(verdict.tier ? { classifierTier: verdict.tier } : {}),
-            ...(verdict.category ? { classifierCategory: verdict.category } : {}),
-        };
+        const guardMetadata = verdict
+            ? {
+                  guardVerdict: verdict,
+                  ...(verdict.tier ? { classifierTier: verdict.tier } : {}),
+                  ...(verdict.category ? { classifierCategory: verdict.category } : {}),
+              }
+            : {};
 
         // 3. Handle guard verdict
-        if (verdict.action === "deny") {
+        if (verdict?.action === "deny") {
             return {
                 content: verdict.reason,
                 status: "denied",
@@ -228,7 +229,7 @@ export class ToolRegistry {
             };
         }
 
-        if (verdict.action === "confirm") {
+        if (verdict?.action === "confirm") {
             const session = sessionStore.getSnapshot();
             const isForced = verdict.forceConfirm === true;
             const resolvedSettings = getResolvedSettings(session?.settings);

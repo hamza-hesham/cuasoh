@@ -15,9 +15,6 @@ import { captureStartupEnv } from './helpers/startupEnv.js';
 import { setupTools } from './tools/setup.js';
 import { toolRegistry } from './tools/registry.js';
 
-// Register all built-in tools before anything runs
-setupTools();
-
 const CONFIG_FILE = getConfigFile();
 
 function isConfiguredSync(): boolean {
@@ -164,15 +161,59 @@ function CtrlCExitGuard() {
     return null;
 }
 
-const enterAltScreenCommand = '\x1b[?1049h';
-const leaveAltScreenCommand = '\x1b[?1049l';
-process.stdout.write(enterAltScreenCommand);
-process.on('exit', () => {
-    process.stdout.write(leaveAltScreenCommand);
-});
+function startTui() {
+    // Register all built-in tools before anything runs
+    setupTools();
 
-render(<><CtrlCExitGuard /><Root /></>, {
-    patchConsole: true,
-    kittyKeyboard: { mode: 'auto' },
-    exitOnCtrlC: false
-});
+    const enterAltScreenCommand = '\x1b[?1049h';
+    const leaveAltScreenCommand = '\x1b[?1049l';
+    process.stdout.write(enterAltScreenCommand);
+    process.on('exit', () => {
+        process.stdout.write(leaveAltScreenCommand);
+    });
+
+    render(<><CtrlCExitGuard /><Root /></>, {
+        patchConsole: true,
+        kittyKeyboard: { mode: 'auto' },
+        exitOnCtrlC: false
+    });
+}
+
+const cliArgs = process.argv.slice(2);
+
+function hasHeadlessFlag(args: string[]): boolean {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]!;
+        if (arg === '--') {
+            return false;
+        }
+        if (arg === '--session') {
+            i++;
+            continue;
+        }
+        if (
+            arg === '--headless' ||
+            arg === '--print' ||
+            arg === '-p' ||
+            arg === '--prompt' ||
+            arg.startsWith('--prompt=')
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+if (hasHeadlessFlag(cliArgs)) {
+    import('./headless/cli.js')
+        .then(({ runHeadlessCli }) => runHeadlessCli(cliArgs))
+        .then((code) => {
+            process.exitCode = code;
+        })
+        .catch((err) => {
+            console.error(err);
+            process.exitCode = 1;
+        });
+} else {
+    startTui();
+}
