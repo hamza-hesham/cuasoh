@@ -458,7 +458,10 @@ const sessionLogStates = new Map<string, SessionLogState>();
  * @param sessionPath - Path to the session directory or its metadata file.
  * @returns Fully hydrated `Session` object, or `null` if the session could not be loaded.
  */
-export async function loadSession(sessionPath: string): Promise<Session | null> {
+export async function loadSession(
+    sessionPath: string,
+    options?: { trackLive?: boolean }
+): Promise<Session | null> {
     try {
         const { dir, metaFile, messagesFile } = resolveSessionPaths(sessionPath);
 
@@ -554,7 +557,9 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
                 await writeAtomic(messagesFile, messagesContent).catch(() => {});
             }
 
-            trackLiveSession(session.id);
+            if (options?.trackLive !== false) {
+                trackLiveSession(session.id);
+            }
             return session;
         }
 
@@ -632,7 +637,9 @@ export async function loadSession(sessionPath: string): Promise<Session | null> 
             lastPersistedFlagsSignature: getFlagsSignature(session.flags),
         });
 
-        trackLiveSession(session.id);
+        if (options?.trackLive !== false) {
+            trackLiveSession(session.id);
+        }
         return session;
     } catch (error) {
         console.error("Error loading session:", error);
@@ -644,7 +651,9 @@ interface PendingSessionEntry {
     session: Session;
     timer: NodeJS.Timeout | null;
     inFlight: boolean;
+    inFlightPromise: Promise<void> | null;
     hasQueuedWrite: boolean;
+    cancelled: boolean;
 }
 
 const pendingSessions = new Map<string, PendingSessionEntry>();
@@ -657,12 +666,28 @@ const pendingSessions = new Map<string, PendingSessionEntry>();
  */
 const liveSessionIds = new Set<string>();
 
+/**
+ * Ids of ephemeral sessions (e.g. headless runs with `persistSession: false`)
+ * whose files are written during execution and deleted on dispose or process exit.
+ */
+const ephemeralSessionIds = new Set<string>();
+
 /** Cleanup runs at most once per process — both `beforeExit` and `exit` fire. */
 let cleanupRan = false;
 
 /** Registers a session id as live, making it eligible for exit-time cleanup. */
 function trackLiveSession(sessionId: string): void {
     if (sessionId) liveSessionIds.add(sessionId);
+}
+
+/** Registers an ephemeral session id to be deleted on dispose or process exit. */
+export function trackEphemeralSession(sessionId: string): void {
+    if (sessionId) ephemeralSessionIds.add(sessionId);
+}
+
+/** Removes an ephemeral session id from exit-time deletion tracking. */
+export function untrackEphemeralSession(sessionId: string): void {
+    if (sessionId) ephemeralSessionIds.delete(sessionId);
 }
 
 /**
@@ -679,7 +704,7 @@ function trackLiveSession(sessionId: string): void {
  */
 async function flushSessionEntry(sessionFile: string): Promise<void> {
     const entry = pendingSessions.get(sessionFile);
-    if (!entry) return;
+    if (!entry || entry.cancelled) return;
 
     if (entry.timer) {
         clearTimeout(entry.timer);
@@ -688,74 +713,94 @@ async function flushSessionEntry(sessionFile: string): Promise<void> {
 
     if (entry.inFlight) {
         entry.hasQueuedWrite = true;
+        if (entry.inFlightPromise) {
+            await entry.inFlightPromise;
+        }
         return;
     }
 
     entry.inFlight = true;
-    try {
-        while (true) {
-            entry.hasQueuedWrite = false;
-            const currentSession = entry.session;
-            const { dir, metaFile, messagesFile } = resolveSessionPaths(sessionFile);
+    const runFlush = async () => {
+        let nextFlush: Promise<void> | null = null;
+        try {
+            while (true) {
+                if (entry.cancelled) break;
+                entry.hasQueuedWrite = false;
+                const currentSession = entry.session;
+                const { dir, metaFile, messagesFile } = resolveSessionPaths(sessionFile);
 
-            await fs.mkdir(dir, { recursive: true });
+                await fs.mkdir(dir, { recursive: true });
+                if (entry.cancelled) break;
 
-            // 1. Write metadata (session.json) - small ~1 KB atomic write
-            const metaData = serializeSessionMetadata(currentSession);
-            await writeAtomic(metaFile, metaData);
+                // 1. Write metadata (session.json) - small ~1 KB atomic write
+                const metaData = serializeSessionMetadata(currentSession);
+                await writeAtomic(metaFile, metaData);
+                if (entry.cancelled) break;
 
-            // 1b. Keep the sessions catalog in sync (one JSONL line, atomic).
-            await updateSessionIndexEntry(currentSession).catch(() => {});
+                // 1b. Keep the sessions catalog in sync (one JSONL line, atomic).
+                await updateSessionIndexEntry(currentSession).catch(() => {});
+                if (entry.cancelled) break;
 
-            // 2. Write messages (messages.jsonl)
-            let logState = sessionLogStates.get(dir);
-            if (!logState) {
-                logState = { persistedMessageCount: 0, persistedFlagCount: 0 };
-                sessionLogStates.set(dir, logState);
-            }
+                // 2. Write messages (messages.jsonl)
+                let logState = sessionLogStates.get(dir);
+                if (!logState) {
+                    logState = { persistedMessageCount: 0, persistedFlagCount: 0 };
+                    sessionLogStates.set(dir, logState);
+                }
 
-            const messages = currentSession.messages || [];
-            const flags = currentSession.flags || [];
+                const messages = currentSession.messages || [];
+                const flags = currentSession.flags || [];
 
-            let messagesFileExists = false;
-            try {
-                const s = await fs.stat(messagesFile);
-                messagesFileExists = s.size > 0;
-            } catch {
-                messagesFileExists = false;
-            }
+                let messagesFileExists = false;
+                try {
+                    const s = await fs.stat(messagesFile);
+                    messagesFileExists = s.size > 0;
+                } catch {
+                    messagesFileExists = false;
+                }
 
-            const lastSig = messages.length > 0 && logState.persistedMessageCount > 0
-                ? getMessageSignature(messages[logState.persistedMessageCount - 1])
-                : "";
+                const lastSig = messages.length > 0 && logState.persistedMessageCount > 0
+                    ? getMessageSignature(messages[logState.persistedMessageCount - 1])
+                    : "";
 
-            const prevFlagsSig = getFlagsSignature(flags.slice(0, logState.persistedFlagCount));
-            const priorFlagsUnchanged = logState.persistedFlagCount === 0 || prevFlagsSig === (logState.lastPersistedFlagsSignature ?? "");
+                const prevFlagsSig = getFlagsSignature(flags.slice(0, logState.persistedFlagCount));
+                const priorFlagsUnchanged = logState.persistedFlagCount === 0 || prevFlagsSig === (logState.lastPersistedFlagsSignature ?? "");
 
-            const newFlags = flags.slice(logState.persistedFlagCount);
-            const allNewFlagsAtEnd = newFlags.every(f => f.messageIndex >= logState.persistedMessageCount);
+                const newFlags = flags.slice(logState.persistedFlagCount);
+                const allNewFlagsAtEnd = newFlags.every(f => f.messageIndex >= logState.persistedMessageCount);
 
-            const canAppend = messagesFileExists &&
-                messages.length >= logState.persistedMessageCount &&
-                flags.length >= logState.persistedFlagCount &&
-                priorFlagsUnchanged &&
-                allNewFlagsAtEnd &&
-                (logState.persistedMessageCount === 0 || lastSig === logState.lastPersistedMessageSignature);
+                const canAppend = messagesFileExists &&
+                    messages.length >= logState.persistedMessageCount &&
+                    flags.length >= logState.persistedFlagCount &&
+                    priorFlagsUnchanged &&
+                    allNewFlagsAtEnd &&
+                    (logState.persistedMessageCount === 0 || lastSig === logState.lastPersistedMessageSignature);
 
-            if (canAppend) {
-                const newMessagesCount = messages.length - logState.persistedMessageCount;
-                const newFlagsCount = flags.length - logState.persistedFlagCount;
+                if (canAppend) {
+                    const newMessagesCount = messages.length - logState.persistedMessageCount;
+                    const newFlagsCount = flags.length - logState.persistedFlagCount;
 
-                if (newMessagesCount > 0 || newFlagsCount > 0) {
-                    // Keep a backup before appending if none exists yet
-                    try {
-                        await fs.copyFile(messagesFile, messagesFile + ".bak");
-                    } catch {}
+                    if (newMessagesCount > 0 || newFlagsCount > 0) {
+                        // Keep a backup before appending if none exists yet
+                        try {
+                            await fs.copyFile(messagesFile, messagesFile + ".bak");
+                        } catch {}
 
-                    const appendChunk = serializeMessagesAndFlags(messages, flags, logState.persistedMessageCount);
-                    if (appendChunk) {
-                        await fs.appendFile(messagesFile, appendChunk, "utf-8");
+                        const appendChunk = serializeMessagesAndFlags(messages, flags, logState.persistedMessageCount);
+                        if (appendChunk) {
+                            await fs.appendFile(messagesFile, appendChunk, "utf-8");
+                        }
+                        logState.persistedMessageCount = messages.length;
+                        logState.persistedFlagCount = flags.length;
+                        logState.lastPersistedMessageSignature = messages.length > 0
+                            ? getMessageSignature(messages[messages.length - 1])
+                            : "";
+                        logState.lastPersistedFlagsSignature = getFlagsSignature(flags);
                     }
+                } else {
+                    // Full atomic rewrite of messages.jsonl (initial write, /clear, /compact, or modified prefix)
+                    const fullChunk = serializeMessagesAndFlags(messages, flags, 0);
+                    await writeAtomic(messagesFile, fullChunk);
                     logState.persistedMessageCount = messages.length;
                     logState.persistedFlagCount = flags.length;
                     logState.lastPersistedMessageSignature = messages.length > 0
@@ -763,35 +808,34 @@ async function flushSessionEntry(sessionFile: string): Promise<void> {
                         : "";
                     logState.lastPersistedFlagsSignature = getFlagsSignature(flags);
                 }
-            } else {
-                // Full atomic rewrite of messages.jsonl (initial write, /clear, /compact, or modified prefix)
-                const fullChunk = serializeMessagesAndFlags(messages, flags, 0);
-                await writeAtomic(messagesFile, fullChunk);
-                logState.persistedMessageCount = messages.length;
-                logState.persistedFlagCount = flags.length;
-                logState.lastPersistedMessageSignature = messages.length > 0
-                    ? getMessageSignature(messages[messages.length - 1])
-                    : "";
-                logState.lastPersistedFlagsSignature = getFlagsSignature(flags);
-            }
 
-            if (!entry.hasQueuedWrite && entry.session === currentSession) {
-                break;
+                if (entry.cancelled || (!entry.hasQueuedWrite && entry.session === currentSession)) {
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error(`Failed to save session to ${sessionFile}:`, error);
+        } finally {
+            entry.inFlight = false;
+            if (!entry.cancelled && entry.hasQueuedWrite) {
+                entry.hasQueuedWrite = false;
+                nextFlush = flushSessionEntry(sessionFile).catch(err => {
+                    console.error("Error in queued session write:", err);
+                });
+            } else {
+                entry.inFlightPromise = null;
+                if (!entry.timer) {
+                    pendingSessions.delete(sessionFile);
+                }
             }
         }
-    } catch (error) {
-        console.error(`Failed to save session to ${sessionFile}:`, error);
-    } finally {
-        entry.inFlight = false;
-        if (entry.hasQueuedWrite) {
-            entry.hasQueuedWrite = false;
-            flushSessionEntry(sessionFile).catch(err => {
-                console.error("Error in queued session write:", err);
-            });
-        } else if (!entry.timer) {
-            pendingSessions.delete(sessionFile);
+        if (nextFlush) {
+            await nextFlush;
         }
-    }
+    };
+
+    entry.inFlightPromise = runFlush();
+    await entry.inFlightPromise;
 }
 
 /**
@@ -929,11 +973,14 @@ export async function saveSession(session: Session, sessionFile: string, options
             session,
             timer: null,
             inFlight: false,
+            inFlightPromise: null,
             hasQueuedWrite: false,
+            cancelled: false,
         };
         pendingSessions.set(sessionFile, entry);
     } else {
         entry.session = session;
+        entry.cancelled = false;
     }
 
     if (options?.immediate) {
@@ -967,6 +1014,9 @@ export function flushAllSessionsSync(): void {
         if (entry.timer) {
             clearTimeout(entry.timer);
             entry.timer = null;
+        }
+        if (entry.cancelled || ephemeralSessionIds.has(entry.session.id)) {
+            continue;
         }
         try {
             const { dir, metaFile, messagesFile } = resolveSessionPaths(sessionFile);
@@ -1062,15 +1112,94 @@ export function cleanupEmptySessionsSync(): void {
     liveSessionIds.clear();
 }
 
+/**
+ * Synchronously deletes any tracked ephemeral sessions (e.g. headless runs with
+ * `persistSession: false`) on process exit when `dispose()` was not reached.
+ */
+export function cleanupEphemeralSessionsSync(): void {
+    for (const id of [...ephemeralSessionIds]) {
+        try {
+            const dir = getSessionDir(id);
+            if (fsSync.existsSync(dir)) {
+                deleteSessionDirSync(dir);
+            } else {
+                removeSessionIndexEntrySync(id);
+            }
+        } catch (error) {
+            console.error(`Failed to clean up ephemeral session ${id}:`, error);
+        } finally {
+            ephemeralSessionIds.delete(id);
+            liveSessionIds.delete(id);
+        }
+    }
+}
+
 if (typeof process !== "undefined" && process.on) {
     process.on("beforeExit", () => {
         flushAllSessionsSync();
         cleanupEmptySessionsSync();
+        cleanupEphemeralSessionsSync();
     });
     process.on("exit", () => {
         flushAllSessionsSync();
         cleanupEmptySessionsSync();
+        cleanupEphemeralSessionsSync();
     });
+}
+
+/**
+ * Deletes an entire session directory, cancels any pending/in-flight writes for it,
+ * and removes its entry from the sessions catalog.
+ */
+export async function deleteSessionDir(sessionPath: string): Promise<void> {
+    const { dir, metaFile } = resolveSessionPaths(sessionPath);
+
+    const candidateKeys = Array.from(new Set([metaFile, sessionPath, dir]));
+    const inFlightPromises: Promise<void>[] = [];
+    for (const key of candidateKeys) {
+        const entry = pendingSessions.get(key);
+        if (!entry) continue;
+        entry.cancelled = true;
+        entry.hasQueuedWrite = false;
+        if (entry.timer) {
+            clearTimeout(entry.timer);
+            entry.timer = null;
+        }
+        if (entry.inFlightPromise) {
+            inFlightPromises.push(entry.inFlightPromise);
+        }
+        pendingSessions.delete(key);
+    }
+    if (inFlightPromises.length > 0) {
+        await Promise.allSettled(inFlightPromises);
+    }
+
+    sessionLogStates.delete(dir);
+
+    let sessionId: string | undefined;
+    try {
+        const raw = await fs.readFile(metaFile, "utf-8");
+        sessionId = JSON.parse(raw)?.id || undefined;
+    } catch {
+        // Fall back to the directory name below.
+    }
+
+    const dirId = path.basename(dir);
+    if (sessionId) {
+        liveSessionIds.delete(sessionId);
+        ephemeralSessionIds.delete(sessionId);
+    }
+    if (dirId) {
+        liveSessionIds.delete(dirId);
+        ephemeralSessionIds.delete(dirId);
+    }
+
+    await fs.rm(dir, { recursive: true, force: true });
+
+    const id = sessionId || dirId;
+    if (id) {
+        await removeSessionIndexEntry(id).catch(() => {});
+    }
 }
 
 /**

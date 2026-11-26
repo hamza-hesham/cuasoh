@@ -1,5 +1,11 @@
 import type { ToolPreview } from "./utils/getToolPreview.js";
-import type { ChatMessage, ImageAttachment, ImageMediaType } from "../providers/types.js";
+import type {
+    AIProvider,
+    ChatMessage,
+    ImageAttachment,
+    ImageMediaType,
+    ProviderConnectionConfig,
+} from "../providers/types.js";
 import type {
     ShellApprovalChoice,
     ShellApprovalRule,
@@ -35,6 +41,14 @@ export interface OutputPolicy {
 }
 
 
+export interface ToolRuntimeOverrides {
+    provider?: AIProvider | undefined;
+    providerConfig?: ProviderConnectionConfig | undefined;
+    model?: string | undefined;
+    requestToolConfirmation?: ConfirmationCallback | undefined;
+}
+
+
 export interface ToolContext {
     agentId?: string | undefined;
     agentRole?: string | undefined;
@@ -43,6 +57,8 @@ export interface ToolContext {
     sessionId?: string | undefined;
     /** Conversation history for the calling agent (main or subagent). */
     messages?: ChatMessage[] | undefined;
+    /** Runtime overrides passed by non-TUI runners (e.g. HeadlessRunner). */
+    runtimeOverrides?: ToolRuntimeOverrides | undefined;
 }
 
 

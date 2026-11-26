@@ -13,8 +13,8 @@ export type AgentEvent =
     | { type: 'loading' }
     | { type: 'thinking' }
     | { type: 'generating' }
-    | { type: 'tool_start', toolName: string }
-    | { type: 'tool_complete', toolName: string, result: ToolResult }
+    | { type: 'tool_start', toolName: string, toolCallId?: string | undefined, args?: Record<string, any> | undefined }
+    | { type: 'tool_complete', toolName: string, toolCallId?: string | undefined, args?: Record<string, any> | undefined, result: ToolResult }
     | { type: 'usage', usage: any }
     | { type: 'retry', attempt: number, maxRetries: number, error: string, delayMs: number }
     | { type: 'done', messages: ChatMessage[] }
@@ -43,6 +43,8 @@ export interface RunAgentLoopOptions {
     autoCompact?: boolean | undefined;
     /** Resolved context window override (session → global → default). */
     contextWindow?: number | undefined;
+    /** Optional cap on LLM iteration steps before aborting with an error event. */
+    maxSteps?: number | undefined;
 
     // Tool Context
     dispatchContext?: ToolContext;
@@ -100,6 +102,23 @@ function findFittingCap(sizes: number[], budget: number): number {
     return lo;
 }
 
+function parseToolCallArgs(raw: unknown): Record<string, any> {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return raw as Record<string, any>;
+    }
+    if (typeof raw === 'string') {
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                return parsed as Record<string, any>;
+            }
+        } catch {
+            // Fall back to empty args when tool call arguments are malformed JSON
+        }
+    }
+    return {};
+}
+
 /**
  * Core agent loop generator that handles LLM interaction, streaming, tool execution, retries, and compaction.
  *
@@ -127,12 +146,14 @@ export async function* runAgentLoop({
     compactionBudget,
     autoCompact,
     contextWindow,
+    maxSteps,
     dispatchContext = {},
     requestToolConfirmation,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
     let newHistory = [...messages];
     let keepLooping = true;
     let retryCount = 0;
+    let stepCount = 0;
     
     let effectiveFlags = [...(flags || [])];
     let currentUsageTokens = lastUsageTokens ?? 0;
@@ -178,6 +199,19 @@ export async function* runAgentLoop({
     yield* checkAndApplyCompaction();
 
     while (keepLooping && !signal?.aborted) {
+        if (maxSteps !== undefined && maxSteps > 0 && stepCount >= maxSteps) {
+            const errorMsg = `Maximum agent loop steps (${maxSteps}) exceeded.`;
+            const errorMessage: ChatMessage = {
+                role: 'command',
+                content: `Error: ${errorMsg}`,
+                metadata: { time: new Date().toISOString(), commandType: 'error' }
+            };
+            newHistory.push(errorMessage);
+            effectiveMessages.push(errorMessage);
+            yield { type: 'error', error: errorMsg, messages: [...newHistory] };
+            return;
+        }
+
         yield { type: 'loading' };
         const startTime = Date.now();
         const chatOptions: any = {
@@ -306,15 +340,27 @@ export async function* runAgentLoop({
                     yield* checkAndApplyCompaction();
                     if (signal?.aborted) break;
 
-                    yield { type: 'tool_start', toolName: toolCall.function.name };
+                    const parsedArgs = parseToolCallArgs(toolCall.function.arguments);
+                    yield {
+                        type: 'tool_start',
+                        toolName: toolCall.function.name,
+                        ...(toolCall.id ? { toolCallId: toolCall.id } : {}),
+                        args: parsedArgs,
+                    };
                     const result = await toolRegistry.dispatch(
                         toolCall.function.name,
-                        toolCall.function.arguments,
+                        parsedArgs,
                         { ...dispatchContext, signal, messages: newHistory },
                         requestToolConfirmation
                     );
                     if (signal?.aborted) break;
-                    yield { type: 'tool_complete', toolName: toolCall.function.name, result };
+                    yield {
+                        type: 'tool_complete',
+                        toolName: toolCall.function.name,
+                        ...(toolCall.id ? { toolCallId: toolCall.id } : {}),
+                        args: parsedArgs,
+                        result,
+                    };
 
                     const toolMessage: ChatMessage = {
                         role: 'tool',
@@ -384,7 +430,8 @@ export async function* runAgentLoop({
                 yield { type: 'done', messages: [...newHistory] };
             }
 
-            // Successful iteration — reset retry count
+            // Successful iteration — count completed step and reset retry count
+            stepCount++;
             retryCount = 0;
 
         } catch (error: any) {

@@ -1,5 +1,5 @@
 import { defineTool, alwaysConfirm } from "../define.js";
-import type { ToolSpec, ToolDefinition, ToolResult } from "../types.js";
+import type { ToolSpec, ToolDefinition, ToolResult, ToolRuntimeOverrides } from "../types.js";
 import type { SubAgentPermissions } from "./types.js";
 import { subAgentManager } from "./manager.js";
 import { executeSubAgent } from "./runner.js";
@@ -8,14 +8,15 @@ export async function dispatchSubagent(
     role: string,
     prompt: string,
     permissions: SubAgentPermissions,
-    allTools: ToolDefinition[]
+    allTools: ToolDefinition[],
+    runtimeOverrides?: ToolRuntimeOverrides
 ): Promise<string> {
     const id = subAgentManager.generateId();
     subAgentManager.register({
         id, role, prompt, permissions,
         status: 'running', startTime: Date.now(),
     });
-    executeSubAgent(id, role, prompt, permissions, allTools).catch(err => {
+    executeSubAgent(id, role, prompt, permissions, allTools, runtimeOverrides).catch(err => {
         subAgentManager.update(id, { status: 'error', error: err.message, endTime: Date.now() });
     });
     return `Subagent dispatched with ID: ${id}. Use get_subagent_results to retrieve results when done.`;
@@ -51,10 +52,10 @@ Permissions control tool access: "read_only" gives grep/read/list only, "full" g
         },
         tags: ["subagent", "agent-management"],
         guard: alwaysConfirm("Dispatching subagent"),
-        handler: async ({ role, prompt, permissions }, _ctx): Promise<ToolResult> => {
+        handler: async ({ role, prompt, permissions }, ctx): Promise<ToolResult> => {
             const allTools = await getTools();
             const perm = (permissions ?? "read_only") as SubAgentPermissions;
-            const res = await dispatchSubagent(role!, prompt!, perm, allTools);
+            const res = await dispatchSubagent(role!, prompt!, perm, allTools, ctx?.runtimeOverrides);
             return {
                 content: res,
                 status: "success",

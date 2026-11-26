@@ -228,6 +228,17 @@ async function runShellGuardPipeline(
         agentMode: context.agentMode,
         parentTaskCommand,
         ...history,
+        ...(ctx?.runtimeOverrides?.provider
+            ? {
+                  llmDeps: {
+                      provider: ctx.runtimeOverrides.provider,
+                      ...(ctx.runtimeOverrides.providerConfig !== undefined
+                          ? { providerConfig: ctx.runtimeOverrides.providerConfig }
+                          : {}),
+                      model: ctx.runtimeOverrides.model ?? "",
+                  },
+              }
+            : {}),
         signal: ctx?.signal,
     });
 

@@ -157,6 +157,39 @@ describe('ToolCallAccumulator', () => {
         expect(toolCalls![0].function.name).toBe('view_file');
         expect(toolCalls![0].function.arguments).toEqual({ file: 'a.txt' });
     });
+
+    it('generates unique UUID-based fallback IDs across accumulators when id is omitted and prefers explicit late IDs', () => {
+        const acc1 = new ToolCallAccumulator();
+        acc1.processDeltas([
+            { index: 0, function: { name: 'read_file', arguments: '{"filePath":"a.ts"}' } },
+        ]);
+        const acc2 = new ToolCallAccumulator();
+        acc2.processDeltas([
+            { index: 0, function: { name: 'read_file', arguments: '{"filePath":"b.ts"}' } },
+        ]);
+
+        const calls1 = acc1.finalize();
+        const calls2 = acc2.finalize();
+        expect(calls1).toHaveLength(1);
+        expect(calls2).toHaveLength(1);
+
+        const id1 = calls1![0].id!;
+        const id2 = calls2![0].id!;
+        expect(id1).toMatch(/^call_[0-9a-f]{32}$/);
+        expect(id2).toMatch(/^call_[0-9a-f]{32}$/);
+        expect(id1.length).toBeLessThanOrEqual(40);
+        expect(id1).not.toBe(id2);
+
+        const accLateId = new ToolCallAccumulator();
+        accLateId.processDeltas([
+            { index: 0, function: { name: 'read_file', arguments: '{"filePath":' } },
+        ]);
+        accLateId.processDeltas([
+            { index: 0, id: 'call_explicit_late', function: { arguments: '"c.ts"}' } },
+        ]);
+        const lateCalls = accLateId.finalize();
+        expect(lateCalls![0].id).toBe('call_explicit_late');
+    });
 });
 
 describe('models.dev Capability Resolution', () => {

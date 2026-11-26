@@ -1,4 +1,5 @@
-import type { ChatMessage, ProviderConnectionConfig, ToolDefinition } from "../../providers/types.js";
+import type { AIProvider, ChatMessage, ProviderConnectionConfig, ToolDefinition } from "../../providers/types.js";
+import type { ToolRuntimeOverrides } from "../types.js";
 import type { SubAgentPermissions } from "./types.js";
 import { subAgentManager } from "./manager.js";
 import { buildSubAgentPrompt } from "./prompts.js";
@@ -36,25 +37,39 @@ export async function executeSubAgent(
     role: string,
     prompt: string,
     permissions: SubAgentPermissions,
-    allTools: ToolDefinition[]
+    allTools: ToolDefinition[],
+    runtimeOverrides?: ToolRuntimeOverrides
 ): Promise<void> {
-    const config = await loadConfig();
-    const provider = getProvider(config.activeProvider);
-    const providerConfig = () => {
-        if (config.providers?.[config.activeProvider]) {
-            return config.providers?.[config.activeProvider];
-        }
-        if ((config as any).apiKey || (config as any).baseUrl) {
-            const cfg: ProviderConnectionConfig = {};
-            if ((config as any).apiKey) cfg.apiKey = (config as any).apiKey;
-            if ((config as any).baseUrl) cfg.baseUrl = (config as any).baseUrl;
-            return cfg;
-        }
-        return undefined;
+    let provider: AIProvider;
+    let resolvedProviderConfig: ProviderConnectionConfig | undefined;
+    let model: string;
+
+    if (runtimeOverrides?.provider) {
+        provider = runtimeOverrides.provider;
+        resolvedProviderConfig = runtimeOverrides.providerConfig;
+        model = runtimeOverrides.model ?? "default-model";
+    } else {
+        const config = await loadConfig();
+        provider = getProvider(config.activeProvider);
+        resolvedProviderConfig = (() => {
+            if (config.providers?.[config.activeProvider]) {
+                return config.providers?.[config.activeProvider];
+            }
+            if ((config as any).apiKey || (config as any).baseUrl) {
+                const cfg: ProviderConnectionConfig = {};
+                if ((config as any).apiKey) cfg.apiKey = (config as any).apiKey;
+                if ((config as any).baseUrl) cfg.baseUrl = (config as any).baseUrl;
+                return cfg;
+            }
+            return undefined;
+        })();
+        model = runtimeOverrides?.model ?? config.model;
     }
+
     const session = sessionStore.getSnapshot();
     const resolvedSettings = getResolvedSettings(session?.settings);
     const rootPath = session?.rootPath ?? process.cwd();
+    const confirmCallback = runtimeOverrides?.requestToolConfirmation ?? globalRequestToolConfirmation;
 
     const skillsBlock = await getSkillsCatalog(rootPath);
     const systemPrompt = buildSubAgentPrompt(role, rootPath, skillsBlock);
@@ -73,8 +88,8 @@ export async function executeSubAgent(
     try {
         const generator = runAgentLoop({
             provider,
-            providerConfig: providerConfig(),
-            model: config.model,
+            providerConfig: resolvedProviderConfig,
+            model,
             messages: history,
             tools,
             signal: controller.signal,
@@ -83,8 +98,13 @@ export async function executeSubAgent(
             compactionBudget: resolvedSettings.compactionBudget,
             autoCompact: resolvedSettings.autoCompact,
             contextWindow: resolvedSettings.contextWindow,
-            dispatchContext: { agentId: id, agentRole: role, sessionId: session?.id },
-            ...(globalRequestToolConfirmation ? { requestToolConfirmation: globalRequestToolConfirmation } : {}),
+            dispatchContext: {
+                agentId: id,
+                agentRole: role,
+                sessionId: session?.id,
+                ...(runtimeOverrides ? { runtimeOverrides } : {}),
+            },
+            ...(confirmCallback ? { requestToolConfirmation: confirmCallback } : {}),
         });
 
         for await (const event of generator) {
@@ -155,12 +175,17 @@ export async function executeSubAgent(
         }
     }
 
-    // Save conversation log
-    try {
-        const logDir = session?.id ? path.join(getSessionDir(session.id), 'subagents') : path.join(os.tmpdir(), 'lite-code-subagents');
-        await fs.mkdir(logDir, { recursive: true });
-        await fs.writeFile(`${logDir}/${id}.json`, JSON.stringify(history, null, 2));
-    } catch {
-        // Non-critical, ignore
+    // Save conversation log (skip when session persistence is disabled, e.g. ephemeral headless runs)
+    if (sessionStore.isPersistenceEnabled()) {
+        try {
+            const logDir = session?.id ? path.join(getSessionDir(session.id), 'subagents') : path.join(os.tmpdir(), 'lite-code-subagents');
+            if (session?.id) {
+                await fs.access(getSessionDir(session.id));
+            }
+            await fs.mkdir(logDir, { recursive: true });
+            await fs.writeFile(`${logDir}/${id}.json`, JSON.stringify(history, null, 2));
+        } catch {
+            // Non-critical, ignore (including when an ephemeral session directory was deleted on dispose)
+        }
     }
 }
