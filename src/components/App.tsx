@@ -16,6 +16,7 @@ import { resolveModel, getNextEffort, reconcileEffort } from '../helpers/models.
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
 import { SessionsManager } from './SessionsManager.js';
+import { DirsManager } from './DirsManager.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
@@ -64,6 +65,7 @@ export function App({ initialConfig }: AppProps) {
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [showProviderManager, setShowProviderManager] = useState(false);
     const [showSessionsManager, setShowSessionsManager] = useState(false);
+    const [showDirsManager, setShowDirsManager] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
@@ -201,6 +203,11 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
+            if (trimmed === '/dirs') {
+                setShowDirsManager(true);
+                return;
+            }
+
             const result = await handleCommand(trimmed, provider, model, connConfig);
             if (result.type === 'exit') {
                 abortRef.current = true;
@@ -250,7 +257,7 @@ export function App({ initialConfig }: AppProps) {
 
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !pendingConfirmation && !showCommand,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !pendingConfirmation && !showCommand && !showDirsManager,
         abort,
         isStreaming,
         handleCycleEffort
@@ -377,6 +384,12 @@ export function App({ initialConfig }: AppProps) {
                             setShowSessionsManager(false);
                         }}
                         onClose={() => setShowSessionsManager(false)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
+                ) : showDirsManager ? (
+                    <DirsManager
+                        onClose={() => setShowDirsManager(false)}
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                     />
