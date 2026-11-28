@@ -26,8 +26,7 @@ export const commands = [
     { name: "/systemone", description: "Select provider and decision model for System One" },
     { name: "/sessions", description: "Open sessions manager (resume/new/delete sessions)" },
     { name: "/settings", description: "Open settings" },
-    { name: "/dirs", description: "Manage allowed directories (/dirs, /dirs add <path>, /dirs remove <path>)" },
-    { name: "/add-dir", description: "Add a directory to allowed directories (/add-dir <path>)" },
+    { name: "/dirs", description: "Open allowed directories manager (view/add/remove dirs)" },
     { name: "/auto", description: "Toggle auto accept edits" },
     { name: "/skip-permissions", description: "Toggle skip permissions setting (run without classifier or confirmation)" },
     { name: "/clear", description: "Starts a new session" },
@@ -65,7 +64,7 @@ function formatAllowedDirsList(): string {
     lines.push(
         "",
         "Usage:",
-        "  /dirs add <path>       Add an allowed directory (or /add-dir <path>)",
+        "  /dirs add <path>       Add an allowed directory",
         "  /dirs remove <path|#>  Remove an allowed directory by path or number",
         "  /dirs clear            Clear all additional allowed directories"
     );
@@ -78,7 +77,7 @@ function handleAddDirInput(rawArg: string): CommandResult {
     if (!cleaned) {
         return {
             type: "error",
-            message: "Usage: /dirs add <path> (or /add-dir <path>)",
+            message: "Usage: /dirs add <path>",
         };
     }
 
@@ -133,11 +132,6 @@ export async function handleCommand(
 
     if (trimmed === "/dirs" || trimmed === "/dirs list") {
         return { type: "info", message: formatAllowedDirsList() };
-    }
-
-    if (trimmed === "/add-dir" || trimmed.startsWith("/add-dir ")) {
-        const arg = trimmed.slice("/add-dir".length).trim();
-        return handleAddDirInput(arg);
     }
 
     if (trimmed.startsWith("/dirs ")) {

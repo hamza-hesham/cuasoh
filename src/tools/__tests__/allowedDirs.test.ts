@@ -370,8 +370,8 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
         });
     });
 
-    describe("Slash Commands (/dirs and /add-dir)", () => {
-        it("lists, adds, removes, and clears allowed directories via /dirs and /add-dir", async () => {
+    describe("Slash Commands (/dirs)", () => {
+        it("lists, adds, removes, and clears allowed directories via /dirs", async () => {
             const listInitial = await handleCommand("/dirs", dummyProvider, "test-model", undefined);
             expect(listInitial.type).toBe("info");
             expect(listInitial.message).toContain(projectRoot);
@@ -382,7 +382,7 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
             expect(addRes.message).toContain(outsideDir);
             expect(getUserAllowedDirs()).toEqual([outsideDir]);
 
-            const dupRes = await handleCommand(`/add-dir ${outsideDir}`, dummyProvider, "test-model", undefined);
+            const dupRes = await handleCommand(`/dirs add ${outsideDir}`, dummyProvider, "test-model", undefined);
             expect(dupRes.type).toBe("info");
 
             const listAfterAdd = await handleCommand("/dirs list", dummyProvider, "test-model", undefined);
@@ -392,7 +392,7 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
             expect(removeRes.type).toBe("success");
             expect(getUserAllowedDirs()).toEqual([]);
 
-            await handleCommand(`/add-dir "${outsideDir}"`, dummyProvider, "test-model", undefined);
+            await handleCommand(`/dirs add "${outsideDir}"`, dummyProvider, "test-model", undefined);
             expect(getUserAllowedDirs()).toEqual([outsideDir]);
 
             const clearRes = await handleCommand("/dirs clear", dummyProvider, "test-model", undefined);

@@ -20,6 +20,7 @@ import { SessionsManager } from './SessionsManager.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { getResolvedSettings } from '../helpers/settings.js';
 import { withSystemOneProviderAndModel } from '../helpers/systemOne.js';
+import { DirsManager } from './DirsManager.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession, sessionStore } from '../state/SessionProvider.js';
 import { useChat } from '../hooks/useChat.js';
@@ -71,6 +72,7 @@ export function App({ initialConfig }: AppProps) {
     const [settingsScope, setSettingsScope] = useState<'global' | 'session' | null>(null);
     const [selectorPurpose, setSelectorPurpose] = useState<'active' | 'systemOne'>('active');
     const [systemOnePickerProvider, setSystemOnePickerProvider] = useState<string | null>(null);
+    const [showDirsManager, setShowDirsManager] = useState(false);
     const [availableModels, setAvailableModels] = useState<Model[]>([]);
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
@@ -216,6 +218,11 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
+            if (trimmed === '/dirs') {
+                setShowDirsManager(true);
+                return;
+            }
+
             const result = await handleCommand(trimmed, provider, model, connConfig);
             if (result.type === 'exit') {
                 abortRef.current = true;
@@ -269,7 +276,7 @@ export function App({ initialConfig }: AppProps) {
 
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !pendingConfirmation && !showCommand && settingsScope === null,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !showDirsManager && !pendingConfirmation && !showCommand && settingsScope === null,
         abort,
         isStreaming,
         handleCycleEffort
@@ -466,6 +473,12 @@ export function App({ initialConfig }: AppProps) {
                             }
                         }}
                         onClose={() => setSettingsScope(null)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
+                ) : showDirsManager ? (
+                    <DirsManager
+                        onClose={() => setShowDirsManager(false)}
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                     />
