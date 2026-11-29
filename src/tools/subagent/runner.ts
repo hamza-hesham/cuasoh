@@ -7,6 +7,7 @@ import { runAgentLoop } from "../../helpers/agentLoop.js";
 import { loadConfig } from "../../config.js";
 import { getProvider } from "../../providers/registry.js";
 import { sessionStore } from "../../state/SessionProvider.js";
+import { recordLlmUsage } from "../../state/usageStore.js";
 import { globalRequestToolConfirmation } from "../../state/UIProvider.js";
 import { getSessionDir } from "../../state/paths.js";
 import { getResolvedSettings } from "../../helpers/settings.js";
@@ -69,11 +70,12 @@ export async function executeSubAgent(
     ];
 
     let history = [...messages];
+    const resolvedProviderConfig = providerConfig();
 
     try {
         const generator = runAgentLoop({
             provider,
-            providerConfig: providerConfig(),
+            providerConfig: resolvedProviderConfig,
             model: config.model,
             messages: history,
             tools,
@@ -113,13 +115,29 @@ export async function executeSubAgent(
                         currentTool: null,
                     });
                     break;
-                case 'usage':
+                case 'usage': {
+                    const recorded = recordLlmUsage({
+                        source: 'subagent',
+                        provider: event.provider || provider.name || 'unknown',
+                        baseUrl: resolvedProviderConfig?.baseUrl,
+                        model: event.model || config.model,
+                        usage: event.usage,
+                        sessionId: session?.id,
+                        projectPath: rootPath,
+                        agentId: id,
+                        durationMs: event.durationMs,
+                        ttftMs: event.ttftMs,
+                        stopReason: event.stopReason,
+                    });
                     subAgentManager.addUsage(id, {
                         prompt: Number(event.usage.prompt_tokens) || 0,
                         completion: Number(event.usage.completion_tokens) || 0,
                         cached: Number(event.usage.cached_tokens) || 0,
+                        cacheWrite: Number(event.usage.cache_write_tokens) || 0,
+                        costUsd: recorded.costUsd,
                     });
                     break;
+                }
                 case 'history_update':
                     history = event.messages;
                     subAgentManager.update(id, { currentTool: null });

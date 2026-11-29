@@ -2,9 +2,10 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { isRetryableError } from './retryErrors.js';
-import type { ChatMessage, AIProvider, ProviderConnectionConfig, ToolDefinition } from '../providers/types.js';
+import type { ChatMessage, AIProvider, ProviderConnectionConfig, ToolDefinition, TokenUsage } from '../providers/types.js';
 import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../state/sessions.js';
 import { sessionStore } from '../state/SessionProvider.js';
+import { coalesceTokenUsage, recordLlmUsage } from '../state/usageStore.js';
 import { getSessionDir } from '../state/paths.js';
 import { setGlobalStatus, setGlobalIsStreaming } from '../state/UIProvider.js';
 import { compactSystemPrompt, buildCompactUserPrompt, buildCacheCompactUserPrompt, extractSummary } from '../constants/compactPrompts.js';
@@ -450,6 +451,7 @@ export async function compactMessages(
             return { success: false, error: 'Compaction aborted.' };
         }
         try {
+            const callStart = Date.now();
             const stream = await provider.chat({
                 model,
                 messages: messagesToSend,
@@ -462,17 +464,23 @@ export async function compactMessages(
         let fullResponse = '';
         let summaryTokens = 0;
         let stopReason = '';
+        let firstTokenTime: number | null = null;
+        let iterationUsage: TokenUsage | null = null;
 
         for await (const chunk of stream) {
             if (options.signal?.aborted) {
                 return { success: false, error: 'Compaction aborted.' };
+            }
+            if (firstTokenTime === null && (chunk.content || chunk.thinking)) {
+                firstTokenTime = Date.now();
             }
             if (chunk.content) {
                 fullResponse += chunk.content;
                 if (onChunk) onChunk(chunk.content);
             }
             if (chunk.usage) {
-                summaryTokens = chunk.usage.completion_tokens;
+                iterationUsage = coalesceTokenUsage(iterationUsage, chunk.usage);
+                summaryTokens = iterationUsage.completion_tokens;
             }
             if (chunk.stopReason) {
                 stopReason = chunk.stopReason;
@@ -481,6 +489,21 @@ export async function compactMessages(
 
         if (options.signal?.aborted) {
             return { success: false, error: 'Compaction aborted.' };
+        }
+
+        if (iterationUsage) {
+            recordLlmUsage({
+                source: 'compaction',
+                provider: provider.name || 'unknown',
+                baseUrl: providerConfig?.baseUrl,
+                model,
+                usage: iterationUsage,
+                sessionId: session?.id,
+                projectPath: session?.rootPath,
+                durationMs: Date.now() - callStart,
+                ...(firstTokenTime !== null ? { ttftMs: Math.max(0, firstTokenTime - callStart) } : {}),
+                ...(stopReason ? { stopReason } : {}),
+            });
         }
 
         if (!fullResponse.trim()) {

@@ -1,5 +1,6 @@
-import type { AIProvider, ChatMessage, ProviderConnectionConfig } from "../providers/types.js";
+import type { AIProvider, ChatMessage, ProviderConnectionConfig, TokenUsage } from "../providers/types.js";
 import type { Session } from "../state/sessions.js";
+import { coalesceTokenUsage, recordLlmUsage } from "../state/usageStore.js";
 
 /** Longest user text handed to the title model; the request's intent is established well before this. */
 const MAX_PROMPT_INPUT = 2000;
@@ -111,6 +112,8 @@ export interface GenerateSessionTitleOptions {
     userText: string;
     /** Lets the caller cancel a title request that is no longer needed. */
     signal?: AbortSignal | undefined;
+    sessionId?: string | undefined;
+    projectPath?: string | undefined;
 }
 
 /**
@@ -128,6 +131,8 @@ export async function generateSessionTitle({
     model,
     userText,
     signal,
+    sessionId,
+    projectPath,
 }: GenerateSessionTitleOptions): Promise<string | null> {
     const text = (userText ?? "").trim();
     if (!text) return null;
@@ -138,6 +143,7 @@ export async function generateSessionTitle({
     ];
 
     try {
+        const callStart = Date.now();
         const stream = provider.chat({
             model,
             messages,
@@ -146,9 +152,37 @@ export async function generateSessionTitle({
         });
 
         let raw = "";
+        let firstTokenTime: number | null = null;
+        let iterationUsage: TokenUsage | null = null;
+        let stopReason: string | undefined = undefined;
+
         for await (const chunk of stream) {
             if (signal?.aborted) return null;
+            if (firstTokenTime === null && (chunk.content || chunk.thinking)) {
+                firstTokenTime = Date.now();
+            }
             if (chunk.content) raw += chunk.content;
+            if (chunk.usage) {
+                iterationUsage = coalesceTokenUsage(iterationUsage, chunk.usage);
+            }
+            if (chunk.stopReason !== undefined) {
+                stopReason = chunk.stopReason;
+            }
+        }
+
+        if (iterationUsage) {
+            recordLlmUsage({
+                source: "title",
+                provider: provider.name || "unknown",
+                baseUrl: providerConfig?.baseUrl,
+                model,
+                usage: iterationUsage,
+                sessionId,
+                projectPath,
+                durationMs: Date.now() - callStart,
+                ...(firstTokenTime !== null ? { ttftMs: Math.max(0, firstTokenTime - callStart) } : {}),
+                ...(stopReason ? { stopReason } : {}),
+            });
         }
 
         return normalizeTitle(raw) || null;

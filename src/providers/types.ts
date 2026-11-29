@@ -85,17 +85,28 @@ export interface ToolDefinition {
     };
 }
 
+export interface TokenUsage {
+    /** Total input/prompt tokens (uncached + cache_read + cache_write). */
+    prompt_tokens: number;
+    /** Total completion/output tokens (including reasoning tokens when provider reports them). */
+    completion_tokens: number;
+    total_tokens: number;
+    /** Prompt tokens served from cache (cache read). */
+    cached_tokens?: number | undefined;
+    /** Prompt tokens written into cache (e.g. Anthropic cache_creation_input_tokens). */
+    cache_write_tokens?: number | undefined;
+    /** Output tokens spent on reasoning/thinking (OpenAI reasoning_tokens / Gemini thoughtsTokenCount). */
+    reasoning_tokens?: number | undefined;
+    /** Authoritative USD cost reported directly by provider/gateway (e.g. OpenRouter, System One). */
+    provider_cost_usd?: number | undefined;
+}
+
 export interface ChatChunk {
     stopReason?: string;
     content?: string;
     tool_calls?: ToolCall[];
     thinking?: string;
-    usage?: {
-        prompt_tokens: number;
-        completion_tokens: number;
-        total_tokens: number;
-        cached_tokens?: number;
-    };
+    usage?: TokenUsage | undefined;
 }
 
 import type { ReasoningEffortLevel } from "../constants/models.js";

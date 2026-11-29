@@ -17,6 +17,21 @@ export {
 };
 
 /**
+ * Cost rates (USD per 1M tokens) from models.dev.
+ */
+export interface ModelCostTier {
+    input: number;
+    output: number;
+    cache_read?: number | undefined;
+    cache_write?: number | undefined;
+}
+
+export interface ModelCostSpec extends ModelCostTier {
+    reasoning?: number | undefined;
+    context_over_200k?: ModelCostTier | undefined;
+}
+
+/**
  * Unified model specification representing both context window and reasoning capabilities.
  */
 export interface ResolvedModel {
@@ -130,18 +145,73 @@ function mergeSpec(existing: ModelReasoningSpec | undefined, incoming: ModelReas
  */
 let DYNAMIC_MODELS_CATALOG: Record<string, ModelReasoningSpec> = {};
 let NORMALIZED_DYNAMIC_CATALOG: Map<string, ModelReasoningSpec> = new Map();
+let DYNAMIC_MODEL_COSTS: Record<string, ModelCostSpec> = {};
+let NORMALIZED_DYNAMIC_COSTS: Map<string, ModelCostSpec> = new Map();
+
+function parseCostTier(raw: any): ModelCostTier | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const input = raw.input;
+    const output = raw.output;
+    if (typeof input !== 'number' || !Number.isFinite(input) || typeof output !== 'number' || !Number.isFinite(output)) {
+        return undefined;
+    }
+    return {
+        input,
+        output,
+        ...(typeof raw.cache_read === 'number' && Number.isFinite(raw.cache_read) ? { cache_read: raw.cache_read } : {}),
+        ...(typeof raw.cache_write === 'number' && Number.isFinite(raw.cache_write) ? { cache_write: raw.cache_write } : {}),
+    };
+}
+
+function parseModelCost(raw: any): ModelCostSpec | undefined {
+    const base = parseCostTier(raw);
+    if (!base) return undefined;
+    const over200k = parseCostTier(raw.context_over_200k);
+    return {
+        ...base,
+        ...(typeof raw.reasoning === 'number' && Number.isFinite(raw.reasoning) ? { reasoning: raw.reasoning } : {}),
+        ...(over200k ? { context_over_200k: over200k } : {}),
+    };
+}
+
+function mergeCostSpec(existing: ModelCostSpec | undefined, incoming: ModelCostSpec, isCanonical: boolean): ModelCostSpec {
+    if (!existing) return incoming;
+    return isCanonical ? incoming : existing;
+}
+
+const CANONICAL_COST_PROVIDERS = new Set([
+    'openai',
+    'anthropic',
+    'google',
+    'deepseek',
+    'xai',
+    'mistral',
+    'cohere',
+]);
+
+const COST_PROVIDER_ALIASES: Record<string, string> = {
+    gemini: 'google',
+    together: 'togetherai',
+    fireworks: 'fireworks-ai',
+    grok: 'xai',
+};
 
 /**
  * Populates or updates the in-memory catalog from models.dev api.json data structure.
- * Indexes both reasoning capabilities and context limits for all models.
+ * Indexes reasoning capabilities, context limits, and cost metadata for all models.
  */
 export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
     if (!apiJson || typeof apiJson !== 'object') return;
     const nextCatalog: Record<string, ModelReasoningSpec> = {};
     const nextNormalized: Map<string, ModelReasoningSpec> = new Map();
+    const nextCosts: Record<string, ModelCostSpec> = {};
+    const nextNormalizedCosts: Map<string, ModelCostSpec> = new Map();
 
     for (const [providerKey, providerData] of Object.entries(apiJson)) {
         if (!providerData?.models) continue;
+        const isCanonical = providerKey === 'openai' || providerKey === 'anthropic' || providerKey === 'google';
+        const isCostCanonical = CANONICAL_COST_PROVIDERS.has(providerKey);
+
         for (const [modelId, modelMeta] of Object.entries(providerData.models as Record<string, any>)) {
             const hasReasoning = !!modelMeta.reasoning || (Array.isArray(modelMeta.reasoning_options) && modelMeta.reasoning_options.length > 0);
             const contextLength = modelMeta.limit?.context;
@@ -155,7 +225,6 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
                     ...(contextLength ? { contextLength } : {}),
                     ...(modernToken ? { modernTokenParam: true } : {}),
                 };
-                const isCanonical = providerKey === 'openai' || providerKey === 'anthropic' || providerKey === 'google';
                 nextCatalog[modelId] = mergeSpec(nextCatalog[modelId], spec, isCanonical);
                 nextCatalog[`${providerKey}/${modelId}`] = spec;
 
@@ -168,11 +237,74 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
                     nextNormalized.set(normPrefixed, mergeSpec(nextNormalized.get(normPrefixed), spec, isCanonical));
                 }
             }
+
+            const costSpec = parseModelCost(modelMeta.cost);
+            if (costSpec) {
+                nextCosts[`${providerKey}/${modelId}`] = costSpec;
+                nextCosts[modelId] = mergeCostSpec(nextCosts[modelId], costSpec, isCostCanonical);
+
+                const normModelId = normalizeModelName(modelId);
+                if (normModelId) {
+                    nextNormalizedCosts.set(normModelId, mergeCostSpec(nextNormalizedCosts.get(normModelId), costSpec, isCostCanonical));
+                }
+                const normPrefixed = normalizeModelName(`${providerKey}/${modelId}`);
+                if (normPrefixed) {
+                    nextNormalizedCosts.set(normPrefixed, costSpec);
+                }
+            }
         }
     }
 
     DYNAMIC_MODELS_CATALOG = nextCatalog;
     NORMALIZED_DYNAMIC_CATALOG = nextNormalized;
+    DYNAMIC_MODEL_COSTS = nextCosts;
+    NORMALIZED_DYNAMIC_COSTS = nextNormalizedCosts;
+}
+
+/**
+ * Resolves pricing metadata (USD per 1M tokens) for a model and optional provider.
+ */
+export function resolveModelCost(model: string, provider?: string): ModelCostSpec | undefined {
+    if (!model) return undefined;
+
+    const rawProvider = provider?.toLowerCase().trim();
+    const mappedProvider = rawProvider ? (COST_PROVIDER_ALIASES[rawProvider] ?? rawProvider) : undefined;
+
+    if (mappedProvider) {
+        const byProviderExact = DYNAMIC_MODEL_COSTS[`${mappedProvider}/${model}`];
+        if (byProviderExact) return byProviderExact;
+    }
+
+    if (DYNAMIC_MODEL_COSTS[model]) {
+        return DYNAMIC_MODEL_COSTS[model];
+    }
+
+    const slashIndex = model.indexOf('/');
+    const unprefixed = slashIndex > 0 ? model.slice(slashIndex + 1) : undefined;
+    if (unprefixed && DYNAMIC_MODEL_COSTS[unprefixed]) {
+        return DYNAMIC_MODEL_COSTS[unprefixed];
+    }
+
+    if (mappedProvider) {
+        const normByProvider = normalizeModelName(`${mappedProvider}/${model}`);
+        if (normByProvider && NORMALIZED_DYNAMIC_COSTS.has(normByProvider)) {
+            return NORMALIZED_DYNAMIC_COSTS.get(normByProvider);
+        }
+    }
+
+    const normModel = normalizeModelName(model);
+    if (normModel && NORMALIZED_DYNAMIC_COSTS.has(normModel)) {
+        return NORMALIZED_DYNAMIC_COSTS.get(normModel);
+    }
+
+    if (unprefixed) {
+        const normSuffix = normalizeModelName(unprefixed);
+        if (normSuffix && NORMALIZED_DYNAMIC_COSTS.has(normSuffix)) {
+            return NORMALIZED_DYNAMIC_COSTS.get(normSuffix);
+        }
+    }
+
+    return undefined;
 }
 
 /**
@@ -181,6 +313,8 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
 export function clearDynamicModelCatalog(): void {
     DYNAMIC_MODELS_CATALOG = {};
     NORMALIZED_DYNAMIC_CATALOG.clear();
+    DYNAMIC_MODEL_COSTS = {};
+    NORMALIZED_DYNAMIC_COSTS.clear();
 }
 
 /**

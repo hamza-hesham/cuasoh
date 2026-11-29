@@ -64,6 +64,7 @@ async function renderResponsiveFooter(
     width: number,
     preserveLeadingSpace = false,
     settings: Partial<Session["settings"]> = { autoAcceptEdits: true },
+    sessionOverrides: Partial<Session> = {},
 ) {
     sessionStore._setSession(makeSession({
         id: "sess_abc123",
@@ -75,6 +76,7 @@ async function renderResponsiveFooter(
         tokensCache: 400,
         lastPromptTokens: 2000,
         contextLength: 10000,
+        ...sessionOverrides,
         settings,
     }));
     const stdout = new PassThrough();
@@ -172,5 +174,44 @@ describe("Footer responsive layout", () => {
         expect(lines).toHaveLength(2);
         expect(lines[0]).toMatch(/^\sbuild · skip-permissions\s+/);
         expect(lines[0]).not.toContain("· auto");
+    });
+
+    it("displays main-chat session costUsd at wide and compact widths and drops gracefully at very narrow widths", async () => {
+        const wideLines = await renderResponsiveFooter(160, false, { autoAcceptEdits: true }, { costUsd: 0.24 });
+        expect(wideLines).toHaveLength(1);
+        expect(wideLines[0]).toContain("$0.24");
+
+        const mediumLines = await renderResponsiveFooter(80, true, { autoAcceptEdits: true }, { costUsd: 0.24 });
+        expect(mediumLines).toHaveLength(2);
+        expect(mediumLines[0]).toContain("$0.24");
+        expect(mediumLines[0]!.length).toBeLessThanOrEqual(80);
+
+        const narrowLines = await renderResponsiveFooter(55, true, { autoAcceptEdits: true }, { costUsd: 0.24 });
+        expect(narrowLines).toHaveLength(2);
+        expect(narrowLines[0]).toContain("↑ 1.2k");
+        expect(narrowLines[0]).not.toContain("$0.…");
+        expect(narrowLines[0]!.length).toBeLessThanOrEqual(55);
+        expect(narrowLines[1]!.length).toBeLessThanOrEqual(55);
+    });
+
+    it("renders cache write tokens alongside cache read tokens without overflowing", async () => {
+        const lines = await renderResponsiveFooter(
+            160,
+            false,
+            { autoAcceptEdits: true },
+            { tokensCacheWrite: 200, costUsd: 0.24 },
+        );
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("(C: 400 / W: 200)");
+
+        const narrowLines = await renderResponsiveFooter(
+            75,
+            true,
+            { autoAcceptEdits: true },
+            { tokensCacheWrite: 200, costUsd: 0.24 },
+        );
+        expect(narrowLines).toHaveLength(2);
+        expect(narrowLines[0]).toContain("W: 200");
+        expect(narrowLines[0]!.length).toBeLessThanOrEqual(75);
     });
 });

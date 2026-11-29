@@ -5,6 +5,7 @@ import Spinner from "ink-spinner";
 import { useSubAgents } from "../hooks/useSubAgents.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { formatTokenCount } from "./Footer.js";
+import { formatCost } from "../helpers/pricing.js";
 import type { SubAgentInfo, SubAgentUsage } from "../tools/subagent/types.js";
 
 function formatDuration(ms: number): string {
@@ -14,9 +15,18 @@ function formatDuration(ms: number): string {
     return `${m}:${s}`;
 }
 
+function formatCacheTokens(cacheRead: number, cacheWrite: number): string {
+    if (cacheRead > 0 && cacheWrite > 0) {
+        return ` (C: ${formatTokenCount(cacheRead)} / W: ${formatTokenCount(cacheWrite)})`;
+    }
+    if (cacheRead > 0) return ` (C: ${formatTokenCount(cacheRead)})`;
+    if (cacheWrite > 0) return ` (W: ${formatTokenCount(cacheWrite)})`;
+    return '';
+}
+
 function formatUsage(usage: SubAgentUsage): string {
     const total = usage.tokensIn + usage.tokensOut;
-    const cached = usage.tokensCache > 0 ? ` (C: ${formatTokenCount(usage.tokensCache)})` : '';
+    const cached = formatCacheTokens(usage.tokensCache, usage.tokensCacheWrite ?? 0);
     return `${formatTokenCount(total)}${cached}`;
 }
 
@@ -50,6 +60,9 @@ function AgentRow({ agent, terminalWidth }: { agent: SubAgentInfo; terminalWidth
     // paddingX(2) + paddingLeft(2) + "└ "(2) + safety margin(2)
     const maxDetailWidth = Math.max(16, terminalWidth - 8);
     const maxRoleWidth = Math.max(10, terminalWidth - agent.id.length - (isNarrow ? 16 : 36));
+    const agentCacheSegment = agent.usage
+        ? formatCacheTokens(agent.usage.tokensCache, agent.usage.tokensCacheWrite ?? 0)
+        : '';
 
     return (
         <Box flexDirection="column" marginBottom={1} width="100%">
@@ -106,10 +119,13 @@ function AgentRow({ agent, terminalWidth }: { agent: SubAgentInfo; terminalWidth
                                 {!isVeryNarrow && 'Tokens: '}
                                 <Text color="yellow">↑ {formatTokenCount(agent.usage.tokensIn)}</Text>
                                 <Text color="green"> ↓ {formatTokenCount(agent.usage.tokensOut)}</Text>
-                                {agent.usage.tokensCache > 0 && !isVeryNarrow && (
-                                    <Text color="cyan"> (C: {formatTokenCount(agent.usage.tokensCache)})</Text>
+                                {!isVeryNarrow && agentCacheSegment && (
+                                    <Text color="cyan">{agentCacheSegment}</Text>
                                 )}
                                 <Text color="gray"> · {agent.usage.turns}t</Text>
+                                {(agent.usage.costUsd ?? 0) > 0 && !isVeryNarrow && (
+                                    <Text color="magenta"> · {formatCost(agent.usage.costUsd, { compact: true })}</Text>
+                                )}
                                 {isNarrow && <Text color="gray"> · [{agent.permissions}]</Text>}
                             </Text>
                         </Box>
@@ -153,6 +169,9 @@ export function SubAgentsView({
     const tokensIn = agents.reduce((sum, a) => sum + (a.usage?.tokensIn ?? 0), 0);
     const tokensOut = agents.reduce((sum, a) => sum + (a.usage?.tokensOut ?? 0), 0);
     const tokensCache = agents.reduce((sum, a) => sum + (a.usage?.tokensCache ?? 0), 0);
+    const tokensCacheWrite = agents.reduce((sum, a) => sum + (a.usage?.tokensCacheWrite ?? 0), 0);
+    const headerCacheSegment = formatCacheTokens(tokensCache, tokensCacheWrite);
+    const totalCost = agents.reduce((sum, a) => sum + (a.usage?.costUsd ?? 0), 0);
     const hasUsage = agents.some(a => a.usage);
 
     return (
@@ -169,7 +188,10 @@ export function SubAgentsView({
                     {hasUsage && (
                         <Text color="gray">
                             {formatTokenCount(tokensIn + tokensOut)} {isNarrow ? 'tok' : 'tokens'}
-                            {!isNarrow && tokensCache > 0 && ` (C: ${formatTokenCount(tokensCache)})`}
+                            {!isNarrow && headerCacheSegment}
+                            {!isNarrow && totalCost > 0 && (
+                                <Text color="magenta"> · {formatCost(totalCost, { compact: true })}</Text>
+                            )}
                         </Text>
                     )}
                     <Text color="gray"> {isNarrow ? '(Esc)' : '(Esc to exit, ↑↓ scroll)'}</Text>

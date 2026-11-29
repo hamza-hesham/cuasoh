@@ -51,18 +51,37 @@ class SubAgentManager {
      * @param id - ID of the subagent that consumed the tokens.
      * @param delta - Raw usage for one LLM iteration.
      */
-    addUsage(id: string, delta: { prompt: number; completion: number; cached: number }): void {
+    addUsage(
+        id: string,
+        delta: {
+            prompt: number;
+            completion: number;
+            cached: number;
+            cacheWrite?: number | undefined;
+            costUsd?: number | undefined;
+        }
+    ): void {
         const agent = this.agents.get(id);
         if (!agent) return;
 
         const cached = Math.max(0, delta.cached || 0);
-        const uncached = Math.max(0, (delta.prompt || 0) - cached);
+        const cacheWrite = Math.max(0, delta.cacheWrite || 0);
+        const uncached = Math.max(0, (delta.prompt || 0) - cached - cacheWrite);
         const previous = agent.usage;
+        const prevCost = previous?.costUsd;
+        const nextCost =
+            delta.costUsd !== undefined && Number.isFinite(delta.costUsd)
+                ? (prevCost ?? 0) + delta.costUsd
+                : prevCost;
 
         const usage: SubAgentUsage = {
             tokensIn: (previous?.tokensIn ?? 0) + uncached,
             tokensOut: (previous?.tokensOut ?? 0) + (delta.completion || 0),
             tokensCache: (previous?.tokensCache ?? 0) + cached,
+            ...(cacheWrite > 0 || (previous?.tokensCacheWrite ?? 0) > 0
+                ? { tokensCacheWrite: (previous?.tokensCacheWrite ?? 0) + cacheWrite }
+                : {}),
+            ...(nextCost !== undefined ? { costUsd: nextCost } : {}),
             turns: (previous?.turns ?? 0) + 1,
         };
 

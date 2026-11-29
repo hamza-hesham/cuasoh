@@ -8,7 +8,7 @@ import { commands, handleCommand } from '../commands.js';
 import { Footer } from './Footer.js';
 import { ChatArea } from './ChatArea.js';
 import { InputBar } from './InputBar.js';
-import { CommandPanel } from './CommandPanel.js';
+import { CommandPanel, shouldShowCommandPanel } from './CommandPanel.js';
 import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { EffortSelector } from './EffortSelector.js';
@@ -17,12 +17,15 @@ import { fetchModelsForProvider } from '../helpers/modelSelection.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
 import { SessionsManager } from './SessionsManager.js';
+import { StatsView } from './StatsView.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { getResolvedSettings } from '../helpers/settings.js';
 import { withSystemOneProviderAndModel } from '../helpers/systemOne.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { useSession, sessionStore } from '../state/SessionProvider.js';
-import { useChat } from '../hooks/useChat.js';
+import { flushUsage, recordLlmUsage } from '../state/usageStore.js';
+import type { StatsTimeframe } from '../helpers/usageStats.js';
+import { useChat, type UsageReport } from '../hooks/useChat.js';
 import { useUI } from '../state/UIProvider.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
 import { useTerminalFocus } from '../hooks/useTerminalFocus.js';
@@ -62,12 +65,18 @@ export function App({ initialConfig }: AppProps) {
         return undefined;
     });
 
-    const [showCommand, setShowCommand] = useState(false);
+    const [showCommand, setShowCommandState] = useState(false);
+    const showCommandRef = useRef(false);
+    const setShowCommand = useCallback((next: boolean) => {
+        showCommandRef.current = next;
+        setShowCommandState(next);
+    }, []);
     const [showModelSelector, setShowModelSelector] = useState(false);
     const [showEffortSelector, setShowEffortSelector] = useState(false);
     const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [showProviderManager, setShowProviderManager] = useState(false);
     const [showSessionsManager, setShowSessionsManager] = useState(false);
+    const [statsTimeframe, setStatsTimeframe] = useState<StatsTimeframe | null>(null);
     const [settingsScope, setSettingsScope] = useState<'global' | 'session' | null>(null);
     const [selectorPurpose, setSelectorPurpose] = useState<'active' | 'systemOne'>('active');
     const [systemOnePickerProvider, setSystemOnePickerProvider] = useState<string | null>(null);
@@ -122,19 +131,34 @@ export function App({ initialConfig }: AppProps) {
         // Fall back to the model's own default when the session has no stored effort.
         thinking: resolvedModel.reasoning && activeEffort !== 'none',
         reasoningEffort: activeEffort,
-        onTokenUsage: useCallback((usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cached_tokens?: number }) => {
-            const promptTokens = Number(usage.prompt_tokens) || 0;
-            const completionTokens = Number(usage.completion_tokens) || 0;
-            const cachedTokens = Number(usage.cached_tokens) || 0;
-            const uncachedInput = Math.max(0, promptTokens - cachedTokens);
+        onTokenUsage: useCallback((report: UsageReport) => {
+            const snap = sessionStore.getSnapshot();
+            const recorded = recordLlmUsage({
+                source: 'chat',
+                provider: report.provider || provider.name || 'unknown',
+                baseUrl: connConfig?.baseUrl,
+                model: report.model || model,
+                usage: report.usage,
+                sessionId: snap?.id,
+                projectPath: snap?.rootPath,
+                agentId: 'main',
+                agentMode: snap?.agentMode,
+                durationMs: report.durationMs,
+                ttftMs: report.ttftMs,
+                stopReason: report.stopReason,
+            });
+            const promptTokens = Number(report.usage.prompt_tokens) || 0;
+            const completionTokens = Number(report.usage.completion_tokens) || 0;
             updateSession(prev => ({
                 ...prev!,
-                tokensIn: (prev!.tokensIn || 0) + uncachedInput,
-                tokensOut: (prev!.tokensOut || 0) + completionTokens,
-                tokensCache: (prev!.tokensCache || 0) + cachedTokens,
+                tokensIn: (prev!.tokensIn || 0) + recorded.tokensIn,
+                tokensOut: (prev!.tokensOut || 0) + recorded.tokensOut,
+                tokensCache: (prev!.tokensCache || 0) + recorded.tokensCacheRead,
+                tokensCacheWrite: (prev!.tokensCacheWrite || 0) + recorded.tokensCacheWrite,
+                costUsd: (prev!.costUsd || 0) + (recorded.costUsd ?? 0),
                 lastPromptTokens: promptTokens + completionTokens
             }));
-        }, [updateSession]),
+        }, [updateSession, provider.name, connConfig?.baseUrl, model]),
         onMessagesChange: useCallback((newMessages: ChatMessage[]) => {
             updateSession(prev => ({ ...prev!, messages: newMessages }));
         }, [updateSession])
@@ -143,7 +167,7 @@ export function App({ initialConfig }: AppProps) {
 
     const handleSubmit = useCallback(async (submittedValue: string) => {
         if (isStreaming || !submittedValue.trim()) return;
-        if (showCommand) return;
+        if (showCommandRef.current && shouldShowCommandPanel(submittedValue, commands)) return;
         setShowCommand(false);
 
         const trimmed = submittedValue.trim();
@@ -211,6 +235,28 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
+            const parts = trimmed.split(/\s+/);
+            const cmdToken = parts[0]?.toLowerCase();
+            if (cmdToken === '/stats' || cmdToken === '/usage') {
+                const rawArg = parts.slice(1).join(' ');
+                const arg = rawArg.toLowerCase();
+                const cmdLabel = parts[0] || '/stats';
+                if (!arg) {
+                    setStatsTimeframe('7d');
+                    return;
+                }
+                if (arg === 'session' || arg === 'today' || arg === '7d' || arg === '30d' || arg === 'all') {
+                    setStatsTimeframe(arg);
+                    return;
+                }
+                handleCommandResult(
+                    `Unknown timeframe "${rawArg}". Use: session, today, 7d, 30d, or all.`,
+                    'command',
+                    { commandType: 'warning', commandLabel: cmdLabel }
+                );
+                return;
+            }
+
             if (trimmed === '/settings') {
                 setSettingsScope('global');
                 return;
@@ -219,6 +265,7 @@ export function App({ initialConfig }: AppProps) {
             const result = await handleCommand(trimmed, provider, model, connConfig);
             if (result.type === 'exit') {
                 abortRef.current = true;
+                await flushUsage();
                 process.exit(0);
             }
             const commandLabel = trimmed.split(/\s+/)[0];
@@ -230,17 +277,24 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, showCommand, resolvedModel.supportedEfforts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setShowCommand, resolvedModel.supportedEfforts]);
 
-    const onCommandSelect = useCallback((value: string) => {
-        setValue(value);
+    const onCommandSelect = useCallback((selected: string) => {
+        if (!showCommandRef.current) return;
+        setValue(selected);
         setShowCommand(false);
-    }, []);
+    }, [setShowCommand]);
+
+    const onCommandClose = useCallback(() => {
+        if (!showCommandRef.current) return;
+        setShowCommand(false);
+        setValue('');
+    }, [setShowCommand]);
 
     const onInputChange = useCallback((newValue: string) => {
         setValue(newValue);
-        setShowCommand(newValue.startsWith('/'));
-    }, []);
+        setShowCommand(shouldShowCommandPanel(newValue, commands));
+    }, [setShowCommand]);
 
 
     const handleCycleEffort = useCallback(() => {
@@ -269,7 +323,7 @@ export function App({ initialConfig }: AppProps) {
 
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !pendingConfirmation && !showCommand && settingsScope === null,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && statsTimeframe === null && !pendingConfirmation && !showCommand && settingsScope === null,
         abort,
         isStreaming,
         handleCycleEffort
@@ -425,6 +479,14 @@ export function App({ initialConfig }: AppProps) {
                             setShowSessionsManager(false);
                         }}
                         onClose={() => setShowSessionsManager(false)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
+                ) : statsTimeframe ? (
+                    <StatsView
+                        activeSessionId={session.id}
+                        initialTimeframe={statsTimeframe}
+                        onClose={() => setStatsTimeframe(null)}
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                     />
@@ -603,10 +665,7 @@ export function App({ initialConfig }: AppProps) {
                                     commands={commands}
                                     input={value}
                                     onInput={onCommandSelect}
-                                    onClose={() => {
-                                        setShowCommand(false);
-                                        setValue('');
-                                    }}
+                                    onClose={onCommandClose}
                                     terminalHeight={terminalHeight}
                                     terminalWidth={terminalWidth}
                                 />

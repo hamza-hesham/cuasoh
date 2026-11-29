@@ -210,11 +210,21 @@ export class GeminiProvider implements AIProvider {
 
             if ((chunk as any).usageMetadata) {
                 const u = (chunk as any).usageMetadata;
+                const promptTokens = u.promptTokenCount ?? 0;
+                const candidatesTokens = u.candidatesTokenCount ?? 0;
+                const thoughtsTokens = u.thoughtsTokenCount ?? 0;
+                const totalTokens = u.totalTokenCount ?? (promptTokens + candidatesTokens + thoughtsTokens);
+                const completionTokens =
+                    thoughtsTokens > 0 &&
+                    (u.totalTokenCount === undefined || promptTokens + candidatesTokens < u.totalTokenCount)
+                        ? candidatesTokens + thoughtsTokens
+                        : candidatesTokens;
                 result.usage = {
-                    prompt_tokens: u.promptTokenCount ?? 0,
-                    completion_tokens: u.candidatesTokenCount ?? 0,
-                    total_tokens: u.totalTokenCount ?? ((u.promptTokenCount ?? 0) + (u.candidatesTokenCount ?? 0)),
+                    prompt_tokens: promptTokens,
+                    completion_tokens: completionTokens,
+                    total_tokens: totalTokens,
                     cached_tokens: u.cachedContentTokenCount ?? 0,
+                    ...(thoughtsTokens > 0 ? { reasoning_tokens: thoughtsTokens } : {}),
                 };
             }
 

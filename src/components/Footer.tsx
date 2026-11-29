@@ -4,6 +4,7 @@ import { useResolvedSettings } from '../hooks/useSettings.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
 import { getModeColor } from '../agents/modes.js';
+import { formatCost } from '../helpers/pricing.js';
 import path from 'path';
 import os from 'os';
 
@@ -87,10 +88,22 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     const inCount = session.tokensIn || 0;
     const outCount = session.tokensOut || 0;
     const cacheCount = session.tokensCache || 0;
+    const cacheWriteCount = session.tokensCacheWrite || 0;
+    const costUsd = session.costUsd || 0;
 
     const tokensIn = formatTokenCount(inCount);
     const tokensOut = formatTokenCount(outCount);
     const tokensCache = formatTokenCount(cacheCount);
+    const tokensCacheWrite = formatTokenCount(cacheWriteCount);
+    const cacheSegment =
+        cacheCount > 0 && cacheWriteCount > 0
+            ? ` (C: ${tokensCache} / W: ${tokensCacheWrite})`
+            : cacheCount > 0
+                ? ` (C: ${tokensCache})`
+                : cacheWriteCount > 0
+                    ? ` (W: ${tokensCacheWrite})`
+                    : '';
+    const costDisplay = costUsd > 0 ? formatCost(costUsd, { compact: true }) : null;
 
     const ctxPercent = session.contextLength > 0
         ? (session.lastPromptTokens / session.contextLength * 100).toFixed(1)
@@ -109,8 +122,10 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     const sessionLabel = session.title ? `${session.title} · ${session.id}` : session.id;
     const rightTextLength =
         `${sessionLabel} · ${ctxPercent}% ctx · ↑ ${tokensIn}`.length +
-        (cacheCount > 0 ? ` (C: ${tokensCache})`.length : 0) +
-        ` ↓ ${tokensOut} · ${provider} · ${model}`.length +
+        cacheSegment.length +
+        ` ↓ ${tokensOut}`.length +
+        (costDisplay ? ` · ${costDisplay}`.length : 0) +
+        ` · ${provider} · ${model}`.length +
         (effort ? ` · ${effort}`.length : 0) +
         2; // paddingX=1
 
@@ -135,19 +150,29 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
         </Text>
     );
 
-    const tokenMetricsLength =
+    const baseTokenMetricsLength =
         `${ctxPercent}% ctx · ↑ ${tokensIn}`.length +
-        (cacheCount > 0 ? ` (C: ${tokensCache})`.length : 0) +
+        cacheSegment.length +
         ` ↓ ${tokensOut}`.length;
 
-    const tokenMetricsContent = (
+    const tokenMetricsLength =
+        baseTokenMetricsLength +
+        (costDisplay ? ` · ${costDisplay}`.length : 0);
+
+    const renderTokenMetricsContent = (includeCost: boolean) => (
         <>
             <Text color="gray">{ctxPercent}% ctx · </Text>
             <Text color="yellow" bold>↑ {tokensIn}</Text>
-            {cacheCount > 0 && (
-                <Text color="cyan" bold> (C: {tokensCache})</Text>
+            {cacheSegment && (
+                <Text color="cyan" bold>{cacheSegment}</Text>
             )}
             <Text color="green" bold> ↓ {tokensOut}</Text>
+            {includeCost && costDisplay && (
+                <>
+                    <Text color="gray"> · </Text>
+                    <Text color="magenta" bold>{costDisplay}</Text>
+                </>
+            )}
         </>
     );
 
@@ -163,7 +188,7 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     const rightSingleLineContent = (
         <Text wrap="truncate-end">
             <Text color="gray">{sessionLabel} · </Text>
-            {tokenMetricsContent}
+            {renderTokenMetricsContent(true)}
             <Text color="gray"> · </Text>
             {modelMetricsContent}
         </Text>
@@ -173,8 +198,10 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
         const innerWidth = Math.max(20, effectiveWidth - 2); // paddingX=1 on outer row
         const reservedLeft = Math.max(leftMeta.length, Math.min(cwdDisplay.length, 24));
         const availableRightRow1 = Math.max(0, innerWidth - reservedLeft - 1);
-        const canShowFullSession = sessionLabel.length + 3 + tokenMetricsLength <= availableRightRow1;
-        const canShowIdOnly = session.id.length + 3 + tokenMetricsLength <= availableRightRow1;
+        const showCompactCost = costDisplay !== null && tokenMetricsLength <= availableRightRow1;
+        const effectiveRow1TokensLen = showCompactCost ? tokenMetricsLength : baseTokenMetricsLength;
+        const canShowFullSession = sessionLabel.length + 3 + effectiveRow1TokensLen <= availableRightRow1;
+        const canShowIdOnly = session.id.length + 3 + effectiveRow1TokensLen <= availableRightRow1;
         const row1Session = canShowFullSession
             ? sessionLabel
             : canShowIdOnly
@@ -190,7 +217,7 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
                 <Box flexDirection="column" alignItems="flex-end" flexShrink={1} marginLeft={1}>
                     <Text wrap="truncate-end">
                         {row1Session && <Text color="gray">{row1Session} · </Text>}
-                        {tokenMetricsContent}
+                        {renderTokenMetricsContent(showCompactCost)}
                     </Text>
                     <Text wrap="truncate-end">
                         {modelMetricsContent}

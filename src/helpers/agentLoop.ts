@@ -1,5 +1,6 @@
-import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel } from '../providers/types.js';
+import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel, TokenUsage } from '../providers/types.js';
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
+import { coalesceTokenUsage } from '../state/usageStore.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolResult } from '../tools/registry.js';
 import { applyModeContext, type AgentMode } from '../agents/modes.js';
 import { isRetryableError } from './retryErrors.js';
@@ -15,7 +16,15 @@ export type AgentEvent =
     | { type: 'generating' }
     | { type: 'tool_start', toolName: string }
     | { type: 'tool_complete', toolName: string, result: ToolResult }
-    | { type: 'usage', usage: any }
+    | {
+        type: 'usage';
+        usage: TokenUsage;
+        durationMs: number;
+        ttftMs?: number | undefined;
+        stopReason?: string | undefined;
+        model: string;
+        provider: string;
+    }
     | { type: 'retry', attempt: number, maxRetries: number, error: string, delayMs: number }
     | { type: 'done', messages: ChatMessage[] }
     | { type: 'error', error: string, messages: ChatMessage[] }
@@ -197,6 +206,8 @@ export async function* runAgentLoop({
             let finalThinking = '';
             let toolCalls: ToolCall[] = [];
             let currentStreamPhase: 'loading' | 'thinking' | 'generating' = 'loading';
+            let firstTokenTime: number | null = null;
+            let lastStopReason: string | undefined = undefined;
 
             let assistantMessage: ChatMessage = {
                 role: 'assistant',
@@ -208,16 +219,18 @@ export async function* runAgentLoop({
             effectiveMessages.push(assistantMessage);
             yield { type: 'chunk', message: assistantMessage };
 
-            interface IterationUsage {
-                prompt_tokens: number;
-                completion_tokens: number;
-                total_tokens: number;
-                cached_tokens?: number;
-            }
-            let iterationUsage: IterationUsage | null = null;
+            let iterationUsage: TokenUsage | null = null;
 
             for await (const chunk of stream) {
                 if (signal?.aborted) break;
+
+                if (firstTokenTime === null && (chunk.thinking || chunk.content)) {
+                    firstTokenTime = Date.now();
+                }
+
+                if (chunk.stopReason !== undefined) {
+                    lastStopReason = chunk.stopReason;
+                }
 
                 if (chunk.thinking && currentStreamPhase !== 'thinking') {
                     currentStreamPhase = 'thinking';
@@ -228,17 +241,7 @@ export async function* runAgentLoop({
                 }
 
                 if (chunk.usage) {
-                    const prev: IterationUsage | null = iterationUsage;
-                    const promptTokens: number = chunk.usage.prompt_tokens ?? prev?.prompt_tokens ?? 0;
-                    const completionTokens: number = chunk.usage.completion_tokens ?? prev?.completion_tokens ?? 0;
-                    const totalTokens: number = chunk.usage.total_tokens ?? (promptTokens + completionTokens);
-                    const cachedTokens: number = chunk.usage.cached_tokens ?? (chunk.usage as any).prompt_tokens_details?.cached_tokens ?? prev?.cached_tokens ?? 0;
-                    iterationUsage = {
-                        prompt_tokens: promptTokens,
-                        completion_tokens: completionTokens,
-                        total_tokens: totalTokens,
-                        cached_tokens: cachedTokens,
-                    };
+                    iterationUsage = coalesceTokenUsage(iterationUsage, chunk.usage);
                 }
 
                 let updated = false;
@@ -267,8 +270,20 @@ export async function* runAgentLoop({
             }
 
             if (iterationUsage) {
+                const durationMs = Date.now() - startTime;
+                const ttftMs = firstTokenTime !== null ? Math.max(0, firstTokenTime - startTime) : undefined;
+                const providerName = provider.name || 'unknown';
+
                 currentUsageTokens = iterationUsage.prompt_tokens + (iterationUsage.completion_tokens || 0);
-                yield { type: 'usage', usage: iterationUsage };
+                yield {
+                    type: 'usage',
+                    usage: iterationUsage,
+                    durationMs,
+                    ...(ttftMs !== undefined ? { ttftMs } : {}),
+                    ...(lastStopReason !== undefined ? { stopReason: lastStopReason } : {}),
+                    model,
+                    provider: providerName,
+                };
 
                 const contextResult = maybeCreateContextLevelFlag({
                     currentUsageTokens,

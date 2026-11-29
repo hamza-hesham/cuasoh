@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react';
-import type { ChatMessage, ProviderConnectionConfig, ReasoningEffortLevel } from '../providers/types.js';
+import type { ChatMessage, ProviderConnectionConfig, ReasoningEffortLevel, TokenUsage } from '../providers/types.js';
 import type { AIProvider } from '../providers/types.js';
 import { toolRegistry } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
@@ -16,6 +16,15 @@ interface RunningTool {
     callId?: string;
 }
 
+export interface UsageReport {
+    usage: TokenUsage;
+    durationMs?: number | undefined;
+    ttftMs?: number | undefined;
+    stopReason?: string | undefined;
+    model?: string | undefined;
+    provider?: string | undefined;
+}
+
 interface UseChatOptions {
     provider: AIProvider;
     providerConfig?: ProviderConnectionConfig;
@@ -25,7 +34,7 @@ interface UseChatOptions {
     agentMode?: AgentMode;
     thinking?: boolean;
     reasoningEffort?: ReasoningEffortLevel | undefined;
-    onTokenUsage?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cached_tokens?: number }) => void;
+    onTokenUsage?: (report: UsageReport) => void;
 }
 
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, onTokenUsage }: UseChatOptions) {
@@ -75,6 +84,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 model,
                 userText: trimmedContent,
                 signal: controller.signal,
+                sessionId: targetSessionId,
+                ...(sessionSnapshot?.rootPath ? { projectPath: sessionSnapshot.rootPath } : {}),
             }).then(title => {
                 if (!title) return;
                 if (sessionStore.getSnapshot()?.id === targetSessionId) {
@@ -151,7 +162,14 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                     }
                     case 'usage':
                         if (onTokenUsage && isCurrentTurn()) {
-                            onTokenUsage(event.usage);
+                            onTokenUsage({
+                                usage: event.usage,
+                                durationMs: event.durationMs,
+                                ttftMs: event.ttftMs,
+                                stopReason: event.stopReason,
+                                model: event.model,
+                                provider: event.provider,
+                            });
                         }
                         break;
                     case 'history_update':

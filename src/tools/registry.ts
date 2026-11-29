@@ -10,6 +10,7 @@ import type {
 import { ToolError } from "./types.js";
 import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
 import { sessionStore } from "../state/SessionProvider.js";
+import { recordToolUsage } from "../state/usageStore.js";
 import { sanitizeOutput } from "./output/sanitize.js";
 import { truncate } from "./output/truncate.js";
 import { spillToDisk } from "./output/spill.js";
@@ -173,8 +174,33 @@ export class ToolRegistry {
         ctx: ToolContext,
         confirm?: ConfirmationCallback
     ): Promise<ToolResult> {
+        const startTime = Date.now();
         const result = await this.run(name, args, ctx, confirm);
-        return this.finalize(name, result, ctx);
+        const finalized = await this.finalize(name, result, ctx);
+
+        const session = sessionStore.getSnapshot();
+        const sessionId = ctx.sessionId ?? session?.id;
+        const projectPath = session?.rootPath;
+        const durationMs = finalized.metadata?.durationMs ?? (Date.now() - startTime);
+        const guardVerdict = finalized.metadata?.guardVerdict;
+        const classifierTier = finalized.metadata?.classifierTier ?? guardVerdict?.tier;
+        const classifierCategory = finalized.metadata?.classifierCategory ?? guardVerdict?.category;
+
+        recordToolUsage({
+            ...(sessionId ? { sessionId } : {}),
+            ...(projectPath ? { projectPath } : {}),
+            ...(ctx.agentId ? { agentId: ctx.agentId } : {}),
+            ...(ctx.agentRole ? { agentRole: ctx.agentRole } : {}),
+            toolName: name,
+            status: finalized.status,
+            durationMs,
+            ...(classifierTier ? { classifierTier } : {}),
+            ...(classifierCategory ? { classifierCategory } : {}),
+            ...(guardVerdict?.action ? { guardAction: guardVerdict.action } : {}),
+            ...(finalized.metadata?.truncated ? { truncated: true } : {}),
+        });
+
+        return finalized;
     }
 
     /**
