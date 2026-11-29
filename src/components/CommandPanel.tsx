@@ -7,6 +7,18 @@ export interface CommandItem {
     description: string;
 }
 
+export function filterCommands(commands: CommandItem[], input: string): CommandItem[] {
+    if (!input.startsWith('/') || /\s/.test(input)) {
+        return [];
+    }
+    const query = input.toLowerCase();
+    return commands.filter((cmd) => cmd.name.toLowerCase().startsWith(query));
+}
+
+export function shouldShowCommandPanel(input: string, commands: CommandItem[]): boolean {
+    return filterCommands(commands, input).length > 0;
+}
+
 export interface CommandPanelProps {
     visible: boolean;
     commands: CommandItem[];
@@ -30,10 +42,9 @@ export function CommandPanel({
     const [scrollOffset, setScrollOffset] = useState(0);
     const scrollRef = useRef<ScrollViewRef | null>(null);
 
-    const trimmed = input.trim().toLowerCase();
     const filteredCommands = useMemo(() => {
-        return commands.filter((cmd) => cmd.name.toLowerCase().startsWith(trimmed));
-    }, [commands, trimmed]);
+        return filterCommands(commands, input);
+    }, [commands, input]);
 
     const safeIndex = filteredCommands.length === 0
         ? 0
@@ -51,7 +62,7 @@ export function CommandPanel({
         setSelectedIndex(0);
         setScrollOffset(0);
         scrollRef.current?.scrollTo(0);
-    }, [trimmed, visible]);
+    }, [input, visible]);
 
     // Keep selected item in view
     useEffect(() => {

@@ -14,6 +14,7 @@ import * as os from "os";
  *       cache/
  *       skills/
  *       projects/
+ *       usage/                    append-only monthly usage & tool ledgers
  *     sessions/
  *       <id>/                   one directory per session
  *         session.json
@@ -54,6 +55,10 @@ export function getUserSkillsDir(): string {
 
 export function getProjectsDir(): string {
     return path.join(getCoreDir(), "projects");
+}
+
+export function getUsageDir(): string {
+    return path.join(getCoreDir(), "usage");
 }
 
 /**

@@ -25,6 +25,8 @@ export const commands = [
     { name: "/providers", description: "Open provider manager (view/edit all providers)" },
     { name: "/systemone", description: "Select provider and decision model for System One" },
     { name: "/sessions", description: "Open sessions manager (resume/new/delete sessions)" },
+    { name: "/stats", description: "View usage statistics and token/cost breakdown" },
+    { name: "/usage", description: "Alias of /stats" },
     { name: "/settings", description: "Open settings" },
     { name: "/dirs", description: "Open allowed directories manager (view/add/remove dirs)" },
     { name: "/auto", description: "Toggle auto accept edits" },

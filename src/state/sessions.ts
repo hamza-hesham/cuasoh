@@ -53,6 +53,8 @@ export type Session = {
     tokensIn: number;
     tokensOut: number;
     tokensCache?: number;
+    tokensCacheWrite?: number;
+    costUsd?: number;
     lastPromptTokens: number;
     contextLength: number;
     messages: Array<ChatMessage>;
@@ -140,6 +142,8 @@ export function serializeSessionMetadata(session: Session): string {
         tokensIn: session.tokensIn ?? 0,
         tokensOut: session.tokensOut ?? 0,
         tokensCache: session.tokensCache ?? 0,
+        tokensCacheWrite: session.tokensCacheWrite ?? 0,
+        costUsd: session.costUsd ?? 0,
         lastPromptTokens: session.lastPromptTokens ?? 0,
         contextLength: session.contextLength ?? 131_072,
         agentMode: session.agentMode || "plan",
@@ -529,6 +533,8 @@ export async function loadSession(
                 tokensIn: parsedMeta.tokensIn ?? 0,
                 tokensOut: parsedMeta.tokensOut ?? 0,
                 tokensCache: parsedMeta.tokensCache ?? 0,
+                tokensCacheWrite: parsedMeta.tokensCacheWrite ?? 0,
+                costUsd: parsedMeta.costUsd ?? 0,
                 lastPromptTokens: parsedMeta.lastPromptTokens ?? 0,
                 contextLength: parsedMeta.contextLength ?? 131_072,
                 agentMode: parsedMeta.agentMode || "plan",
@@ -618,6 +624,8 @@ export async function loadSession(
             tokensIn: parsedMeta.tokensIn ?? 0,
             tokensOut: parsedMeta.tokensOut ?? 0,
             tokensCache: parsedMeta.tokensCache ?? 0,
+            tokensCacheWrite: parsedMeta.tokensCacheWrite ?? 0,
+            costUsd: parsedMeta.costUsd ?? 0,
             lastPromptTokens: parsedMeta.lastPromptTokens ?? 0,
             contextLength: parsedMeta.contextLength ?? 131_072,
             agentMode: parsedMeta.agentMode || "plan",
@@ -860,6 +868,9 @@ function writeSessionIndexSync(session: Session): void {
             taskCount: (session.tasks || []).length,
             tokensIn: session.tokensIn,
             tokensOut: session.tokensOut,
+            tokensCache: session.tokensCache ?? 0,
+            tokensCacheWrite: session.tokensCacheWrite ?? 0,
+            costUsd: session.costUsd ?? 0,
             contextLength: session.contextLength,
         });
 
@@ -1277,6 +1288,9 @@ export type SessionSummary = {
     taskCount: number;
     tokensIn: number;
     tokensOut: number;
+    tokensCache: number;
+    tokensCacheWrite: number;
+    costUsd: number;
     contextLength: number;
 };
 
@@ -1371,6 +1385,9 @@ function normalizeSummary(entry: any): SessionSummary {
         taskCount: Number(entry.taskCount) || 0,
         tokensIn: Number(entry.tokensIn) || 0,
         tokensOut: Number(entry.tokensOut) || 0,
+        tokensCache: Number(entry.tokensCache) || 0,
+        tokensCacheWrite: Number(entry.tokensCacheWrite) || 0,
+        costUsd: Number(entry.costUsd) || 0,
         contextLength: Number(entry.contextLength) || 131_072,
     };
 }
@@ -1479,6 +1496,9 @@ export async function updateSessionIndexEntry(
         taskCount: (session.tasks || []).length,
         tokensIn: session.tokensIn,
         tokensOut: session.tokensOut,
+        tokensCache: session.tokensCache ?? 0,
+        tokensCacheWrite: session.tokensCacheWrite ?? 0,
+        costUsd: session.costUsd ?? 0,
         contextLength: session.contextLength,
     });
 

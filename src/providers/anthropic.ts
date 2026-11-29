@@ -181,9 +181,11 @@ export class AnthropicProvider implements AIProvider {
         let currentToolName = "";
         let currentToolInput = "";
         let toolCallsAccumulated: any[] = [];
+        let uncachedInputTokens = 0;
         let promptTokens = 0;
         let completionTokens = 0;
         let cachedTokens = 0;
+        let cacheWriteTokens = 0;
         let hasUsage = false;
 
         for await (const event of stream) {
@@ -195,8 +197,10 @@ export class AnthropicProvider implements AIProvider {
                 const cacheRead = u.cache_read_input_tokens ?? 0;
                 const cacheWrite = u.cache_creation_input_tokens ?? 0;
                 const uncachedInput = u.input_tokens ?? 0;
-                promptTokens = uncachedInput + cacheRead + cacheWrite;
+                uncachedInputTokens = uncachedInput;
                 cachedTokens = cacheRead;
+                cacheWriteTokens = cacheWrite;
+                promptTokens = uncachedInput + cacheRead + cacheWrite;
                 completionTokens = u.output_tokens ?? 0;
                 hasUsage = true;
             }
@@ -206,8 +210,26 @@ export class AnthropicProvider implements AIProvider {
             }
 
             if (event.type === "message_delta" && event.usage) {
-                if (event.usage.output_tokens !== undefined) {
+                if (typeof event.usage.output_tokens === "number") {
                     completionTokens = event.usage.output_tokens;
+                    hasUsage = true;
+                }
+                if (
+                    typeof event.usage.input_tokens === "number" ||
+                    typeof event.usage.cache_read_input_tokens === "number" ||
+                    typeof event.usage.cache_creation_input_tokens === "number"
+                ) {
+                    if (typeof event.usage.input_tokens === "number") {
+                        uncachedInputTokens = event.usage.input_tokens;
+                    }
+                    if (typeof event.usage.cache_read_input_tokens === "number") {
+                        cachedTokens = event.usage.cache_read_input_tokens;
+                    }
+                    if (typeof event.usage.cache_creation_input_tokens === "number") {
+                        cacheWriteTokens = event.usage.cache_creation_input_tokens;
+                    }
+                    promptTokens = uncachedInputTokens + cachedTokens + cacheWriteTokens;
+                    hasUsage = true;
                 }
             }
 
@@ -259,6 +281,7 @@ export class AnthropicProvider implements AIProvider {
                         completion_tokens: completionTokens,
                         total_tokens: promptTokens + completionTokens,
                         cached_tokens: cachedTokens,
+                        ...(cacheWriteTokens > 0 ? { cache_write_tokens: cacheWriteTokens } : {}),
                     };
                 }
             }

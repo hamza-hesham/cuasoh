@@ -468,11 +468,20 @@ export class OpenAIProvider implements AIProvider {
 
             if ((chunk as any).usage) {
                 const u = (chunk as any).usage;
+                const promptTokens = u.prompt_tokens ?? 0;
+                const completionTokens = u.completion_tokens ?? 0;
+                const cachedTokens = u.prompt_tokens_details?.cached_tokens ?? u.cached_tokens ?? 0;
+                const cacheWriteTokens = u.prompt_tokens_details?.cache_write_tokens ?? u.cache_creation_input_tokens ?? 0;
+                const reasoningTokens = u.completion_tokens_details?.reasoning_tokens ?? 0;
+                const providerCost = typeof u.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0 ? u.cost : undefined;
                 result.usage = {
-                    prompt_tokens: u.prompt_tokens ?? 0,
-                    completion_tokens: u.completion_tokens ?? 0,
-                    total_tokens: u.total_tokens ?? ((u.prompt_tokens ?? 0) + (u.completion_tokens ?? 0)),
-                    cached_tokens: u.prompt_tokens_details?.cached_tokens ?? u.cached_tokens ?? 0,
+                    prompt_tokens: promptTokens,
+                    completion_tokens: completionTokens,
+                    total_tokens: u.total_tokens ?? (promptTokens + completionTokens),
+                    cached_tokens: cachedTokens,
+                    ...(cacheWriteTokens > 0 ? { cache_write_tokens: cacheWriteTokens } : {}),
+                    ...(reasoningTokens > 0 ? { reasoning_tokens: reasoningTokens } : {}),
+                    ...(providerCost !== undefined ? { provider_cost_usd: providerCost } : {}),
                 };
             }
 

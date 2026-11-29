@@ -22,7 +22,7 @@ const mockAgents = vi.hoisted(() => [
         endTime: Date.now(),
         currentTool: undefined,
         lastMessage: "Finished scanning 42 files across src/components and src/helpers without issues.",
-        usage: { tokensIn: 14500, tokensOut: 2300, tokensCache: 8000, turns: 4 },
+        usage: { tokensIn: 14500, tokensOut: 2300, tokensCache: 8000, tokensCacheWrite: 1200, costUsd: 0.18, turns: 4 },
     },
 ]);
 
@@ -102,7 +102,10 @@ describe("TasksView, SubAgentsView, ShellTasksView terminal width compatibility"
         }
 
         const wideLines = await renderView(<SubAgentsView terminalHeight={28} terminalWidth={120} scrollRef={ref} />, 120);
-        expect(wideLines.join("\n")).toContain("Sub-Agents (0 running / 1 total)");
+        const wideText = wideLines.join("\n");
+        expect(wideText).toContain("Sub-Agents (0 running / 1 total)");
+        expect(wideText).toContain("W: 1.2k");
+        expect(wideText).toContain("$0.18");
     });
 
     it("renders ShellTasksView cleanly within narrow and wide widths", async () => {

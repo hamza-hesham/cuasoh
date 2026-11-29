@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { useSessionsManager } from '../hooks/useSessionsManager.js';
+import { formatCost } from '../helpers/pricing.js';
 import type { Session, SessionSummary } from '../state/sessions.js';
 
 interface SessionsManagerProps {
@@ -248,7 +249,19 @@ function SessionRow({
                     <Text color="gray">ID: {session.id}{projectName ? ` · ${clip(projectName)}` : ''}</Text>
                     {session.rootPath && <Text color="gray">{clip(session.rootPath)}</Text>}
                     <Text color="gray">
-                        {clip(`${session.agentMode} · ${formatTokens(session.tokensIn)} in · ${formatTokens(session.tokensOut)} out · ${session.taskCount} tasks`)}
+                        {clip(
+                            `${session.agentMode} · ${formatTokens(session.tokensIn)} in` +
+                            (session.tokensCache > 0 && session.tokensCacheWrite > 0
+                                ? ` (${formatTokens(session.tokensCache)} cache, ${formatTokens(session.tokensCacheWrite)} write)`
+                                : session.tokensCache > 0
+                                    ? ` (${formatTokens(session.tokensCache)} cache)`
+                                    : session.tokensCacheWrite > 0
+                                        ? ` (${formatTokens(session.tokensCacheWrite)} write)`
+                                        : '') +
+                            ` · ${formatTokens(session.tokensOut)} out` +
+                            (session.costUsd > 0 ? ` · ${formatCost(session.costUsd, { compact: true })}` : '') +
+                            ` · ${session.taskCount} tasks`
+                        )}
                     </Text>
                 </Box>
             )}

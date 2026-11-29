@@ -14,8 +14,9 @@ import {
 } from "../../../helpers/systemOne.js";
 import { getProvider, listProviders, registerProvider } from "../../../providers/registry.js";
 import { OpenAIProvider } from "../../../providers/openai.js";
-import type { ChatMessage } from "../../../providers/types.js";
+import type { ChatMessage, TokenUsage } from "../../../providers/types.js";
 import { sessionStore } from "../../../state/SessionProvider.js";
+import { coalesceTokenUsage, recordLlmUsage } from "../../../state/usageStore.js";
 import { getSessionDir } from "../../../state/paths.js";
 import {
     getAllowedPaths,
@@ -242,9 +243,11 @@ export async function classifyWithSystemOne(
     sysOneConfig: ResolvedSystemOneConfig,
     signal?: AbortSignal,
     analysis?: ParsedShellAnalysis,
+    sessionId?: string,
 ): Promise<ClassificationVerdict> {
     checkCancelled(signal);
 
+    const callStart = Date.now();
     const response = await querySystemOne({
         model: sysOneConfig.model,
         baseUrl: sysOneConfig.baseUrl,
@@ -255,6 +258,27 @@ export async function classifyWithSystemOne(
     });
 
     checkCancelled(signal);
+
+    if (response.usage) {
+        const promptTokens = response.usage.prompt_tokens ?? response.usage.input_tokens ?? 0;
+        const completionTokens = response.usage.completion_tokens ?? response.usage.output_tokens ?? 0;
+        const usage: TokenUsage = {
+            prompt_tokens: promptTokens,
+            completion_tokens: completionTokens,
+            total_tokens: response.usage.total_tokens ?? (promptTokens + completionTokens),
+            ...(typeof response.usage.cost === "number" ? { provider_cost_usd: response.usage.cost } : {}),
+        };
+        recordLlmUsage({
+            source: "system_one",
+            provider: sysOneConfig.provider || "system_one",
+            baseUrl: sysOneConfig.baseUrl,
+            model: response.model ?? sysOneConfig.model,
+            usage,
+            sessionId: sessionId ?? sessionStore.getSnapshot()?.id,
+            projectPath: context.projectRoot,
+            durationMs: Date.now() - callStart,
+        });
+    }
 
     const riskProb = response.answers.is_risky.noul;
     const userAuthProb = response.answers.user_authorized?.noul ?? 0;
@@ -461,6 +485,7 @@ export async function classifyWithLLM(
     deps?: LLMClassifierDeps,
     signal?: AbortSignal,
     analysis?: ParsedShellAnalysis,
+    sessionId?: string,
 ): Promise<ClassificationVerdict> {
     checkCancelled(signal);
 
@@ -472,6 +497,7 @@ export async function classifyWithLLM(
         { role: "user", content: JSON.stringify(modelState(context, analysis), null, 2) },
     ];
 
+    const callStart = Date.now();
     const stream = resolved.provider.chat({
         model: resolved.model,
         messages,
@@ -485,9 +511,16 @@ export async function classifyWithLLM(
 
     let raw = "";
     let rawThinking = "";
+    let firstTokenTime: number | null = null;
+    let iterationUsage: TokenUsage | null = null;
+    let stopReason: string | undefined = undefined;
 
     for await (const chunk of stream) {
         checkCancelled(signal);
+
+        if (firstTokenTime === null && (chunk.content || chunk.thinking)) {
+            firstTokenTime = Date.now();
+        }
 
         if (chunk.content) {
             raw += chunk.content;
@@ -496,9 +529,32 @@ export async function classifyWithLLM(
         if (chunk.thinking) {
             rawThinking += chunk.thinking;
         }
+
+        if (chunk.usage) {
+            iterationUsage = coalesceTokenUsage(iterationUsage, chunk.usage);
+        }
+
+        if (chunk.stopReason !== undefined) {
+            stopReason = chunk.stopReason;
+        }
     }
 
     checkCancelled(signal);
+
+    if (iterationUsage) {
+        recordLlmUsage({
+            source: "classifier",
+            provider: resolved.provider.name || "unknown",
+            baseUrl: resolved.providerConfig?.baseUrl,
+            model: resolved.model,
+            usage: iterationUsage,
+            sessionId: sessionId ?? sessionStore.getSnapshot()?.id,
+            projectPath: context.projectRoot,
+            durationMs: Date.now() - callStart,
+            ...(firstTokenTime !== null ? { ttftMs: Math.max(0, firstTokenTime - callStart) } : {}),
+            ...(stopReason ? { stopReason } : {}),
+        });
+    }
 
     const parsed = parseLLMClassifierResponse(raw) ?? parseLLMClassifierResponse(rawThinking);
 
@@ -650,7 +706,7 @@ export async function classifyShellCommand(options: ClassifyShellCommandOptions)
         if (systemOne) {
             tier = "system_one";
             try {
-                const sysVerdict = await classifyWithSystemOne(context, systemOne, signal, analysis);
+                const sysVerdict = await classifyWithSystemOne(context, systemOne, signal, analysis, sessionId);
                 if (!sysVerdict.uncertain && !(mustEscalate && sysVerdict.decision === "allow")) {
                     return finish(sysVerdict);
                 }
@@ -668,7 +724,7 @@ export async function classifyShellCommand(options: ClassifyShellCommandOptions)
         const deps = options.llmDeps ?? await resolveActiveLLMDeps(fallbackConfig);
         checkCancelled(signal);
 
-        return finish(await classifyWithLLM(context, deps, signal, analysis));
+        return finish(await classifyWithLLM(context, deps, signal, analysis, sessionId));
     } catch (error) {
         if (signal?.aborted || (error as Error)?.name === "AbortError") {
             return cancellationVerdict(tier);

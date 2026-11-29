@@ -14,6 +14,7 @@ import { initializeModelCache, syncModelsInBackground } from './helpers/modelsSy
 import { captureStartupEnv } from './helpers/startupEnv.js';
 import { setupTools } from './tools/setup.js';
 import { toolRegistry } from './tools/registry.js';
+import { flushUsage } from './state/usageStore.js';
 
 const CONFIG_FILE = getConfigFile();
 
@@ -150,7 +151,8 @@ function CtrlCExitGuard() {
     useInput((input, key) => {
         if (!key.ctrl || (input !== 'c' && input !== '\u0003')) return;
         if (Date.now() - lastCtrlCRef.current < DOUBLE_CTRL_C_WINDOW_MS) {
-            process.exit(0);
+            void flushUsage().finally(() => process.exit(0));
+            return;
         }
         lastCtrlCRef.current = Date.now();
         exitHintStore.set('Press Ctrl+C again to exit.');

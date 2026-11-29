@@ -6,6 +6,8 @@ export interface SubAgentUsage {
     tokensIn: number;
     tokensOut: number;
     tokensCache: number;
+    tokensCacheWrite?: number | undefined;
+    costUsd?: number | undefined;
     /** Number of LLM iterations that reported usage. */
     turns: number;
 }
