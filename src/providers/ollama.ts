@@ -26,15 +26,23 @@ function buildPendingImagesPrefix(images: ImageAttachment[]): string {
         : "Attached image(s) from the preceding tool result:";
 }
 
-export function mapMessages(messages: ChatMessage[]) {
+export function mapMessages(
+    messages: ChatMessage[],
+    options?: { preserveInterleavedReasoning?: boolean }
+) {
     let pendingToolImages: ImageAttachment[] = [];
     const result: Array<{
         role: string;
         content: string;
+        thinking?: string;
         tool_calls?: ChatMessage["tool_calls"];
         tool_name?: string;
         images?: string[];
     }> = [];
+
+    const filtered = messages.filter((m) => m.role !== "command");
+    const lastUserIdx = filtered.findLastIndex((m) => m.role === "user");
+    const preserveInterleaved = options?.preserveInterleavedReasoning !== false;
 
     const flushPendingToolImagesAsUser = () => {
         if (pendingToolImages.length === 0) return;
@@ -46,7 +54,8 @@ export function mapMessages(messages: ChatMessage[]) {
         pendingToolImages = [];
     };
 
-    for (const m of messages.filter((m) => m.role !== "command")) {
+    for (let i = 0; i < filtered.length; i++) {
+        const m = filtered[i]!;
         if (m.role === "tool") {
             result.push({
                 role: "tool",
@@ -93,9 +102,13 @@ export function mapMessages(messages: ChatMessage[]) {
 
         flushPendingToolImagesAsUser();
 
+        const isCurrentTurn = i > lastUserIdx;
         result.push({
             role: m.role,
             content: m.content,
+            ...(preserveInterleaved && isCurrentTurn && m.role === "assistant" && m.thinking
+                ? { thinking: m.thinking }
+                : {}),
             ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
         });
     }
@@ -203,7 +216,9 @@ export class OllamaProvider implements AIProvider {
 
         const chatOptions: any = {
             model: options.model,
-            messages: mapMessages(options.messages),
+            messages: mapMessages(options.messages, {
+                preserveInterleavedReasoning: options.thinking !== false,
+            }),
             stream: true,
             // thinking: true,
             options: {

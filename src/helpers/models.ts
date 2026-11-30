@@ -3,6 +3,7 @@ import {
     CONTEXT_LENGTH,
     DEFAULT_OPENAI_BASE_URL,
     DEFAULT_REASONING_EFFORT,
+    type ModelInterleavedSpec,
     type ModelReasoningSpec,
     type ReasoningOption,
     type ReasoningEffortLevel,
@@ -11,6 +12,7 @@ import {
 export {
     DEFAULT_OPENAI_BASE_URL,
     DEFAULT_REASONING_EFFORT,
+    type ModelInterleavedSpec,
     type ModelReasoningSpec,
     type ReasoningOption,
     type ReasoningEffortLevel,
@@ -44,7 +46,11 @@ export interface ResolvedModel {
     defaultEffort?: string | undefined;
     supportsNoneEffort: boolean;
     modernTokenParam: boolean;
-    interleaved?: { field: string } | undefined;
+    interleaved?: ModelInterleavedSpec | undefined;
+}
+
+export function getInterleavedField(interleaved?: ModelInterleavedSpec): string | undefined {
+    return interleaved && typeof interleaved === "object" ? interleaved.field : undefined;
 }
 
 /**
@@ -128,7 +134,12 @@ function mergeSpec(existing: ModelReasoningSpec | undefined, incoming: ModelReas
         ? existing.reasoning_options
         : incoming.reasoning_options;
     const modernTokenParam = existing.modernTokenParam ?? incoming.modernTokenParam;
-    const interleaved = existing.interleaved ?? incoming.interleaved;
+    const interleaved =
+        existing.interleaved && typeof existing.interleaved === 'object'
+            ? existing.interleaved
+            : incoming.interleaved && typeof incoming.interleaved === 'object'
+                ? incoming.interleaved
+                : (existing.interleaved ?? incoming.interleaved);
 
     return {
         reasoning: existing.reasoning || incoming.reasoning,
@@ -172,6 +183,15 @@ function parseModelCost(raw: any): ModelCostSpec | undefined {
         ...(typeof raw.reasoning === 'number' && Number.isFinite(raw.reasoning) ? { reasoning: raw.reasoning } : {}),
         ...(over200k ? { context_over_200k: over200k } : {}),
     };
+}
+
+function parseInterleavedSpec(raw: unknown): ModelInterleavedSpec | undefined {
+    if (raw === true) return true;
+    if (raw && typeof raw === 'object' && 'field' in raw && typeof raw.field === 'string') {
+        const field = raw.field.trim();
+        if (field) return { field };
+    }
+    return undefined;
 }
 
 function mergeCostSpec(existing: ModelCostSpec | undefined, incoming: ModelCostSpec, isCanonical: boolean): ModelCostSpec {
@@ -218,10 +238,11 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
 
             if (hasReasoning || contextLength) {
                 const modernToken = isModernTokenModelName(modelId, hasReasoning, providerKey);
+                const interleaved = parseInterleavedSpec(modelMeta.interleaved);
                 const spec: ModelReasoningSpec = {
                     reasoning: hasReasoning,
                     reasoning_options: modelMeta.reasoning_options || [],
-                    ...(modelMeta.interleaved ? { interleaved: modelMeta.interleaved } : {}),
+                    ...(interleaved ? { interleaved } : {}),
                     ...(contextLength ? { contextLength } : {}),
                     ...(modernToken ? { modernTokenParam: true } : {}),
                 };

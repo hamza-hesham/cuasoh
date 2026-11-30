@@ -238,7 +238,7 @@ describe('models.dev Capability Resolution', () => {
             expect(deepseekR1.reasoning).toBe(true);
             // Intrinsic reasoning: no effort options!
             expect(getEffortOption(deepseekR1)).toBeUndefined();
-            expect(deepseekR1.interleaved?.field).toBe('reasoning_content');
+            expect(deepseekR1.interleaved).toEqual({ field: 'reasoning_content' });
 
             const gpt4o = resolveModelReasoning('gpt-4o');
             expect(gpt4o.reasoning).toBe(false);

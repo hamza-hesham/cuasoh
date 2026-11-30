@@ -3,10 +3,12 @@ export type ReasoningOption =
     | { type: "budget_tokens"; min?: number; max?: number }
     | { type: "toggle" };
 
+export type ModelInterleavedSpec = true | { readonly field: string };
+
 export interface ModelReasoningSpec {
     readonly reasoning: boolean;
     readonly reasoning_options?: readonly ReasoningOption[];
-    readonly interleaved?: { field: string };
+    readonly interleaved?: ModelInterleavedSpec;
     readonly modernTokenParam?: boolean;
     readonly contextLength?: number;
 }

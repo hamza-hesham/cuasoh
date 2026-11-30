@@ -6,6 +6,7 @@ import {
     type ReasoningEffortLevel,
 } from "../constants/models.js";
 import {
+    getInterleavedField,
     resolveModel,
     resolveModelReasoning,
     resolveDefaultEffort,
@@ -15,7 +16,12 @@ import {
 } from "../helpers/models.js";
 import { filterModelsByPurpose, inferModelType } from "../helpers/modelTypes.js";
 import { getRegistryProviderModelType, resolveProviderBaseUrl } from "../helpers/providerRegistry.js";
-import { ThinkTagParser } from "./thinkTagParser.js";
+import {
+    type InterleavedReasoningMode,
+    StreamReasoningParser,
+    attachInterleavedReasoning,
+    resolveInterleavedReasoningMode,
+} from "./reasoning.js";
 
 function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatCompletionTool[] {
     if (!tools || tools.length === 0) return [];
@@ -55,11 +61,35 @@ function buildImageContentParts(images: ImageAttachment[]): OpenAI.Chat.Completi
     return parts;
 }
 
-export function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+export interface MapMessagesOptions {
+    interleavedReasoning?: InterleavedReasoningMode | undefined;
+}
+
+export function mapMessages(
+    messages: ChatMessage[],
+    options?: MapMessagesOptions
+): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
     const pendingToolCallIds: string[] = [];
     let fallbackIdCounter = 0;
     let pendingToolImages: ImageAttachment[] = [];
     const result: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [];
+
+    const filtered = messages.filter((m) => m.role !== "command");
+    // Compute the turn boundary on raw input messages before synthetic image user messages are injected.
+    const lastUserIdx = filtered.findLastIndex((m) => m.role === "user");
+    const mode = options?.interleavedReasoning;
+    const currentTurnAssistants = filtered.slice(lastUserIdx + 1).filter((m) => m.role === "assistant");
+    const hasObservedReasoningContent = currentTurnAssistants.some(
+        (m) => m.metadata?.reasoningField === "reasoning_content"
+    );
+    const hasObservedOtherReasoning = currentTurnAssistants.some(
+        (m) =>
+            (m.metadata?.reasoningDetails && m.metadata.reasoningDetails.length > 0) ||
+            (m.metadata?.reasoningField !== undefined && m.metadata.reasoningField !== "reasoning_content")
+    );
+    const requireReasoningContent =
+        mode?.kind === "compat" &&
+        (hasObservedReasoningContent || (mode.requireReasoningContentOnToolCalls && !hasObservedOtherReasoning));
 
     const flushPendingToolImagesAsUser = () => {
         if (pendingToolImages.length === 0) return;
@@ -73,7 +103,9 @@ export function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.Ch
         pendingToolImages = [];
     };
 
-    for (const m of messages.filter(m => m.role !== "command")) {
+    for (let i = 0; i < filtered.length; i++) {
+        const m = filtered[i]!;
+
         if (m.role === "tool") {
             const toolCallId = m.tool_call_id || pendingToolCallIds.shift() || "1";
             result.push({ role: "tool" as const, tool_call_id: toolCallId, content: m.content });
@@ -108,23 +140,33 @@ export function mapMessages(messages: ChatMessage[]): OpenAI.Chat.Completions.Ch
 
         flushPendingToolImagesAsUser();
 
-        if (m.role === "assistant" && m.tool_calls) {
-            result.push({
+        if (m.role === "assistant") {
+            const param: Record<string, any> = {
                 role: "assistant" as const,
-                content: m.content || null,
-                tool_calls: m.tool_calls.map((tc) => {
-                    const id = tc.id || `call_${fallbackIdCounter++}`;
-                    pendingToolCallIds.push(id);
-                    return {
-                        id: id,
-                        type: "function" as const,
-                        function: {
-                            name: tc.function.name,
-                            arguments: typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments)
-                        },
-                    };
-                }),
-            });
+                content: m.tool_calls ? (m.content || null) : m.content,
+                ...(m.tool_calls
+                    ? {
+                        tool_calls: m.tool_calls.map((tc) => {
+                            const id = tc.id || `call_${fallbackIdCounter++}`;
+                            pendingToolCallIds.push(id);
+                            return {
+                                id,
+                                type: "function" as const,
+                                function: {
+                                    name: tc.function.name,
+                                    arguments: typeof tc.function.arguments === "string"
+                                        ? tc.function.arguments
+                                        : JSON.stringify(tc.function.arguments),
+                                },
+                            };
+                        }),
+                    }
+                    : {}),
+            };
+            if (mode && i > lastUserIdx) {
+                attachInterleavedReasoning(param, m, mode, requireReasoningContent);
+            }
+            result.push(param as OpenAI.Chat.Completions.ChatCompletionMessageParam);
             continue;
         }
 
@@ -202,10 +244,19 @@ export function buildChatParams(
     const spec = resolveModelReasoning(options.model);
     const isOpenRouterEndpoint = isOpenRouter(baseUrl, providerName);
     const isOpenAI = isOpenAIEndpoint(baseUrl);
+    const interleavedReasoning = resolveInterleavedReasoningMode({
+        baseUrl,
+        providerName,
+        spec,
+        thinking: options.thinking,
+    });
 
     const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
         model: options.model,
-        messages: mapMessages(options.messages),
+        messages: mapMessages(
+            options.messages,
+            interleavedReasoning ? { interleavedReasoning } : undefined
+        ),
         stream: true,
         // @ts-ignore
         stream_options: { include_usage: true },
@@ -449,7 +500,7 @@ export class OpenAIProvider implements AIProvider {
         responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
         const client = this.createClient(options.config);
-        const baseUrl = options.config?.baseUrl || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL;
+        const baseUrl = this.resolveBaseUrl(options.config);
         const requestParams = buildChatParams(options, baseUrl, this.name);
         const spec = resolveModelReasoning(options.model);
 
@@ -458,8 +509,10 @@ export class OpenAIProvider implements AIProvider {
             : await client.chat.completions.create(requestParams);
 
         const accumulator = new ToolCallAccumulator();
-        const thinkTagParser = new ThinkTagParser();
-        let hasDeltaReasoning = false;
+        const preferredReasoningField = isOpenRouter(baseUrl, this.name)
+            ? "reasoning"
+            : getInterleavedField(spec.interleaved);
+        const reasoningParser = new StreamReasoningParser(preferredReasoningField);
 
         for await (const chunk of stream) {
             if (options.signal?.aborted) break;
@@ -485,32 +538,7 @@ export class OpenAIProvider implements AIProvider {
                 };
             }
 
-            // Check out-of-band reasoning fields (DeepSeek, OpenRouter, Groq, Gemini compat, interleaved)
-            const interleavedKey = spec.interleaved?.field;
-            const thinkingDelta = (interleavedKey ? delta?.[interleavedKey] : undefined) ??
-                delta?.reasoning_content ??
-                delta?.reasoning ??
-                delta?.thought;
-
-            if (thinkingDelta) {
-                hasDeltaReasoning = true;
-                result.thinking = thinkingDelta;
-            }
-
-            if (delta?.content) {
-                if (hasDeltaReasoning) {
-                    result.content = delta.content;
-                } else {
-                    const parsed = thinkTagParser.feed(delta.content);
-                    if (parsed.thinking) {
-                        result.thinking = (result.thinking || "") + parsed.thinking;
-                    }
-                    if (parsed.content) {
-                        result.content = parsed.content;
-                    }
-                }
-            }
-
+            Object.assign(result, reasoningParser.processDelta(delta));
             accumulator.processDeltas(delta?.tool_calls);
 
             const finishReason = chunk.choices[0]?.finish_reason;
@@ -520,26 +548,36 @@ export class OpenAIProvider implements AIProvider {
                 if (toolCalls) {
                     result.tool_calls = toolCalls;
                 }
+                const reasoningDetails = reasoningParser.finalizeDetails();
+                if (reasoningDetails) {
+                    result.reasoningDetails = reasoningDetails;
+                }
             }
 
-            if (result.content || result.thinking || result.tool_calls || result.usage || result.stopReason !== undefined) {
+            if (
+                result.content ||
+                result.thinking ||
+                result.tool_calls ||
+                result.reasoningDetails ||
+                result.usage ||
+                result.stopReason !== undefined
+            ) {
                 yield result;
             }
         }
 
-        if (!hasDeltaReasoning) {
-            const flushed = thinkTagParser.flush();
-            const flushChunk: ChatChunk = {};
-            if (flushed.thinking) flushChunk.thinking = flushed.thinking;
-            if (flushed.content) flushChunk.content = flushed.content;
-            if (flushChunk.thinking || flushChunk.content) {
-                yield flushChunk;
-            }
+        const flushedThinkTags = reasoningParser.flushThinkTags();
+        if (flushedThinkTags) {
+            yield flushedThinkTags;
         }
 
         const remainingTools = accumulator.finalize();
-        if (remainingTools) {
-            yield { tool_calls: remainingTools };
+        const remainingReasoningDetails = reasoningParser.finalizeDetails();
+        if (remainingTools || remainingReasoningDetails) {
+            yield {
+                ...(remainingTools ? { tool_calls: remainingTools } : {}),
+                ...(remainingReasoningDetails ? { reasoningDetails: remainingReasoningDetails } : {}),
+            };
         }
     }
 }
