@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
     normalizeModelName,
+    getInterleavedField,
     resolveModelReasoning,
     resolveModelContextLength,
     getModelContextLength,
@@ -61,6 +62,68 @@ describe('helpers/models', () => {
             clearDynamicModelCatalog();
             expect(getDynamicModelCatalogSize()).toBe(0);
         });
+
+        it('normalizes interleaved specs from models.dev object and boolean formats', () => {
+            updateDynamicModelCatalog({
+                deepseek: {
+                    models: {
+                        'deepseek-v4': {
+                            reasoning: true,
+                            interleaved: { field: 'reasoning_content' },
+                            limit: { context: 128000 },
+                        },
+                        'deepseek-custom-bool': {
+                            reasoning: true,
+                            interleaved: true,
+                            limit: { context: 64000 },
+                        },
+                        'non-interleaved': {
+                            reasoning: true,
+                            interleaved: false,
+                            limit: { context: 64000 },
+                        },
+                        'empty-interleaved-field': {
+                            reasoning: true,
+                            interleaved: { field: '   ' },
+                            limit: { context: 64000 },
+                        },
+                        'merged-bool-then-field': {
+                            reasoning: true,
+                            interleaved: true,
+                            limit: { context: 64000 },
+                        },
+                        'merged-field-then-bool': {
+                            reasoning: true,
+                            interleaved: { field: 'reasoning_content' },
+                            limit: { context: 64000 },
+                        },
+                    },
+                },
+                proxy: {
+                    models: {
+                        'merged-bool-then-field': {
+                            reasoning: true,
+                            interleaved: { field: 'reasoning_content' },
+                            limit: { context: 64000 },
+                        },
+                        'merged-field-then-bool': {
+                            reasoning: true,
+                            interleaved: true,
+                            limit: { context: 64000 },
+                        },
+                    },
+                },
+            });
+
+            expect(resolveModel('deepseek-v4').interleaved).toEqual({ field: 'reasoning_content' });
+            expect(getInterleavedField(resolveModel('deepseek-v4').interleaved)).toBe('reasoning_content');
+            expect(resolveModel('deepseek-custom-bool').interleaved).toBe(true);
+            expect(getInterleavedField(resolveModel('deepseek-custom-bool').interleaved)).toBeUndefined();
+            expect(resolveModel('non-interleaved').interleaved).toBeUndefined();
+            expect(resolveModel('empty-interleaved-field').interleaved).toBeUndefined();
+            expect(resolveModel('merged-bool-then-field').interleaved).toEqual({ field: 'reasoning_content' });
+            expect(resolveModel('merged-field-then-bool').interleaved).toEqual({ field: 'reasoning_content' });
+        });
     });
 
     describe('resolveModelContextLength', () => {
@@ -108,7 +171,7 @@ describe('helpers/models', () => {
             const res = resolveModelReasoning('deepseek-r1');
             expect(res.reasoning).toBe(true);
             expect(supportsReasoningEffort('deepseek-r1')).toBe(false);
-            expect(res.interleaved?.field).toBe('reasoning_content');
+            expect(res.interleaved).toEqual({ field: 'reasoning_content' });
         });
 
         it('detects dual-mode reasoning effort support (supports "none")', () => {

@@ -1,4 +1,4 @@
-import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel, TokenUsage } from '../providers/types.js';
+import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel, TokenUsage, ReasoningField, ReasoningDetail } from '../providers/types.js';
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { coalesceTokenUsage } from '../state/usageStore.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolResult } from '../tools/registry.js';
@@ -238,6 +238,8 @@ export async function* runAgentLoop({
 
             let finalResponse = '';
             let finalThinking = '';
+            let finalReasoningField: ReasoningField | undefined = undefined;
+            let finalReasoningDetails: ReasoningDetail[] | undefined = undefined;
             let toolCalls: ToolCall[] = [];
             let currentStreamPhase: 'loading' | 'thinking' | 'generating' = 'loading';
             let firstTokenTime: number | null = null;
@@ -286,6 +288,12 @@ export async function* runAgentLoop({
                 if (chunk.thinking) {
                     finalThinking += chunk.thinking;
                     updated = true;
+                }
+                if (chunk.reasoningField && !finalReasoningField) {
+                    finalReasoningField = chunk.reasoningField;
+                }
+                if (chunk.reasoningDetails && chunk.reasoningDetails.length > 0) {
+                    finalReasoningDetails = chunk.reasoningDetails;
                 }
                 if (updated) {
                     assistantMessage = { ...assistantMessage, content: finalResponse, thinking: finalThinking };
@@ -337,13 +345,20 @@ export async function* runAgentLoop({
                 return;
             }
 
+            const finalizeAssistantMessage = (extra?: Partial<ChatMessage>): ChatMessage => ({
+                ...assistantMessage,
+                content: finalResponse,
+                ...extra,
+                metadata: {
+                    ...assistantMessage.metadata,
+                    duration: Date.now() - startTime,
+                    ...(finalReasoningField ? { reasoningField: finalReasoningField } : {}),
+                    ...(finalReasoningDetails ? { reasoningDetails: finalReasoningDetails } : {}),
+                },
+            });
+
             if (toolCalls.length > 0) {
-                assistantMessage = {
-                    ...assistantMessage,
-                    content: finalResponse,
-                    tool_calls: toolCalls,
-                    metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime }
-                };
+                assistantMessage = finalizeAssistantMessage({ tool_calls: toolCalls });
                 newHistory[newHistory.length - 1] = assistantMessage;
                 effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
                 yield { type: 'history_update', messages: [...newHistory] };
@@ -433,11 +448,7 @@ export async function* runAgentLoop({
                     newHistory.pop();
                     effectiveMessages.pop();
                 } else {
-                    assistantMessage = {
-                        ...assistantMessage,
-                        content: finalResponse,
-                        metadata: { ...assistantMessage.metadata, duration: Date.now() - startTime }
-                    };
+                    assistantMessage = finalizeAssistantMessage();
                     newHistory[newHistory.length - 1] = assistantMessage;
                     effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
                 }

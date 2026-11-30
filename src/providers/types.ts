@@ -23,6 +23,22 @@ export interface ToolCall {
     function: { name: string; arguments: any };
 }
 
+export type OutOfBandReasoningField = "reasoning_content" | "reasoning" | "thought" | (string & {});
+
+export type ReasoningField = OutOfBandReasoningField | "think_tag";
+
+export interface ReasoningDetail {
+    type: string;
+    id?: string | null | undefined;
+    index?: number | undefined;
+    format?: string | undefined;
+    text?: string | undefined;
+    summary?: string | undefined;
+    data?: string | undefined;
+    signature?: string | undefined;
+    [key: string]: unknown;
+}
+
 export interface ChatMessage {
     role: "system" | "user" | "assistant" | "tool" | "command";
     content: string;
@@ -30,7 +46,7 @@ export interface ChatMessage {
     images?: ImageAttachment[] | undefined;
     tool_calls?: ToolCall[];
     tool_call_id?: string;
-    thinking?: string
+    thinking?: string;
     metadata?: {
         time?: string;
         model?: string;
@@ -39,6 +55,8 @@ export interface ChatMessage {
         /** On user messages: the mode info appended to the message when sent to the model. */
         modeContext?: { mode: AgentMode; full: boolean };
         isAsciiArt?: boolean;
+        reasoningField?: ReasoningField | undefined;
+        reasoningDetails?: ReasoningDetail[] | undefined;
         /** Semantic severity and optional source label for role: "command" system messages. */
         commandType?: "info" | "success" | "warning" | "error";
         commandLabel?: string;
@@ -106,6 +124,8 @@ export interface ChatChunk {
     content?: string;
     tool_calls?: ToolCall[];
     thinking?: string;
+    reasoningField?: ReasoningField | undefined;
+    reasoningDetails?: ReasoningDetail[] | undefined;
     usage?: TokenUsage | undefined;
 }
 

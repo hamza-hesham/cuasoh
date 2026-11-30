@@ -1,11 +1,12 @@
 import {
     MODEL_REASONING,
+    type ModelInterleavedSpec,
     type ModelReasoningSpec,
     type ReasoningOption,
 } from "./modelReasoning.js";
 import { CONTEXT_LENGTH } from "./modelContextLength.js";
 
-export { MODEL_REASONING, CONTEXT_LENGTH, type ModelReasoningSpec, type ReasoningOption };
+export { MODEL_REASONING, CONTEXT_LENGTH, type ModelInterleavedSpec, type ModelReasoningSpec, type ReasoningOption };
 
 export type ReasoningEffortLevel =
     | 'none'
