@@ -3,7 +3,11 @@ import { Box, Text } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { UserMessage, AssistantMessage, CommandMessage, ToolMessage, CompactionMessage, WelcomeMessage } from './message.js';
 import { ToolResultLine } from './ToolResultLine.js';
+import { TaskResultLine } from './TaskResultLine.js';
+import { TaskListBlock } from './TaskListBlock.js';
+import { isTaskToolName } from './taskFormat.js';
 import type { ChatMessage } from '../providers/types.js';
+import type { Task, TaskStatus } from '../helpers/types.js';
 import { useUI } from '../state/UIProvider.js';
 import { useSession } from '../state/SessionProvider.js';
 import type { CompactionFlag } from '../state/sessions.js';
@@ -131,6 +135,19 @@ export const ChatArea = React.memo(function ChatArea({
                                         const toolMsg = toolCall.id ? toolMessagesByCallId.get(toolCall.id) : undefined;
                                         const toolMeta = toolMsg?.metadata?.tool;
                                         const isRunning = !toolMsg && runningTool?.toolName === toolName && (!runningTool.callId || runningTool.callId === toolCall.id);
+                                        const isTaskTool = isTaskToolName(toolName);
+                                        const task = isTaskTool ? (toolMeta?.task as Task | undefined) : undefined;
+                                        const tasks = isTaskTool ? (toolMeta?.tasks as Task[] | undefined) : undefined;
+                                        const created = isTaskTool ? (toolMeta?.created as Task[] | undefined) : undefined;
+                                        const updated = isTaskTool ? (toolMeta?.updated as Task[] | undefined) : undefined;
+                                        const deleted = isTaskTool ? (toolMeta?.deleted as Task[] | undefined) : undefined;
+                                        const batch = created ?? updated ?? deleted;
+                                        const singleTask = task ?? (batch && batch.length === 1 ? batch[0] : undefined);
+                                        const multiBatch = batch && batch.length > 1 ? batch : undefined;
+                                        const previousStatus = isTaskTool ? (toolMeta?.previousStatus as TaskStatus | undefined) : undefined;
+                                        const hasStructuredTaskResult =
+                                            toolMeta?.status === 'success' &&
+                                            (toolName === 'get_tasks' ? Array.isArray(tasks) : Boolean(singleTask || multiBatch));
                                         return (
                                             <React.Fragment key={toolKey}>
                                                 <ToolMessage
@@ -139,8 +156,32 @@ export const ChatArea = React.memo(function ChatArea({
                                                     isExpanded={isToolDetailsExpanded}
                                                     status={isRunning ? 'pending' : undefined}
                                                     durationMs={undefined}
+                                                    task={singleTask}
+                                                    tasks={tasks}
+                                                    batch={multiBatch}
                                                 />
-                                                {toolMeta && (
+                                                {toolMeta && isTaskTool && hasStructuredTaskResult && (
+                                                    <TaskResultLine
+                                                        key={`${toolKey}-result`}
+                                                        toolName={toolMeta.name || toolName}
+                                                        status={toolMeta.status}
+                                                        task={singleTask}
+                                                        tasks={tasks}
+                                                        batch={multiBatch}
+                                                        previousStatus={previousStatus}
+                                                        content={toolMsg?.content || ''}
+                                                        durationMs={toolMeta.durationMs}
+                                                    />
+                                                )}
+                                                {toolMeta && isTaskTool && hasStructuredTaskResult && tasks && (
+                                                    <TaskListBlock
+                                                        key={`${toolKey}-tasks`}
+                                                        tasks={tasks}
+                                                        title={toolName === 'get_tasks' ? 'Tasks' : 'All tasks'}
+                                                        width={terminalWidth ? Math.max(1, terminalWidth - 2) : undefined}
+                                                    />
+                                                )}
+                                                {toolMeta && (!isTaskTool || !hasStructuredTaskResult) && (
                                                     <ToolResultLine
                                                         key={`${toolKey}-result`}
                                                         toolName={toolMeta.name || toolName}

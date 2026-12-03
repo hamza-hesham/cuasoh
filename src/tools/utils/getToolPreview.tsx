@@ -6,6 +6,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import { getHighlightedCode } from "../../components/Markdown/highlight.js";
 import { DiffViewer } from "../../components/ui/DiffViewer.js";
+import { parseStringArrayArg, parseTaskArrayArg } from "../../components/taskFormat.js";
 
 const langs = {
     "js": "javascript",
@@ -285,6 +286,146 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                 return {
                     title: 'Listing shell tasks',
                     action: 'List shell tasks',
+                    hasContent: false,
+                    render: () => null
+                };
+
+            case 'create_tasks':
+            case 'create_task': {
+                const batch = parseTaskArrayArg(args.tasks);
+                if (batch && batch.length === 1) {
+                    const item = batch[0];
+                    const name = typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : '(unnamed)';
+                    const description = typeof item?.description === 'string' ? item.description : '';
+                    return {
+                        title: `Creating task: ${name}`,
+                        action: 'Create task',
+                        target: name,
+                        summary: description,
+                        hasContent: false,
+                        render: () => null
+                    };
+                }
+                if (batch && batch.length > 1) {
+                    const names = batch
+                        .map(item => typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : '(unnamed)');
+                    return {
+                        title: `Creating ${batch.length} tasks`,
+                        action: 'Create tasks',
+                        target: names.join(', '),
+                        summary: `${batch.length} tasks`,
+                        hasContent: false,
+                        render: () => null
+                    };
+                }
+                const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : '(unnamed)';
+                const description = typeof args.description === 'string' ? args.description : '';
+                return {
+                    title: `Creating task: ${name}`,
+                    action: 'Create task',
+                    target: name,
+                    summary: description,
+                    hasContent: false,
+                    render: () => null
+                };
+            }
+
+            case 'update_tasks':
+            case 'update_task': {
+                const extractItemStatus = (item: Record<string, any> | undefined): string => {
+                    if (!item) return '';
+                    if (typeof item.status === 'string') return item.status;
+                    try {
+                        const nested = typeof item.updates === 'string' ? JSON.parse(item.updates) : item.updates;
+                        if (nested && typeof nested === 'object' && typeof nested.status === 'string') {
+                            return nested.status;
+                        }
+                    } catch {
+                        // ignore invalid JSON
+                    }
+                    return '';
+                };
+
+                const batch = parseTaskArrayArg(args.tasks) ?? parseTaskArrayArg(args.updates);
+                if (batch && batch.length === 1) {
+                    const item = batch[0];
+                    const target = typeof item?.id === 'string' ? item.id : '';
+                    const status = extractItemStatus(item);
+                    return {
+                        title: `Updating task: ${target}${status ? ` → ${status}` : ''}`,
+                        action: 'Update task',
+                        target,
+                        summary: status ? `status → ${status}` : '',
+                        hasContent: false,
+                        render: () => null
+                    };
+                }
+                if (batch && batch.length > 1) {
+                    const ids = batch.map(item => String(item?.id ?? '')).filter(Boolean);
+                    const statuses = batch.map(extractItemStatus).filter(Boolean);
+                    return {
+                        title: `Updating ${batch.length} tasks`,
+                        action: 'Update tasks',
+                        target: ids.join(', '),
+                        summary: statuses.length > 0 ? statuses.join(', ') : `${batch.length} tasks`,
+                        hasContent: false,
+                        render: () => null
+                    };
+                }
+                let status = '';
+                try {
+                    const parsed = typeof args.updates === 'string' ? JSON.parse(args.updates) : args.updates;
+                    status = parsed?.status ? String(parsed.status) : '';
+                } catch (e) {
+                    status = '';
+                }
+                const target = typeof args.id === 'string' ? args.id : '';
+                return {
+                    title: `Updating task: ${target}${status ? ` → ${status}` : ''}`,
+                    action: 'Update task',
+                    target,
+                    summary: status ? `status → ${status}` : '',
+                    hasContent: false,
+                    render: () => null
+                };
+            }
+
+            case 'delete_tasks': {
+                const ids = parseStringArrayArg(args.ids);
+                if (ids && ids.length === 1) {
+                    return {
+                        title: `Deleting task: ${ids[0]}`,
+                        action: 'Delete task',
+                        target: ids[0]!,
+                        summary: '',
+                        hasContent: false,
+                        render: () => null
+                    };
+                }
+                if (ids && ids.length > 1) {
+                    return {
+                        title: `Deleting ${ids.length} tasks`,
+                        action: 'Delete tasks',
+                        target: ids.join(', '),
+                        summary: `${ids.length} tasks`,
+                        hasContent: false,
+                        render: () => null
+                    };
+                }
+                return {
+                    title: 'Deleting tasks',
+                    action: 'Delete tasks',
+                    target: '',
+                    summary: '',
+                    hasContent: false,
+                    render: () => null
+                };
+            }
+
+            case 'get_tasks':
+                return {
+                    title: 'Getting tasks',
+                    action: 'Get tasks',
                     hasContent: false,
                     render: () => null
                 };
