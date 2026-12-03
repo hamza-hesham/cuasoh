@@ -371,4 +371,24 @@ describe('helpers/models', () => {
             expect(current).toBe(seed);
         });
     });
+
+    describe('MiniMax fallback heuristics', () => {
+        it('resolves MiniMax-M3.1-Flash effort levels, reasoning_content interleaving, and 1M context', () => {
+            const m31 = resolveModel('minimaxai/minimax-m3.1-flash');
+            expect(m31.reasoning).toBe(true);
+            expect(m31.supportsEffort).toBe(true);
+            expect(m31.supportedEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+            expect(m31.defaultEffort).toBe('medium');
+            expect(m31.contextLength).toBe(1_000_000);
+            expect(getInterleavedField(m31.interleaved)).toBe('reasoning_content');
+            expect(m31.modernTokenParam).toBe(false);
+        });
+
+        it('resolves MiniMax M2.5/M2.7/M3 as interleaved reasoning_content without effort param', () => {
+            const m27 = resolveModel('minimax-m2.7');
+            expect(m27.reasoning).toBe(true);
+            expect(m27.supportsEffort).toBe(false);
+            expect(getInterleavedField(m27.interleaved)).toBe('reasoning_content');
+        });
+    });
 });

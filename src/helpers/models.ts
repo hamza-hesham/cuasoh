@@ -533,6 +533,27 @@ export function resolveModelReasoning(model: string): ModelReasoningSpec {
         };
     }
 
+    // MiniMax M3.1 models (always-on adaptive thinking with tunable effort and interleaved reasoning_content)
+    if (/minimax.*m3\.1/.test(lower)) {
+        return {
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+            interleaved: { field: 'reasoning_content' },
+            contextLength: 1_000_000,
+            modernTokenParam: false,
+        };
+    }
+
+    // MiniMax M3 / M2.5 / M2.7 models with interleaved reasoning_content
+    if (/minimax.*(?:m3|m2\.[57])/.test(lower)) {
+        return {
+            reasoning: true,
+            reasoning_options: [],
+            interleaved: { field: 'reasoning_content' },
+            modernTokenParam: false,
+        };
+    }
+
     // Modern non-reasoning models (GPT-4o, GPT-4.1)
     if (/(?:gpt-4o|gpt-4\.1)/.test(lower)) {
         return {

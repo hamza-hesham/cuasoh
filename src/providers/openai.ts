@@ -284,9 +284,9 @@ export function buildChatParams(
 
     const effortOption = getEffortOption(spec);
 
-    // Only configure reasoning_effort if the model actually supports effort levels
-    // AND the endpoint is official OpenAI / Azure (or OpenRouter)
-    if (effortOption && (isOpenAI || isOpenRouterEndpoint)) {
+    // Configure reasoning_effort whenever the resolved model spec defines effort levels
+    // (official OpenAI/Azure, OpenRouter, and OpenAI-compatible inference gateways).
+    if (effortOption) {
         const thinkingEnabled = options.thinking !== false;
         if (!thinkingEnabled) {
             if (effortOption.values.includes("none")) {
