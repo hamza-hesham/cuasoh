@@ -199,4 +199,101 @@ describe('getToolPreview', () => {
         expect(expanded).toContain('line 60');
         expect(expanded).toContain('collapse back to chat');
     });
+
+    describe('task tool previews', () => {
+        it('previews single and multi-item create_tasks (including JSON-stringified tasks)', () => {
+            const single = getToolPreview('create_tasks', {
+                tasks: [{ name: 'Add tests', description: 'Cover previews' }],
+            });
+            expect(single).toMatchObject({
+                title: 'Creating task: Add tests',
+                action: 'Create task',
+                target: 'Add tests',
+                summary: 'Cover previews',
+                hasContent: false,
+            });
+            expect(single.render({ isExpanded: false })).toBeNull();
+
+            const multi = getToolPreview('create_tasks', {
+                tasks: JSON.stringify([{ name: 'First' }, { name: 'Second' }]),
+            });
+            expect(multi).toMatchObject({
+                title: 'Creating 2 tasks',
+                action: 'Create tasks',
+                target: 'First, Second',
+                summary: '2 tasks',
+                hasContent: false,
+            });
+        });
+
+        it('previews single, multi-item, nested, and legacy update_task(s)', () => {
+            const single = getToolPreview('update_tasks', {
+                tasks: [{ id: 't1', status: 'completed' }],
+            });
+            expect(single).toMatchObject({
+                title: 'Updating task: t1 → completed',
+                action: 'Update task',
+                target: 't1',
+                summary: 'status → completed',
+                hasContent: false,
+            });
+
+            const multi = getToolPreview('update_tasks', {
+                tasks: [
+                    { id: 't1', status: 'completed' },
+                    { id: 't2', updates: { status: 'in-progress' } },
+                ],
+            });
+            expect(multi).toMatchObject({
+                title: 'Updating 2 tasks',
+                action: 'Update tasks',
+                target: 't1, t2',
+                summary: 'completed, in-progress',
+                hasContent: false,
+            });
+
+            const legacy = getToolPreview('update_task', {
+                id: 't1',
+                updates: { status: 'completed' },
+            });
+            expect(legacy).toMatchObject({
+                title: 'Updating task: t1 → completed',
+                action: 'Update task',
+                target: 't1',
+                summary: 'status → completed',
+                hasContent: false,
+            });
+        });
+
+        it('previews single and multi-item delete_tasks (including JSON-stringified ids)', () => {
+            const single = getToolPreview('delete_tasks', { ids: ['t1'] });
+            expect(single).toMatchObject({
+                title: 'Deleting task: t1',
+                action: 'Delete task',
+                target: 't1',
+                summary: '',
+                hasContent: false,
+            });
+            expect(single.render({ isExpanded: false })).toBeNull();
+
+            const multi = getToolPreview('delete_tasks', { ids: JSON.stringify(['t1', 't2']) });
+            expect(multi).toMatchObject({
+                title: 'Deleting 2 tasks',
+                action: 'Delete tasks',
+                target: 't1, t2',
+                summary: '2 tasks',
+                hasContent: false,
+            });
+        });
+
+        it('previews get_tasks cleanly', () => {
+            const preview = getToolPreview('get_tasks', {});
+            expect(preview).toMatchObject({
+                title: 'Getting tasks',
+                action: 'Get tasks',
+                hasContent: false,
+            });
+            expect(preview.render({ isExpanded: false })).toBeNull();
+        });
+    });
 });

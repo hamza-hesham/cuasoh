@@ -5,11 +5,13 @@ import { Markdown } from "./Markdown/index.js";
 import os from "os";
 import { DiffViewer } from "./ui/DiffViewer.js";
 import { getHighlightedCode } from "./Markdown/highlight.js";
-import { useSession, sessionStore } from "../state/SessionProvider.js";
+import { sessionStore } from "../state/SessionProvider.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
 import { ASCII_ART } from "../constants/asciiArt.js";
 import { getStartupEnv } from "../helpers/startupEnv.js";
 import { ToolStatusDot, type ToolStatus } from "./ui/ToolStatusDot.js";
+import type { Task } from "../helpers/types.js";
+import { isDeleteTaskToolName, isUpdateTaskToolName, parseStringArrayArg, parseTaskArrayArg } from "./taskFormat.js";
 
 function getShadedCharStyle(char: string): { color?: string; bold?: boolean; dimColor?: boolean } {
     switch (char) {
@@ -600,27 +602,161 @@ export const CommandMessage = React.memo(
     }
 );
 
-function UpdateTaskToolMessage({ id, updates, toolName }: { id?: string; updates?: any; toolName: string }) {
-    const { session } = useSession();
-    const task = session.tasks.find((t: any) => t.id === id);
-    let parsedUpdates: any = {};
-    try {
-        parsedUpdates = typeof updates === 'string' ? JSON.parse(updates) : updates;
-    } catch (e) {}
+/**
+ * Transcript line for the task tools.
+ *
+ * Shows the call — the task name comes from the tool *result* snapshot, never
+ * from live session state, so an old tool message keeps showing what actually
+ * happened when it ran. The outcome (status, counts) is rendered by
+ * `TaskResultLine` right below.
+ */
+function TaskToolMessage({
+    toolName,
+    task,
+    tasks,
+    batch,
+    args,
+    isExpanded,
+}: {
+    toolName: string;
+    task?: Task | undefined;
+    tasks?: Task[] | undefined;
+    batch?: Task[] | undefined;
+    args: Record<string, any>;
+    isExpanded: boolean;
+}) {
+    if (toolName === 'get_tasks') {
+        return (
+            <Box gap={1} flexDirection="row">
+                <Text color={"cyan"} bold>
+                    {toolName}
+                </Text>
+            </Box>
+        );
+    }
+
+    const safeArgs = args ?? {};
+    const tasksById = new Map<string, Task>();
+    for (const t of tasks ?? []) tasksById.set(t.id, t);
+    for (const t of batch ?? []) tasksById.set(t.id, t);
+
+    if (isDeleteTaskToolName(toolName)) {
+        const ids = parseStringArrayArg(safeArgs.ids);
+        const isMultiDelete = ids !== null && ids.length > 1;
+        const singleId = ids?.[0];
+        const singleName = task?.name ?? (singleId ? (tasksById.get(singleId)?.name ?? singleId) : '');
+
+        return (
+            <Box gap={1} flexDirection="column">
+                <Box gap={1} flexDirection="row" flexWrap="wrap">
+                    <Text color={"cyan"} bold>
+                        {toolName}
+                    </Text>
+                    {isMultiDelete ? (
+                        <Text color="yellow">{ids.length} tasks</Text>
+                    ) : (
+                        <Text wrap="truncate-end">{singleName}</Text>
+                    )}
+                </Box>
+                {isExpanded && isMultiDelete ? (
+                    <Box paddingLeft={2} flexDirection="column">
+                        {ids.map((id, idx) => (
+                            <Text key={idx} color="gray" dimColor wrap="truncate-end">
+                                {tasksById.get(id)?.name ?? id}
+                            </Text>
+                        ))}
+                    </Box>
+                ) : null}
+                {isExpanded && !isMultiDelete && task?.description ? (
+                    <Box paddingLeft={2}>
+                        <Text color="gray" dimColor wrap="wrap">{task.description}</Text>
+                    </Box>
+                ) : null}
+            </Box>
+        );
+    }
+
+    const tasksBatch = parseTaskArrayArg(safeArgs.tasks);
+    const legacyUpdatesBatch = !tasksBatch ? parseTaskArrayArg(safeArgs.updates) : null;
+    const items = tasksBatch && tasksBatch.length > 0
+        ? tasksBatch
+        : (legacyUpdatesBatch && legacyUpdatesBatch.length > 0 ? legacyUpdatesBatch : null);
+    const isMulti = items !== null && items.length > 1;
+    const singleItem = items && items.length === 1 ? items[0] : undefined;
+
+    const resolveItemLabel = (item: Record<string, any> | undefined): string => {
+        if (typeof item?.name === 'string' && item.name.trim()) {
+            return item.name.trim();
+        }
+        if (typeof item?.id === 'string' && item.id.trim()) {
+            const id = item.id.trim();
+            return tasksById.get(id)?.name ?? id;
+        }
+        return '(unnamed)';
+    };
+
+    const resolveItemStatus = (item: Record<string, any> | undefined): string | undefined => {
+        if (!item) return undefined;
+        if (typeof item.status === 'string' && item.status.trim()) {
+            return item.status.trim();
+        }
+        try {
+            const nested = typeof item.updates === 'string' ? JSON.parse(item.updates) : item.updates;
+            if (nested && typeof nested === 'object' && typeof nested.status === 'string' && nested.status.trim()) {
+                return nested.status.trim();
+            }
+        } catch {
+            // ignore invalid JSON
+        }
+        return undefined;
+    };
+
+    const name = task?.name
+        ?? (singleItem ? resolveItemLabel(singleItem) : undefined)
+        ?? (typeof safeArgs.name === 'string' ? safeArgs.name : undefined)
+        ?? (typeof safeArgs.id === 'string' ? (tasksById.get(safeArgs.id)?.name ?? safeArgs.id) : undefined)
+        ?? '';
+    const description = task?.description
+        ?? (typeof singleItem?.description === 'string'
+            ? singleItem.description
+            : (typeof safeArgs.description === 'string' ? safeArgs.description : ''));
+
     return (
-        <Box gap={1} flexDirection="row">
-            <Text color={"cyan"} bold>
-                {toolName}
-            </Text>
-            <Text>
-                {task?.name || id} <Text color="gray">-&gt;</Text> {parsedUpdates?.status || 'updated'}
-            </Text>
+        <Box gap={1} flexDirection="column">
+            <Box gap={1} flexDirection="row" flexWrap="wrap">
+                <Text color={"cyan"} bold>
+                    {toolName}
+                </Text>
+                {isMulti ? (
+                    <Text color="yellow">{items.length} tasks</Text>
+                ) : (
+                    <Text wrap="truncate-end">{name}</Text>
+                )}
+            </Box>
+            {isExpanded && isMulti ? (
+                <Box paddingLeft={2} flexDirection="column">
+                    {items.map((item, idx) => {
+                        const label = resolveItemLabel(item);
+                        const targetStatus = isUpdateTaskToolName(toolName) ? resolveItemStatus(item) : undefined;
+                        return (
+                            <Text key={idx} color="gray" dimColor wrap="truncate-end">
+                                {targetStatus ? `${label} → ${targetStatus}` : label}
+                            </Text>
+                        );
+                    })}
+                </Box>
+            ) : null}
+            {isExpanded && !isMulti && description ? (
+                <Box paddingLeft={2}>
+                    <Text color="gray" dimColor wrap="wrap">{description}</Text>
+                </Box>
+            ) : null}
         </Box>
     );
 }
 
 export const ToolMessage = React.memo(
-    function ToolMessage({ toolName, args, isExpanded = false, status, durationMs }: { toolName: string; args: Record<string, any>; isExpanded?: boolean; status?: ToolStatus | undefined; durationMs?: number | undefined }) {
+    function ToolMessage({ toolName, args, isExpanded = false, status, durationMs, task, tasks, batch }: { toolName: string; args: Record<string, any>; isExpanded?: boolean; status?: ToolStatus | undefined; durationMs?: number | undefined; task?: Task | undefined; tasks?: Task[] | undefined; batch?: Task[] | undefined }) {
 
     const inner = (() => {
     switch (toolName) {
@@ -665,27 +801,50 @@ export const ToolMessage = React.memo(
                     </Text>
                 </Box>
             )
+        case 'update_tasks':
         case 'update_task':
-            return <UpdateTaskToolMessage id={args.id} updates={args.updates} toolName={toolName} />;
+            return (
+                <TaskToolMessage
+                    toolName={toolName}
+                    task={task}
+                    tasks={tasks}
+                    batch={batch}
+                    args={args}
+                    isExpanded={isExpanded}
+                />
+            );
+        case 'create_tasks':
         case 'create_task':
             return (
-                <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
-                        {toolName}
-                    </Text>
-                    <Text>
-                        {args.name}
-                    </Text>
-                </Box>
-            )
+                <TaskToolMessage
+                    toolName={toolName}
+                    task={task}
+                    tasks={tasks}
+                    batch={batch}
+                    args={args}
+                    isExpanded={isExpanded}
+                />
+            );
+        case 'delete_tasks':
+            return (
+                <TaskToolMessage
+                    toolName={toolName}
+                    task={task}
+                    tasks={tasks}
+                    batch={batch}
+                    args={args}
+                    isExpanded={isExpanded}
+                />
+            );
         case 'get_tasks':
             return (
-                <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
-                        {toolName}
-                    </Text>
-                </Box>
-            )
+                <TaskToolMessage
+                    toolName={toolName}
+                    tasks={tasks}
+                    args={args}
+                    isExpanded={isExpanded}
+                />
+            );
         case 'grep':
             return (
                 <Box gap={1} flexDirection="row">
@@ -935,6 +1094,9 @@ export const ToolMessage = React.memo(
     );
 }, (prevProps, nextProps) => {
     if (prevProps.toolName !== nextProps.toolName || prevProps.isExpanded !== nextProps.isExpanded || prevProps.status !== nextProps.status || prevProps.durationMs !== nextProps.durationMs) {
+        return false;
+    }
+    if (prevProps.task !== nextProps.task || prevProps.tasks !== nextProps.tasks || prevProps.batch !== nextProps.batch) {
         return false;
     }
     if (prevProps.args === nextProps.args) return true;

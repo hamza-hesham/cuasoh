@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import { useSession } from "../state/SessionProvider.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { Task } from "./Tasks.js";
+import { sortTasksForDisplay } from "./taskFormat.js";
 import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
 
 export function TasksView({
@@ -24,17 +25,27 @@ export function TasksView({
     const [contentHeight, setContentHeight] = useState(0);
     const [viewportHeight, setViewportHeight] = useState(0);
 
+    const tasks = useMemo(() => session.tasks ?? [], [session.tasks]);
+
+    const orderedTasks = useMemo(() => sortTasksForDisplay(tasks), [tasks]);
+
+    // Re-measure whenever a task is added, renamed, or changes status/description — not just
+    // when the count changes.
+    const taskSignature = tasks
+        .map(t => `${t.id}:${t.status}:${t.name.length}:${t.description?.trim().length ?? 0}`)
+        .join("|");
+
     useEffect(() => {
         scrollRef.current?.remeasure();
-    }, [effectiveWidth, terminalHeight, session.tasks?.length, scrollRef]);
+    }, [effectiveWidth, terminalHeight, taskSignature, scrollRef]);
 
     const viewHeight = Math.max(10, Math.floor(terminalHeight * 0.4));
     const VISIBLE_LINES = viewHeight - 4;
     const canScrollUp = scrollOffset > 0;
     const canScrollDown = contentHeight - scrollOffset > viewportHeight;
 
-    const completedTasks = session.tasks ? session.tasks.filter(t => t.status === "completed").length : 0;
-    const totalTasks = session.tasks ? session.tasks.length : 0;
+    const completedTasks = tasks.filter(t => t.status === "completed").length;
+    const totalTasks = tasks.length;
     const progressPercent = totalTasks > 0 ? Math.floor((completedTasks / totalTasks) * 100) : 0;
     const barSlots = isVeryNarrow ? 5 : 10;
     const filledBlocks = Math.floor((progressPercent / 100) * barSlots);
@@ -68,9 +79,9 @@ export function TasksView({
                     onContentHeightChange={setContentHeight}
                     onViewportSizeChange={(s) => setViewportHeight(s.height)}
                 >
-                    {session.tasks && session.tasks.length > 0 ? (
-                        session.tasks.map(task => (
-                            <Task key={task.id} task={task} />
+                    {orderedTasks.length > 0 ? (
+                        orderedTasks.map(task => (
+                            <Task key={task.id} task={task} width={effectiveWidth - 2} />
                         ))
                     ) : (
                         <Text color="gray">No tasks available.</Text>
