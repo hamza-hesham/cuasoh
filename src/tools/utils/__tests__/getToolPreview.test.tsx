@@ -52,6 +52,15 @@ describe('getToolPreview', () => {
         expect(textContent(preview.render({ isExpanded: false }))).toContain('pwd');
     });
 
+    it.each([undefined, false])('summarizes %s background mode as Foreground', background => {
+        const preview = getToolPreview('run_shell', { command: 'pwd', ...(background !== undefined ? { background } : {}) });
+        expect(preview).toMatchObject({
+            title: 'Running shell',
+            action: 'Run shell command',
+            summary: 'Foreground',
+        });
+    });
+
     it.each([undefined, '', '   ', null, 123])('uses process cwd, not session root, for omitted/invalid cwd %s', cwd => {
         expect(getToolPreview('run_shell', { command: 'pwd', cwd }).target).toBe(process.cwd());
     });

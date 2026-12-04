@@ -1,16 +1,13 @@
-import { taskManager, BACKGROUND_TIMEOUT_MS, ONE_HOUR_MS } from './ShellTaskManager.js';
+import { taskManager, FOREGROUND_TIMEOUT_MS, ONE_HOUR_MS } from './ShellTaskManager.js';
 import { defineTool } from "../define.js";
 import { shellSafetyGuard } from "../guards/shell-classifier.js";
 import { resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
 import getToolPreview from "../utils/getToolPreview.js";
 
-/** Default hard timeout for foreground commands (5 minutes). */
-const FOREGROUND_TIMEOUT_MS = 5 * 60 * 1000;
-
 export const runShellTool: ToolSpec = defineTool({
     name: 'run_shell',
-    description: 'Executes a shell command. Uses bash if available; falls back to powershell or cmd on Windows, or sh on Unix. Specify background: true for long-running tasks (e.g. servers, watchers) to run in the background and return a task ID. Specify background: false for tasks where you must wait for the full output (hard timeout: 5 minutes). If background is omitted, the command runs in the foreground but auto-backgrounds after 5 seconds if still running. Specify cwd to run the command in a specific directory. Specify timeout to override the maximum execution time in milliseconds.\n\nOutput is truncated to ~30K characters (head + tail preserved). For large outputs, the full result is saved to a file — use read_file or grep to examine it. Pipe through `head`, `tail`, or `grep` to get targeted output.',
+    description: 'Executes a shell command. Uses bash if available; falls back to powershell or cmd on Windows, or sh on Unix. By default (background: false or omitted), runs in the foreground and waits for output and exit code until completion or timeout (default: 5 minutes); foreground commands never auto-background. Specify background: true for long-running tasks (e.g. servers, watchers) to run in the background and return a task ID (default timeout: 1 hour). Specify cwd to run the command in a specific directory. Specify timeout to override the maximum execution time in milliseconds.\n\nOutput is truncated to ~30K characters (head + tail preserved). For large outputs, the full result is saved to a file — use read_file or grep to examine it. Pipe through `head`, `tail`, or `grep` to get targeted output.',
     parameters: {
         type: 'object',
         properties: {
@@ -20,7 +17,7 @@ export const runShellTool: ToolSpec = defineTool({
             },
             background: {
                 type: 'boolean',
-                description: 'Whether to run the command in the background. If true, starts the task in the background and returns a task ID to manage with manage_shell. If false (default), runs in the foreground and waits for output and exit code.'
+                description: 'Whether to run the command in the background. If true, starts the task in the background and returns a task ID to manage with manage_shell. If false or omitted (default), runs in the foreground and waits for output and exit code until completion or timeout.'
             },
             cwd: {
                 type: 'string',
@@ -50,15 +47,15 @@ export const runShellTool: ToolSpec = defineTool({
             };
         }
 
-        const isBg = typeof background === 'boolean' ? background : undefined;
+        const isBg = background === true;
         const workingDir = resolveSessionPath(typeof cwd === 'string' && cwd.trim() ? cwd.trim() : '.');
         const owner = ctx?.agentId ?? 'main';
 
-        const defaultTimeout = isBg === false ? FOREGROUND_TIMEOUT_MS : ONE_HOUR_MS;
+        const defaultTimeout = isBg ? ONE_HOUR_MS : FOREGROUND_TIMEOUT_MS;
         let maxTimeout = defaultTimeout;
         if (timeout !== undefined && timeout !== null) {
             const parsed = typeof timeout === 'number' ? timeout : Number(timeout);
-            if (isNaN(parsed) || parsed <= 0) {
+            if (!Number.isFinite(parsed) || parsed <= 0) {
                 return {
                     content: "Timeout must be a positive number (in milliseconds).",
                     status: "error",
@@ -67,7 +64,7 @@ export const runShellTool: ToolSpec = defineTool({
             maxTimeout = parsed;
         }
 
-        const output = await taskManager.execute(command, BACKGROUND_TIMEOUT_MS, maxTimeout, isBg, workingDir, owner);
+        const output = await taskManager.execute(command, maxTimeout, isBg, workingDir, owner);
         const exitMatch = output.match(/Exit Code: (-?\d+)/);
         const exitCode = exitMatch ? Number(exitMatch[1]) : undefined;
         const isError = output.startsWith("Error:") ||

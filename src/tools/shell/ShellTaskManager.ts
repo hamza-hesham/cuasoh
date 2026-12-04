@@ -6,10 +6,13 @@ import { existsSync, statSync } from 'fs';
 /** Maximum output stored per task (1 MB). Older output is truncated. */
 export const MAX_OUTPUT_BYTES = 1024 * 1024;
 
-/** Default time before backgrounding a command (5 seconds). */
-export const BACKGROUND_TIMEOUT_MS = 5000;
+/** Default hard timeout for foreground commands (5 minutes). */
+export const FOREGROUND_TIMEOUT_MS = 5 * 60 * 1000;
 
-/** Hard timeout for any command (1 hour). */
+/** Brief wait before detaching an explicit background command to capture immediate output or startup errors. */
+export const BACKGROUND_DETACH_DELAY_MS = 500;
+
+/** Hard timeout for background commands (1 hour). */
 export const ONE_HOUR_MS = 60 * 60 * 1000;
 
 /** Completed tasks are evicted after 30 minutes. */
@@ -43,7 +46,6 @@ export interface ShellTask {
 interface InternalTask extends ShellTask {
     process: ChildProcess;
     timeoutTimer?: NodeJS.Timeout | undefined;
-    backgroundTimer?: NodeJS.Timeout | undefined;
     flushTimer?: NodeJS.Timeout | undefined;
     outputBuffer?: HeadTailBuffer | undefined;
 }
@@ -386,7 +388,6 @@ export class ShellTaskManager {
         for (const task of this.tasks.values()) {
             if (task.status === 'running') {
                 if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
-                if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
                 if (task.flushTimer) {
                     clearTimeout(task.flushTimer);
                     task.flushTimer = undefined;
@@ -414,13 +415,18 @@ export class ShellTaskManager {
 
     public execute(
         command: string,
-        timeoutMs: number = BACKGROUND_TIMEOUT_MS,
-        maxTimeoutMs: number = ONE_HOUR_MS,
-        background?: boolean,
+        maxTimeoutMs?: number,
+        background: boolean = false,
         cwd?: string,
         owner: string = 'main'
     ): Promise<string> {
         this.evictStale();
+
+        const isBackground = background === true;
+        const effectiveMaxTimeoutMs = maxTimeoutMs ?? (isBackground ? ONE_HOUR_MS : FOREGROUND_TIMEOUT_MS);
+        if (!Number.isFinite(effectiveMaxTimeoutMs) || effectiveMaxTimeoutMs <= 0) {
+            return Promise.resolve('Error: Timeout must be a positive number (in milliseconds).');
+        }
 
         if (this.activeExecutions.size >= this.maxConcurrentTasks) {
             return Promise.resolve(`Error: Maximum concurrent tasks (${this.maxConcurrentTasks}) reached. Please wait for running tasks to complete or kill them.`);
@@ -523,8 +529,15 @@ export class ShellTaskManager {
             proc.stdout?.on('data', (data: string) => appendChunk(data));
             proc.stderr?.on('data', (data: string) => appendChunk(data));
 
+            let backgroundTimer: NodeJS.Timeout | undefined;
+
             // Hard timeout
             const timeoutTimer = setTimeout(() => {
+                if (backgroundTimer) {
+                    clearTimeout(backgroundTimer);
+                    backgroundTimer = undefined;
+                    execution.backgroundTimer = undefined;
+                }
                 if (flushTimer) {
                     clearTimeout(flushTimer);
                     flushTimer = undefined;
@@ -535,7 +548,7 @@ export class ShellTaskManager {
                     this.activeExecutions.delete(execution);
 
                     const id = this.generateId();
-                    outputBuffer.append(`\nCommand timed out after ${maxTimeoutMs}ms.`);
+                    outputBuffer.append(`\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`);
                     output = outputBuffer.toString();
                     const task: InternalTask = {
                         id,
@@ -554,28 +567,22 @@ export class ShellTaskManager {
                     this.tasks.set(id, task);
                     this.killProcess(proc, true);
                     this.notify();
-                    resolve(`Command timed out after ${maxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${output}`);
+                    resolve(`Command timed out after ${effectiveMaxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${output}`);
                 } else if (backgroundTask && backgroundTask.status === 'running') {
                     backgroundTask.status = 'timed_out';
                     backgroundTask.exitCode = null;
                     backgroundTask.completedAt = Date.now();
                     backgroundTask.output = output;
-                    this.appendOutput(backgroundTask, `\nCommand timed out after ${maxTimeoutMs}ms.`);
+                    this.appendOutput(backgroundTask, `\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`);
                     this.killProcess(proc, true);
                     this.notify();
                 }
-            }, maxTimeoutMs);
+            }, effectiveMaxTimeoutMs);
 
             execution.timeoutTimer = timeoutTimer;
 
-            // Backgrounding timeout
-            const shouldAutoBackground = background === true || (background === undefined && timeoutMs > 0);
-            const effectiveBgTimeout = background === true
-                ? (timeoutMs > 0 && timeoutMs !== BACKGROUND_TIMEOUT_MS ? timeoutMs : 500)
-                : timeoutMs;
-
-            let backgroundTimer: NodeJS.Timeout | undefined;
-            if (shouldAutoBackground) {
+            // Only detach into a background task when background: true is explicitly requested.
+            if (isBackground) {
                 backgroundTimer = setTimeout(() => {
                     if (!isResolved) {
                         isResolved = true;
@@ -598,12 +605,9 @@ export class ShellTaskManager {
                         };
                         this.tasks.set(id, backgroundTask);
                         this.notify();
-                        const msg = background === true
-                            ? `Command running in background.\nTask ID: ${id}\nOutput so far:\n${output}`
-                            : `Command is taking longer than ${timeoutMs}ms and was sent to the background.\nTask ID: ${id}\nOutput so far:\n${output}`;
-                        resolve(msg);
+                        resolve(`Command running in background.\nTask ID: ${id}\nOutput so far:\n${output}`);
                     }
-                }, effectiveBgTimeout);
+                }, BACKGROUND_DETACH_DELAY_MS);
 
                 execution.backgroundTimer = backgroundTimer;
             }
@@ -695,7 +699,6 @@ export class ShellTaskManager {
         }
 
         if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
-        if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
         if (task.flushTimer) {
             clearTimeout(task.flushTimer);
             task.flushTimer = undefined;
@@ -817,7 +820,6 @@ export class ShellTaskManager {
         for (const task of this.tasks.values()) {
             if ((task.owner || 'main') === owner && task.status === 'running') {
                 if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
-                if (task.backgroundTimer) clearTimeout(task.backgroundTimer);
                 if (task.flushTimer) {
                     clearTimeout(task.flushTimer);
                     task.flushTimer = undefined;
