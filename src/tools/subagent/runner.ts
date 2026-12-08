@@ -22,10 +22,10 @@ const READ_ONLY_TOOLS = new Set([
 
 const EXCLUDED_FROM_SUBAGENTS = new Set([
     'dispatch_subagent', 'get_subagent_results', 'abort_subagent',
-    'switch_agent_mode',
+    'switch_agent_mode', 'ask_user',
 ]);
 
-function filterTools(tools: ToolDefinition[], permissions: SubAgentPermissions): ToolDefinition[] {
+export function filterTools(tools: ToolDefinition[], permissions: SubAgentPermissions): ToolDefinition[] {
     const filtered = tools.filter(t => !EXCLUDED_FROM_SUBAGENTS.has(t.function.name));
     if (permissions === 'read_only') {
         return filtered.filter(t => READ_ONLY_TOOLS.has(t.function.name));

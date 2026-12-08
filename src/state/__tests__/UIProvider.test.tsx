@@ -6,6 +6,7 @@ import {
     UIProvider,
     useUI,
     globalRequestToolConfirmation,
+    globalRequestUserInput,
     setGlobalIsStreaming,
 } from "../UIProvider.js";
 import { ToolRegistry } from "../../tools/registry.js";
@@ -278,6 +279,106 @@ describe("UIProvider confirmation queue", () => {
 
         await flush();
         expect(harness.ui.pendingConfirmation).toBeNull();
+    });
+});
+
+describe("UIProvider user question queue and modal serialization", () => {
+    it("resolves questions in FIFO order, handles abort while queued, and cleans up on unmount", async () => {
+        const harness = await mountUIProvider();
+        expect(harness.ui.pendingUserQuestion).toBeNull();
+        expect(harness.ui.activeModal).toBeNull();
+        expect(globalRequestUserInput).toBe(harness.ui.requestUserInput);
+
+        const controller2 = new AbortController();
+        const p1 = harness.ui.requestUserInput({
+            questions: [{ id: "q1", header: "Q1", question: "First?" }],
+        });
+        const p2 = harness.ui.requestUserInput(
+            { questions: [{ id: "q2", header: "Q2", question: "Second?" }] },
+            controller2.signal
+        );
+        const p3 = harness.ui.requestUserInput({
+            questions: [{ id: "q3", header: "Q3", question: "Third?" }],
+        });
+
+        await flush();
+        expect(harness.ui.activeModal).toBe("question");
+        expect(harness.ui.pendingUserQuestion?.questions[0]?.id).toBe("q1");
+
+        // Abort q2 while waiting in queue
+        controller2.abort();
+        await expect(p2).resolves.toEqual({ status: "cancelled", reason: "Aborted" });
+        expect(harness.ui.pendingUserQuestion?.questions[0]?.id).toBe("q1");
+
+        // Resolve q1 -> advances to q3
+        harness.ui.resolveUserQuestion({
+            status: "answered",
+            answers: [{ questionId: "q1", selected: [], customText: "ans1" }],
+        });
+        await expect(p1).resolves.toEqual({
+            status: "answered",
+            answers: [{ questionId: "q1", selected: [], customText: "ans1" }],
+        });
+
+        await flush();
+        expect(harness.ui.pendingUserQuestion?.questions[0]?.id).toBe("q3");
+
+        // Unmount cancels remaining q3
+        harness.unmount();
+        await flush();
+        expect(globalRequestUserInput).toBeUndefined();
+        await expect(p3).resolves.toEqual({ status: "cancelled", reason: "UI unmounted" });
+    });
+
+    it("never preempts an active question when a background confirmation arrives, and vice versa", async () => {
+        const harness = await mountUIProvider();
+
+        // 1. Question arrives first -> holds activeModal === "question"
+        const qPromise = harness.ui.requestUserInput({
+            questions: [{ id: "q1", header: "Auth", question: "Auth method?" }],
+        });
+        await flush();
+        expect(harness.ui.activeModal).toBe("question");
+
+        // Background subagent confirmation arrives -> queued without preempting the question
+        const cPromise = globalRequestToolConfirmation!(
+            "run_shell",
+            { command: "echo hi" },
+            makePreview("Run echo")
+        );
+        await flush();
+        expect(harness.ui.activeModal).toBe("question");
+        expect(harness.ui.pendingUserQuestion?.questions[0]?.id).toBe("q1");
+        expect(harness.ui.pendingConfirmation?.toolName).toBe("run_shell");
+
+        // Resolve question -> activeModal transitions to "confirmation"
+        harness.ui.resolveUserQuestion({
+            status: "answered",
+            answers: [{ questionId: "q1", selected: [], customText: "JWT" }],
+        });
+        await expect(qPromise).resolves.toMatchObject({ status: "answered" });
+        await flush();
+        expect(harness.ui.activeModal).toBe("confirmation");
+        expect(harness.ui.pendingUserQuestion).toBeNull();
+
+        // Another question arrives while confirmation is active -> confirmation keeps activeModal
+        const q2Promise = harness.ui.requestUserInput({
+            questions: [{ id: "q2", header: "DB", question: "Which DB?" }],
+        });
+        await flush();
+        expect(harness.ui.activeModal).toBe("confirmation");
+
+        // Resolve confirmation -> transitions to q2
+        harness.ui.resolveConfirmation(true);
+        await expect(cPromise).resolves.toBe(true);
+        await flush();
+        expect(harness.ui.activeModal).toBe("question");
+        expect(harness.ui.pendingUserQuestion?.questions[0]?.id).toBe("q2");
+
+        harness.ui.resolveUserQuestion({ status: "cancelled" });
+        await expect(q2Promise).resolves.toEqual({ status: "cancelled" });
+        await flush();
+        expect(harness.ui.activeModal).toBeNull();
     });
 });
 

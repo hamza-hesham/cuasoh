@@ -42,6 +42,7 @@ const PAYLOAD_ARG_KEYS = new Set([
     "description",
     "updates",
     "input",
+    "questions",
 ]);
 
 const PATH_LIKE_ARG_KEYS = new Set([
@@ -135,6 +136,30 @@ function formatWriteContentArg(value: string): string {
     return `${JSON.stringify(preview)} (${lineCount} ${lineCount === 1 ? "line" : "lines"}, ${formatCharCount(value.length)} chars)`;
 }
 
+function formatAskUserQuestionsArg(value: unknown): string | undefined {
+    let parsed: unknown = value;
+    if (typeof parsed === "string") {
+        try {
+            parsed = JSON.parse(parsed);
+        } catch {
+            return undefined;
+        }
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "question" in parsed) {
+        parsed = [parsed];
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+        return undefined;
+    }
+    const firstQ = typeof parsed[0]?.question === "string" ? parsed[0].question.trim() : "";
+    const countLabel = `${parsed.length} ${parsed.length === 1 ? "question" : "questions"}`;
+    if (!firstQ) {
+        return `[${countLabel}]`;
+    }
+    const clipped = firstQ.length > 80 ? `${firstQ.slice(0, 77)}...` : firstQ;
+    return `[${countLabel}: ${JSON.stringify(clipped)}]`;
+}
+
 function formatGenericArgValue(key: string, value: unknown): string {
     if (typeof value === "string") {
         const maxChars = PATH_LIKE_ARG_KEYS.has(key) ? 240 : 160;
@@ -180,6 +205,8 @@ export function formatToolArgs(toolName: string, args?: Record<string, any>): st
                 formatted = formatEditDiffArg(value);
             } else if (toolName === "write_file" && key === "content" && typeof value === "string") {
                 formatted = formatWriteContentArg(value);
+            } else if (toolName === "ask_user" && key === "questions") {
+                formatted = formatAskUserQuestionsArg(value);
             }
             if (formatted === undefined) {
                 formatted = formatGenericArgValue(key, value);

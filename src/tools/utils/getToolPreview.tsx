@@ -330,6 +330,26 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                 };
             }
 
+            case 'ask_user': {
+                let rawQuestions: any = args.questions;
+                if (typeof rawQuestions === 'string') {
+                    try { rawQuestions = JSON.parse(rawQuestions); } catch {}
+                }
+                if (rawQuestions && typeof rawQuestions === 'object' && !Array.isArray(rawQuestions)) {
+                    rawQuestions = [rawQuestions];
+                }
+                const list = Array.isArray(rawQuestions) ? rawQuestions : [];
+                const count = list.length;
+                const firstQ = typeof list[0]?.question === 'string' ? list[0].question : '';
+                return {
+                    title: `Asking user (${count || 1} ${count === 1 ? 'question' : 'questions'})`,
+                    action: 'Ask user',
+                    ...(firstQ ? { summary: firstQ } : count > 0 ? { summary: `${count} question(s)` } : {}),
+                    hasContent: false,
+                    render: () => null
+                };
+            }
+
             case 'update_tasks':
             case 'update_task': {
                 const extractItemStatus = (item: Record<string, any> | undefined): string => {

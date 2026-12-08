@@ -19,7 +19,19 @@ import { getResolvedSettings } from "../helpers/settings.js";
 
 // ── Re-exports for backwards compatibility ─────────────────────
 // Consumers that imported these from registry.ts keep working.
-export type { ToolDefinition, ToolContext, ConfirmationCallback, ToolResult, OutputPolicy } from "./types.js";
+export type {
+    ToolDefinition,
+    ToolContext,
+    ConfirmationCallback,
+    ToolResult,
+    OutputPolicy,
+    AskUserOption,
+    AskUserQuestion,
+    AskUserRequest,
+    AskUserAnswer,
+    AskUserResponse,
+    AskUserCallback,
+} from "./types.js";
 
 
 /**

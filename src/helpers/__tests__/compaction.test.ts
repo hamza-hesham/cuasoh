@@ -198,6 +198,17 @@ describe('formatMessagesForCompaction', () => {
         expect(result).toContain('[... truncated, 500 chars total]');
     });
 
+    it('preserves ask_user tool results up to 1500 chars', () => {
+        const answerContent = 'Answered 2 questions: ' + 'y'.repeat(800);
+        const messages: ChatMessage[] = [{
+            role: 'tool',
+            content: answerContent,
+            metadata: { tool: { name: 'ask_user', status: 'success' } },
+        }];
+        const result = formatMessagesForCompaction(messages);
+        expect(result).toBe('TOOL: ' + answerContent);
+    });
+
     it('does not truncate non-tool content', () => {
         const longContent = 'x'.repeat(500);
         const messages = [msg('user', longContent)];
