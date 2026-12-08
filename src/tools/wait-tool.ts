@@ -110,42 +110,83 @@ export const waitTool: ToolSpec = defineTool({
 
         const effectiveSeconds = Math.min(seconds, MAX_WAIT_SECONDS);
         const clamped = seconds > MAX_WAIT_SECONDS;
+        const watchedTaskId = after?.action === "shell_status" ? after.task_id : undefined;
 
-        const wasAborted = await new Promise<boolean>((resolve) => {
+        if (watchedTaskId) {
+            const existingTask = taskManager.getTask(watchedTaskId);
+            if (!existingTask || existingTask.status !== "running") {
+                const actionOutput = await runAfterAction(after!, ctx);
+                return {
+                    content: `Waited 0 seconds (task '${watchedTaskId}' already finished).\n\nAfter action '${after!.action}':\n${actionOutput}`,
+                    status: "success",
+                };
+            }
+        }
+
+        const startMs = Date.now();
+        const waitOutcome = await new Promise<{ aborted: boolean; completedEarly: boolean; elapsedMs: number }>((resolve) => {
             const signal = ctx?.signal;
             if (signal?.aborted) {
-                resolve(true);
+                resolve({ aborted: true, completedEarly: false, elapsedMs: 0 });
                 return;
             }
+
+            let settled = false;
             let timer: ReturnType<typeof setTimeout> | undefined;
-            const onAbort = () => {
+            let unsubscribeTask: (() => void) | undefined;
+
+            const finish = (aborted: boolean, completedEarly: boolean) => {
+                if (settled) return;
+                settled = true;
                 if (timer !== undefined) clearTimeout(timer);
-                resolve(true);
+                unsubscribeTask?.();
+                signal?.removeEventListener("abort", onAbort);
+                resolve({ aborted, completedEarly, elapsedMs: Date.now() - startMs });
             };
+
+            const onAbort = () => finish(true, false);
             signal?.addEventListener("abort", onAbort, { once: true });
             // Re-check after subscribing: an abort that fired between the
             // check above and subscription must not be missed.
             if (signal?.aborted) {
-                signal.removeEventListener("abort", onAbort);
-                resolve(true);
+                finish(true, false);
                 return;
             }
+
+            if (watchedTaskId) {
+                const checkTaskDone = () => {
+                    const task = taskManager.getTask(watchedTaskId);
+                    if (!task || task.status !== "running") {
+                        finish(false, true);
+                    }
+                };
+                unsubscribeTask = taskManager.subscribe(checkTaskDone);
+                // Re-check after subscribing in case the task finished before the listener attached.
+                checkTaskDone();
+                if (settled) return;
+            }
+
             timer = setTimeout(() => {
-                signal?.removeEventListener("abort", onAbort);
-                resolve(false);
+                finish(false, false);
             }, effectiveSeconds * 1000);
         });
 
-        if (wasAborted || ctx?.signal?.aborted) {
+        if (waitOutcome.aborted || ctx?.signal?.aborted) {
             return {
                 content: "Wait cancelled by user.",
                 status: "denied",
             };
         }
 
-        let content = `Waited ${effectiveSeconds} second${effectiveSeconds === 1 ? "" : "s"}.`;
-        if (clamped) {
-            content += ` (Requested ${seconds}s, capped at ${MAX_WAIT_SECONDS}s.)`;
+        let content: string;
+        if (waitOutcome.completedEarly && watchedTaskId) {
+            const waitedSec = Number((waitOutcome.elapsedMs / 1000).toFixed(2));
+            content = `Waited ${waitedSec} second${waitedSec === 1 ? "" : "s"} (task '${watchedTaskId}' finished early).`;
+        } else {
+            content = `Waited ${effectiveSeconds} second${effectiveSeconds === 1 ? "" : "s"}.`;
+            if (clamped) {
+                content += ` (Requested ${seconds}s, capped at ${MAX_WAIT_SECONDS}s.)`;
+            }
         }
         if (after) {
             content += `\n\nAfter action '${after.action}':\n${await runAfterAction(after, ctx)}`;

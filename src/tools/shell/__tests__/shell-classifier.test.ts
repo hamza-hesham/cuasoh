@@ -1050,7 +1050,7 @@ describe("shell-classifier", () => {
             expect(staticAllowRes.metadata?.guardVerdict?.tier).toBe("static");
             expect(executeSpy).toHaveBeenCalledTimes(1);
             expect(executeSpy.mock.calls[0]?.[0]).toBe("pwd");
-            expect(executeSpy.mock.calls[0]?.[4]).toBe(tempProjectRoot);
+            expect(executeSpy.mock.calls[0]?.[3]).toBe(tempProjectRoot);
         });
 
         it("guards manage_shell send_input in Auto Mode while allowing status and kill", async () => {

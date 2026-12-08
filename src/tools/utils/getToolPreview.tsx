@@ -244,7 +244,7 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
             case 'run_command': {
                 const command = typeof args.command === 'string' ? args.command : (args.command ? String(args.command) : '');
                 const cwdInfo = args.cwd ? ` [cwd: ${args.cwd}]` : '';
-                const bgInfo = args.background ? ' (background)' : '';
+                const bgInfo = args.background === true ? ' (background)' : '';
                 const cwd = typeof args.cwd === 'string' && args.cwd.trim()
                     ? resolveSessionPath(args.cwd.trim())
                     : process.cwd();
@@ -252,7 +252,7 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
                     title: `Running shell${bgInfo}${cwdInfo}`,
                     action: 'Run shell command',
                     target: cwd,
-                    summary: args.background === true ? 'Background' : args.background === false ? 'Foreground' : 'Auto-background',
+                    summary: args.background === true ? 'Background' : 'Foreground',
                     hasContent: command.trim().length > 0,
                     render: renderDefault(command.trim(), "bash")
                 };

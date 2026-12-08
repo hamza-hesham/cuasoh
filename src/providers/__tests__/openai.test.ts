@@ -460,6 +460,22 @@ describe('buildChatParams', () => {
         }, 'https://api.openai.com/v1');
         expect(params.tool_choice).toBeUndefined();
     });
+
+    it('forwards reasoning_effort to OpenAI-compatible third-party endpoints when model defines effort levels', () => {
+        const defaultParams = buildChatParams(
+            { model: 'minimaxai/minimax-m3.1-flash', messages },
+            'https://integrate.api.nvidia.com/v1',
+            'nvidia'
+        );
+        expect(defaultParams.reasoning_effort).toBe('medium');
+
+        const explicitParams = buildChatParams(
+            { model: 'minimaxai/minimax-m3.1-flash', messages, reasoningEffort: 'low' },
+            'https://integrate.api.nvidia.com/v1',
+            'nvidia'
+        );
+        expect(explicitParams.reasoning_effort).toBe('low');
+    });
 });
 
 describe('OpenAIProvider', () => {
