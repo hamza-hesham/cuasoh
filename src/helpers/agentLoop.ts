@@ -1,7 +1,7 @@
 import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnectionConfig, ReasoningEffortLevel, TokenUsage, ReasoningField, ReasoningDetail } from '../providers/types.js';
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { coalesceTokenUsage } from '../state/usageStore.js';
-import { toolRegistry, type ToolContext, type ConfirmationCallback, type ToolResult } from '../tools/registry.js';
+import { toolRegistry, type ToolContext, type ConfirmationCallback, type AskUserCallback, type ToolResult } from '../tools/registry.js';
 import { applyModeContext, type AgentMode } from '../agents/modes.js';
 import { isRetryableError } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag, type CompactionStrategy } from './compaction.js';
@@ -58,6 +58,7 @@ export interface RunAgentLoopOptions {
     // Tool Context
     dispatchContext?: ToolContext;
     requestToolConfirmation?: ConfirmationCallback;
+    requestUserInput?: AskUserCallback | undefined;
 }
 
 const MAX_RETRIES = 5;
@@ -158,6 +159,7 @@ export async function* runAgentLoop({
     maxSteps,
     dispatchContext = {},
     requestToolConfirmation,
+    requestUserInput,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
     let newHistory = [...messages];
     let keepLooping = true;
@@ -380,7 +382,12 @@ export async function* runAgentLoop({
                     const result = await toolRegistry.dispatch(
                         toolCall.function.name,
                         parsedArgs,
-                        { ...dispatchContext, signal, messages: newHistory },
+                        {
+                            ...dispatchContext,
+                            ...(requestUserInput && !dispatchContext.requestUserInput ? { requestUserInput } : {}),
+                            signal,
+                            messages: newHistory,
+                        },
                         requestToolConfirmation
                     );
                     if (signal?.aborted) break;

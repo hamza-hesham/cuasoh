@@ -32,6 +32,7 @@ import { useTerminalSize } from '../hooks/useTerminalSize.js';
 import { useTerminalFocus } from '../hooks/useTerminalFocus.js';
 import StatusBar from './StatusBar.js';
 import { ConfirmationModal } from './ToolConfirmationModal.js';
+import { AskUserModal } from './AskUserModal.js';
 import { addAllowedDir } from '../tools/guards/path-safety.js';
 import { addShellApprovalRules } from '../tools/guards/shell-classifier.js';
 import { TasksView } from './TasksView.js';
@@ -86,9 +87,20 @@ export function App({ initialConfig }: AppProps) {
     const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
 
-    const { isStreaming, status, setStatus, pendingConfirmation, resolveConfirmation, activeView } = useUI();
+    const {
+        isStreaming,
+        status,
+        setStatus,
+        activeModal,
+        pendingConfirmation,
+        resolveConfirmation,
+        pendingUserQuestion,
+        resolveUserQuestion,
+        activeView,
+    } = useUI();
     const terminalFocused = useTerminalFocus();
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
+    const [isAskUserExpanded, setIsAskUserExpanded] = useState(false);
 
     const resolvedModel = useMemo(() => resolveModel(model), [model]);
 
@@ -328,15 +340,50 @@ export function App({ initialConfig }: AppProps) {
         }));
     }, [isStreaming, resolvedModel.supportedEfforts, activeEffort, model, handleCommandResult, updateSession]);
 
+    const showConfirmationModal = Boolean(pendingConfirmation && activeModal !== 'question');
+    const showAskUserModal = Boolean(pendingUserQuestion && activeModal === 'question');
+
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !showDirsManager && statsTimeframe === null && !pendingConfirmation && !showCommand && settingsScope === null,
+        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !showDirsManager && statsTimeframe === null && !showConfirmationModal && !showAskUserModal && !showCommand && settingsScope === null,
         abort,
         isStreaming,
         handleCycleEffort
     );
 
-    if (pendingConfirmation) {
+    if (showAskUserModal && pendingUserQuestion) {
+        return (
+            <Box flexDirection="row">
+                <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
+                    {!isAskUserExpanded && (
+                        <ChatArea
+                            messages={session.messages}
+                            streamingMessage={streamingMessage}
+                            scrollRef={chatScrollRef}
+                            terminalHeight={terminalHeight}
+                            terminalWidth={terminalWidth}
+                            model={model}
+                            provider={provider?.displayName || provider?.name}
+                            runningTool={runningTool}
+                        />
+                    )}
+                    <AskUserModal
+                        request={pendingUserQuestion}
+                        onSubmit={(response) => {
+                            setIsAskUserExpanded(false);
+                            resolveUserQuestion(response);
+                        }}
+                        isExpanded={isAskUserExpanded}
+                        onToggleExpand={() => setIsAskUserExpanded(prev => !prev)}
+                        terminalHeight={terminalHeight}
+                        terminalWidth={terminalWidth}
+                    />
+                </Box>
+            </Box>
+        );
+    }
+
+    if (showConfirmationModal && pendingConfirmation) {
         return (
             <Box flexDirection="row">
                 <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>

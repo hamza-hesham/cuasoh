@@ -708,6 +708,50 @@ export const ToolMessage = React.memo(
                     </Text>
                 </Box>
             )
+        case 'ask_user': {
+            let questions: Array<{ header?: string; question?: string; options?: Array<{ label?: string } | string> }> = [];
+            try {
+                let raw = args?.questions;
+                if (typeof raw === 'string') raw = JSON.parse(raw);
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) raw = [raw];
+                if (Array.isArray(raw)) questions = raw;
+            } catch {
+                // fall back to empty list
+            }
+            const firstQuestion = typeof questions[0]?.question === 'string' ? questions[0].question : '';
+            const previewText = firstQuestion.length > 70 ? firstQuestion.slice(0, 67) + '...' : firstQuestion;
+            const extraCount = questions.length > 1 ? ` (+${questions.length - 1} more)` : '';
+            return (
+                <Box flexDirection="column">
+                    <Box gap={1} flexDirection="row" flexWrap="wrap">
+                        <Text color="cyan" bold>
+                            {toolName}
+                        </Text>
+                        <Text>
+                            {previewText || `${questions.length || 1} question(s)`}
+                        </Text>
+                        {extraCount ? <Text color="gray">{extraCount}</Text> : null}
+                    </Box>
+                    {isExpanded && questions.length > 0 && (
+                        <Box flexDirection="column" paddingLeft={2}>
+                            {questions.map((q, idx) => (
+                                <Box key={idx} flexDirection="column">
+                                    <Text>
+                                        {q.header ? <Text color="gray">[{q.header}] </Text> : null}
+                                        {q.question || ''}
+                                    </Text>
+                                    {Array.isArray(q.options) && q.options.length > 0 && (
+                                        <Text color="gray" dimColor>
+                                            {"  "}Options: {q.options.map(o => typeof o === 'string' ? o : o?.label).filter(Boolean).join(', ')}
+                                        </Text>
+                                    )}
+                                </Box>
+                            ))}
+                        </Box>
+                    )}
+                </Box>
+            );
+        }
         case 'wait': {
             let afterObj: any = args?.after;
             if (typeof afterObj === 'string') {

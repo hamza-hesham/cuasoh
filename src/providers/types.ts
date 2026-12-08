@@ -85,6 +85,22 @@ export interface ChatMessage {
             truncated?: boolean | undefined;
             originalLength?: number | undefined;
             spillPath?: string | undefined;
+            askUser?: {
+                questions: Array<{
+                    id: string;
+                    header: string;
+                    question: string;
+                    options?: Array<{ label: string; description?: string | undefined }> | undefined;
+                    multiSelect?: boolean | undefined;
+                    placeholder?: string | undefined;
+                }>;
+                answers: Array<{
+                    questionId: string;
+                    selected: string[];
+                    customText?: string | undefined;
+                }>;
+                cancelled: boolean;
+            } | undefined;
             [key: string]: unknown;
         };
     };

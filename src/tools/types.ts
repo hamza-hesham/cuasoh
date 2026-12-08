@@ -41,11 +41,52 @@ export interface OutputPolicy {
 }
 
 
+export interface AskUserOption {
+    label: string;
+    description?: string | undefined;
+}
+
+export interface AskUserQuestion {
+    id: string;
+    header: string;
+    question: string;
+    options?: AskUserOption[] | undefined;
+    multiSelect?: boolean | undefined;
+    placeholder?: string | undefined;
+}
+
+export interface AskUserRequest {
+    questions: AskUserQuestion[];
+}
+
+export interface AskUserAnswer {
+    questionId: string;
+    selected: string[];
+    customText?: string | undefined;
+}
+
+export type AskUserResponse =
+    | { status: "answered"; answers: AskUserAnswer[] }
+    | { status: "cancelled"; reason?: string | undefined };
+
+export type AskUserCallback = (
+    request: AskUserRequest,
+    signal?: AbortSignal | undefined,
+) => Promise<AskUserResponse>;
+
+export interface AskUserToolMetadata {
+    questions: AskUserQuestion[];
+    answers: AskUserAnswer[];
+    cancelled: boolean;
+}
+
+
 export interface ToolRuntimeOverrides {
     provider?: AIProvider | undefined;
     providerConfig?: ProviderConnectionConfig | undefined;
     model?: string | undefined;
     requestToolConfirmation?: ConfirmationCallback | undefined;
+    requestUserInput?: AskUserCallback | undefined;
 }
 
 
@@ -57,6 +98,8 @@ export interface ToolContext {
     sessionId?: string | undefined;
     /** Conversation history for the calling agent (main or subagent). */
     messages?: ChatMessage[] | undefined;
+    /** Interactive user question callback (only available in interactive sessions or when configured). */
+    requestUserInput?: AskUserCallback | undefined;
     /** Runtime overrides passed by non-TUI runners (e.g. HeadlessRunner). */
     runtimeOverrides?: ToolRuntimeOverrides | undefined;
 }
@@ -143,6 +186,9 @@ export interface ToolResultMetadata {
 
     // ── Subagent metadata ──
     subagentId?: string | undefined;
+
+    // ── Ask-user metadata ──
+    askUser?: AskUserToolMetadata | undefined;
 
     /** Set when the output was truncated by the finalize step. */
     truncated?: boolean | undefined;

@@ -6,6 +6,7 @@ import { grepTool } from "./grep-tool.js";
 import { allTaskTools } from "./tasks-tools.js";
 import { allAgentTools } from "./agent-tools.js";
 import { waitTool } from "./wait-tool.js";
+import { askUserTool } from "./ask-user.js";
 import type { ToolDefinition } from "./types.js";
 import type { AppConfig } from "../config.js";
 import { validateToolOutputLimit } from "../config.js";
@@ -34,6 +35,7 @@ export function setupTools(config?: AppConfig): void {
         ...allTaskTools,
         ...allAgentTools,
         waitTool,
+        askUserTool,
     ]);
 
     // Bind output policy from config

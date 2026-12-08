@@ -38,7 +38,7 @@ interface UseChatOptions {
 }
 
 export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, onTokenUsage }: UseChatOptions) {
-    const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation } = useUI();
+    const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation, requestUserInput } = useUI();
     const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
     const [runningTool, setRunningTool] = useState<RunningTool | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null)
@@ -143,7 +143,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 thinking,
                 reasoningEffort,
                 dispatchContext: { agentId: 'main', agentRole: 'main', sessionId: sessionSnapshot?.id },
-                requestToolConfirmation
+                requestToolConfirmation,
+                requestUserInput
             });
 
             let lastUpdateTime = Date.now();
@@ -186,8 +187,11 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         setStatus('Generating...');
                         break;
                     case 'tool_start':
-                        setStatus(`Running: ${event.toolName}`);
-                        setRunningTool({ toolName: event.toolName });
+                        setStatus(event.toolName === 'ask_user' ? 'Waiting for your answer...' : `Running: ${event.toolName}`);
+                        setRunningTool({
+                            toolName: event.toolName,
+                            ...(event.toolCallId ? { callId: event.toolCallId } : {}),
+                        });
                         break;
                     case 'tool_complete':
                         setRunningTool(null);
@@ -255,7 +259,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             }
         }
 
-    }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, onTokenUsage, onMessagesChange, setIsStreaming, setStatus]);
+    }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, onTokenUsage, onMessagesChange, setIsStreaming, setStatus, requestToolConfirmation, requestUserInput]);
 
     const handleCommandResult = useCallback((
         content: string,
