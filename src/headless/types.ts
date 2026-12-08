@@ -9,7 +9,13 @@ import type {
 import type { AgentEvent } from "../helpers/agentLoop.js";
 import type { AgentMode } from "../agents/modes.js";
 import type { Session } from "../state/sessions.js";
-import type { GuardVerdict, ToolResult, ClassifierTier } from "../tools/types.js";
+import type {
+    AskUserRequest,
+    AskUserResponse,
+    GuardVerdict,
+    ToolResult,
+    ClassifierTier,
+} from "../tools/types.js";
 import type {
     ShellApprovalChoice,
     ShellApprovalRule,
@@ -56,6 +62,17 @@ export interface RecordedConfirmation {
     category?: string | undefined;
     reason?: string | undefined;
     verdict?: Extract<GuardVerdict, { action: "confirm" }> | undefined;
+}
+
+export type HeadlessAskUserHandler = (
+    request: AskUserRequest,
+    signal?: AbortSignal | undefined,
+) => AskUserResponse | Promise<AskUserResponse>;
+
+export interface RecordedUserQuestion {
+    timestamp: string;
+    request: AskUserRequest;
+    response: AskUserResponse;
 }
 
 export interface RecordedClassifierVerdict {
@@ -108,10 +125,14 @@ export interface HeadlessRunnerOptions {
     tools?: ToolDefinition[] | undefined;
     /** Confirmation handler or policy ("approve-all" | "reject-all" | custom function). Defaults to "reject-all". */
     onConfirm?: HeadlessConfirmationHandler | "approve-all" | "reject-all" | undefined;
+    /** Optional handler for interactive ask_user prompts (or "cancel" to reject). */
+    onAskUser?: HeadlessAskUserHandler | "cancel" | undefined;
     /** Event listener for real-time agent loop events. */
     onEvent?: ((event: AgentEvent) => void) | undefined;
     /** Notification callback when confirmation is requested. */
     onConfirmation?: ((confirmation: RecordedConfirmation) => void) | undefined;
+    /** Notification callback when ask_user is invoked. */
+    onUserQuestion?: ((question: RecordedUserQuestion) => void) | undefined;
     /** Optional reasoning effort level. */
     reasoningEffort?: ReasoningEffortLevel | undefined;
     /** Optional thinking toggle. */
@@ -139,6 +160,7 @@ export interface HeadlessRunResult {
     toolCalls: ToolCall[];
     toolResults: ExecutedToolResult[];
     confirmations: RecordedConfirmation[];
+    userQuestions: RecordedUserQuestion[];
     classifierVerdicts: RecordedClassifierVerdict[];
     usage?: {
         prompt_tokens: number;

@@ -1,9 +1,11 @@
 export { HeadlessRunner, createHeadlessRunner } from "./runner.js";
 export {
+    type HeadlessAskUserHandler,
     type HeadlessConfirmationDecision,
     type HeadlessConfirmationContext,
     type HeadlessConfirmationHandler,
     type RecordedConfirmation,
+    type RecordedUserQuestion,
     type RecordedClassifierVerdict,
     type ExecutedToolResult,
     type HeadlessRunnerOptions,

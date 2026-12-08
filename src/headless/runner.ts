@@ -43,6 +43,9 @@ import {
     type ShellApprovalRule,
 } from "../tools/guards/shell-classifier.js";
 import type {
+    AskUserCallback,
+    AskUserRequest,
+    AskUserResponse,
     ConfirmationCallback,
     GuardVerdict,
     ToolContext,
@@ -51,6 +54,7 @@ import type {
 } from "../tools/types.js";
 import type { ToolPreview } from "../tools/utils/getToolPreview.js";
 import type {
+    HeadlessAskUserHandler,
     HeadlessConfirmationContext,
     HeadlessConfirmationDecision,
     HeadlessConfirmationHandler,
@@ -59,6 +63,7 @@ import type {
     HeadlessRuntimeInfo,
     RecordedClassifierVerdict,
     RecordedConfirmation,
+    RecordedUserQuestion,
     ExecutedToolResult,
 } from "./types.js";
 
@@ -109,6 +114,7 @@ export class HeadlessRunner {
     private providerConfig: ProviderConnectionConfig | undefined = undefined;
     private tools: ToolDefinition[] = [];
     private recordedConfirmations: RecordedConfirmation[] = [];
+    private recordedUserQuestions: RecordedUserQuestion[] = [];
     private recordedClassifierVerdicts: RecordedClassifierVerdict[] = [];
     private activeTurnController: AbortController | null = null;
     private globalAbortListener: (() => void) | null = null;
@@ -450,7 +456,8 @@ export class HeadlessRunner {
 
     private getRuntimeOverrides(
         requestToolConfirmation?: ConfirmationCallback,
-        turnOptions?: Partial<HeadlessRunnerOptions>
+        turnOptions?: Partial<HeadlessRunnerOptions>,
+        requestUserInput?: AskUserCallback
     ): ToolRuntimeOverrides {
         const activeProvider = turnOptions?.provider ?? this.provider ?? undefined;
         const activeProviderConfig = turnOptions?.providerConfig ?? this.providerConfig;
@@ -460,6 +467,7 @@ export class HeadlessRunner {
             ...(activeProviderConfig !== undefined ? { providerConfig: activeProviderConfig } : {}),
             ...(activeModel ? { model: activeModel } : {}),
             ...(requestToolConfirmation ? { requestToolConfirmation } : {}),
+            ...(requestUserInput ? { requestUserInput } : {}),
         };
     }
 
@@ -540,10 +548,26 @@ export class HeadlessRunner {
     }
 
     /**
+     * Updates the ask_user handler / policy.
+     */
+    public setAskUserHandler(
+        handler: HeadlessAskUserHandler | "cancel" | undefined
+    ): void {
+        this.options.onAskUser = handler;
+    }
+
+    /**
      * Returns all confirmations recorded across runs in this runner instance.
      */
     public getRecordedConfirmations(): RecordedConfirmation[] {
         return [...this.recordedConfirmations];
+    }
+
+    /**
+     * Returns all ask_user prompts recorded across runs in this runner instance.
+     */
+    public getRecordedUserQuestions(): RecordedUserQuestion[] {
+        return [...this.recordedUserQuestions];
     }
 
     /**
@@ -624,6 +648,7 @@ export class HeadlessRunner {
         this.syncSessionToStore();
         const sess = this.getSession();
         const requestConfirmation = this.createConfirmationCallback();
+        const requestUserInput = this.createAskUserCallback();
         const signal = this.activeTurnController?.signal ?? this.options.signal;
         const toolCtx: ToolContext = {
             agentId: "main",
@@ -631,7 +656,8 @@ export class HeadlessRunner {
             sessionId: sess.id,
             messages: sess.messages,
             ...(signal ? { signal } : {}),
-            runtimeOverrides: this.getRuntimeOverrides(requestConfirmation),
+            ...(requestUserInput ? { requestUserInput } : {}),
+            runtimeOverrides: this.getRuntimeOverrides(requestConfirmation, undefined, requestUserInput),
             ...ctxOverrides,
         };
         const parsedArgs =
@@ -722,6 +748,7 @@ export class HeadlessRunner {
                 toolCalls: [],
                 toolResults: [],
                 confirmations: [],
+                userQuestions: [],
                 classifierVerdicts: [],
             };
         }
@@ -762,6 +789,7 @@ export class HeadlessRunner {
                 toolCalls: [],
                 toolResults: [],
                 confirmations: [],
+                userQuestions: [],
                 classifierVerdicts: [],
             };
         }
@@ -807,6 +835,7 @@ export class HeadlessRunner {
         }));
 
         const turnConfirmations: RecordedConfirmation[] = [];
+        const turnUserQuestions: RecordedUserQuestion[] = [];
         const turnClassifierVerdicts: RecordedClassifierVerdict[] = [];
         const executedTools: ExecutedToolResult[] = [];
 
@@ -814,6 +843,18 @@ export class HeadlessRunner {
             turnOptions,
             turnConfirmations
         );
+        const requestUserInput = this.createAskUserCallback(
+            turnOptions,
+            turnUserQuestions
+        );
+        const effectiveAskUserHandler = turnOptions?.onAskUser ?? this.options.onAskUser;
+        const effectiveTools =
+            turnOptions?.tools ??
+            (this.options.tools
+                ? this.tools
+                : typeof effectiveAskUserHandler === "function"
+                  ? this.tools
+                  : this.tools.filter(t => t.function.name !== "ask_user"));
 
         const activeProvider = turnOptions?.provider ?? this.provider!;
         const activeProviderConfig = turnOptions?.providerConfig ?? this.providerConfig;
@@ -864,7 +905,7 @@ export class HeadlessRunner {
                 autoCompact: resolvedSettings.autoCompact,
                 contextWindow: resolvedSettings.contextWindow,
                 maxSteps: effectiveMaxSteps,
-                tools: turnOptions?.tools ?? this.tools,
+                tools: effectiveTools,
                 signal: turnController.signal,
                 agentMode: liveMode,
                 thinking: activeThinking,
@@ -874,9 +915,15 @@ export class HeadlessRunner {
                     agentRole: "main",
                     sessionId: session.id,
                     messages: session.messages,
-                    runtimeOverrides: this.getRuntimeOverrides(requestToolConfirmation, turnOptions),
+                    ...(requestUserInput ? { requestUserInput } : {}),
+                    runtimeOverrides: this.getRuntimeOverrides(
+                        requestToolConfirmation,
+                        turnOptions,
+                        requestUserInput
+                    ),
                 },
                 requestToolConfirmation,
+                requestUserInput,
             });
 
             for await (const event of generator) {
@@ -1097,6 +1144,7 @@ export class HeadlessRunner {
             toolCalls: turnToolCalls,
             toolResults: executedTools,
             confirmations: turnConfirmations,
+            userQuestions: turnUserQuestions,
             classifierVerdicts: turnClassifierVerdicts,
             usage: usageData,
             error: errorText,
@@ -1215,6 +1263,47 @@ export class HeadlessRunner {
             turnOptions?.onConfirmation?.(recorded);
 
             return approved;
+        };
+    }
+
+    private createAskUserCallback(
+        turnOptions?: Partial<HeadlessRunnerOptions>,
+        turnQuestionsCollector?: RecordedUserQuestion[]
+    ): AskUserCallback | undefined {
+        const handler = turnOptions?.onAskUser ?? this.options.onAskUser;
+        if (handler === undefined) {
+            return undefined;
+        }
+
+        return async (
+            request: AskUserRequest,
+            signal?: AbortSignal
+        ): Promise<AskUserResponse> => {
+            if (signal?.aborted || this.disposed) {
+                return { status: "cancelled", reason: "Aborted" };
+            }
+
+            const response: AskUserResponse =
+                handler === "cancel"
+                    ? { status: "cancelled", reason: "Non-interactive headless mode" }
+                    : await handler(request, signal);
+
+            if (signal?.aborted || this.disposed) {
+                return { status: "cancelled", reason: "Aborted" };
+            }
+
+            const recorded: RecordedUserQuestion = {
+                timestamp: new Date().toISOString(),
+                request,
+                response,
+            };
+
+            this.recordedUserQuestions.push(recorded);
+            turnQuestionsCollector?.push(recorded);
+            this.options.onUserQuestion?.(recorded);
+            turnOptions?.onUserQuestion?.(recorded);
+
+            return response;
         };
     }
 }

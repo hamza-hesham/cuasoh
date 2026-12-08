@@ -1685,4 +1685,134 @@ describe("HeadlessRunner", () => {
             }
         });
     });
+
+    describe("ask_user integration", () => {
+        it("omits ask_user from default tools when onAskUser is not provided and returns non-interactive error on dispatchTool", async () => {
+            const provider = makeMockProvider([[{ content: "Proceeding autonomously." }]]);
+            const runner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    provider,
+                })
+            );
+
+            const res = await runner.run("Build feature");
+            expect(res.status).toBe("completed");
+            expect(res.userQuestions).toEqual([]);
+
+            const passedTools = ((provider.chat as any).mock.calls[0]?.[0]?.tools ?? []).map(
+                (t: any) => t.function.name
+            );
+            expect(passedTools).not.toContain("ask_user");
+
+            const direct = await runner.dispatchTool("ask_user", {
+                questions: [{ question: "Which style?" }],
+            });
+            expect(direct.status).toBe("error");
+            expect(direct.content).toMatch(/non-interactive/i);
+        });
+
+        it("includes and resolves ask_user via onAskUser even when autoAcceptEdits and skipPermissions are true", async () => {
+            const provider = makeMockProvider([
+                [
+                    {
+                        tool_calls: [
+                            {
+                                id: "call_ask_1",
+                                type: "function",
+                                function: {
+                                    name: "ask_user",
+                                    arguments: {
+                                        questions: [
+                                            {
+                                                id: "auth",
+                                                header: "Auth",
+                                                question: "Which auth?",
+                                                options: [{ label: "JWT" }, { label: "Session" }],
+                                            },
+                                        ],
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                ],
+                [{ content: "Using JWT." }],
+            ]);
+
+            const onAskUser = vi.fn(async (req) => ({
+                status: "answered" as const,
+                answers: [{ questionId: req.questions[0]!.id, selected: ["JWT"] }],
+            }));
+
+            const runner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    provider,
+                    autoAcceptEdits: true,
+                    skipPermissions: true,
+                    onAskUser,
+                })
+            );
+
+            const res = await runner.run("Add auth");
+            expect(res.status).toBe("completed");
+            expect(res.finalText).toBe("Using JWT.");
+            expect(onAskUser).toHaveBeenCalledOnce();
+            expect(res.userQuestions).toHaveLength(1);
+            expect(res.userQuestions[0]!.response).toEqual({
+                status: "answered",
+                answers: [{ questionId: "auth", selected: ["JWT"] }],
+            });
+            expect(runner.getRecordedUserQuestions()).toHaveLength(1);
+
+            const passedTools = ((provider.chat as any).mock.calls[0]?.[0]?.tools ?? []).map(
+                (t: any) => t.function.name
+            );
+            expect(passedTools).toContain("ask_user");
+        });
+
+        it("supports cancellation via onAskUser: 'cancel' on direct dispatch or custom cancelled response", async () => {
+            const runner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    onAskUser: "cancel",
+                    provider: makeMockProvider([
+                        [
+                            {
+                                tool_calls: [
+                                    {
+                                        id: "call_ask_2",
+                                        type: "function",
+                                        function: {
+                                            name: "ask_user",
+                                            arguments: {
+                                                questions: [{ question: "Proceed?" }],
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                        ],
+                        [{ content: "Okay, using defaults." }],
+                    ]),
+                })
+            );
+
+            // When onAskUser is "cancel" (not a function), ask_user is omitted from default LLM tools
+            const direct = await runner.dispatchTool("ask_user", {
+                questions: [{ question: "Proceed?" }],
+            });
+            expect(direct.status).toBe("denied");
+            expect(direct.content).toMatch(/without answering/i);
+
+            // Custom handler returning cancelled records cancellation and returns denied tool result
+            const customRes = await runner.run("Try asking", {
+                onAskUser: async () => ({ status: "cancelled" }),
+            });
+            expect(customRes.status).toBe("completed");
+            expect(customRes.toolResults[0]?.result.status).toBe("denied");
+            expect(customRes.userQuestions[0]?.response).toEqual({ status: "cancelled" });
+        });
+    });
 });
