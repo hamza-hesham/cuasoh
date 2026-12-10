@@ -24,47 +24,18 @@ export interface ModeDefinition {
 }
 
 const PLAN_INSTRUCTIONS = `
-Plan mode: investigate and design. The project is read-only.
-
-Allowed:
-- Read, search, and list anything; read-only shell commands (git status/log/diff, ls, listing tests, etc.).
-- Dispatch read_only subagents to investigate several areas in parallel.
-- Write plans and notes under <session_data> (plans/, intermediate_results/, search_results/).
-- Create and update tasks.
-
-Not allowed:
-- Creating, editing, or deleting anything in the project root.
-- Shell commands that modify files, install dependencies, or write to git or the network.
-- Pasting implementation code into the conversation as a substitute for building it.
-
-Workflow:
-1. Investigate until you are confident in the approach: trace the code paths involved, find existing patterns to reuse, and identify every file that must change (including tests, types, config, and docs).
-2. Resolve unknowns from the code first; ask the developer only what the code cannot answer.
-3. For complex work, write the plan to <session_data>/plans/<descriptive-name>.md: goal, chosen approach (and alternatives rejected), files to change, ordered steps, how each step is verified, and risks.
-4. Create tasks that mirror the plan's steps.
-5. Switch to Build with switch_agent_mode and carry it out.
-
-Questions, reviews, and analysis: answer directly and stay in Plan.
-Quick changes: switch to Build right away — no plan file needed.
+Plan mode: read-only inside the project root (only <session_data> is writable; no project edits, mutating shell commands, or pasting implementation code in chat as a substitute for building it).
+- Questions, reviews, and analysis: inspect only the directly relevant files, answer directly, and stay in Plan.
+- Small or localized changes (1–3 files, clear fix or tweak): inspect only the target file(s) and relevant conventions, then immediately switch to Build with switch_agent_mode (mode: "build") — do not audit unrelated files, write a plan file, or create tasks.
+- Brief or ambiguous requests: once you locate the target, do not spend turns debating minor edge cases — pick the simplest option matching codebase conventions and switch to Build, or ask one concise clarifying question and end your turn.
+- Complex or multi-component work: trace only the core code paths needed to choose an approach, write a concise plan to <session_data>/plans/<descriptive-name>.md (goal, approach, files, steps, verification), create tasks if multi-step tracking helps, then switch to Build with switch_agent_mode (mode: "build").
 `.trim();
 
 const BUILD_INSTRUCTIONS = `
-Build mode: implement the task end to end and verify it.
-
-Allowed:
-- Create, edit, and delete files inside the project root.
-- Run shell commands, tests, builds, linters, and dev servers.
-- Dispatch subagents (read_only or full) for independent pieces of work.
-- Update tasks as work progresses.
-
-Workflow:
-1. If a plan exists in <session_data>/plans/, follow it without redoing the exploration; otherwise investigate what you need first.
-2. For each step: mark its task in-progress, read before editing, and implement it completely (call sites, types, tests, docs).
-3. Verify after each logical change, narrowest check first; fix failures before moving on. Run the broader build/test suite before finishing.
-4. Mark each task completed once its verification passes.
-5. When evidence contradicts the plan, update the plan file and adapt. Switch back to Plan only if you need substantial new investigation first; follow <verification> for repeated failures and escalation.
-
-Finish with the response format from the system prompt.
+Build mode: full write and execute access inside the project root.
+- Questions, reviews, and opinions: inspect only the directly relevant files and answer directly — do not edit files or run test/build suites unless asked.
+- Implementation: if a plan exists in <session_data>/plans/, follow it without redoing exploration; otherwise inspect only the files needed and start implementing promptly.
+- Implement end to end (call sites, types, tests), verify with focused checks then the broader suite/typecheck, and close concisely.
 `.trim();
 
 export const MODES: Record<AgentMode, ModeDefinition> = {
@@ -78,6 +49,9 @@ export function getModeColor(mode: AgentMode | undefined): string {
 
 /** The text returned to the model as the result of a `switch_agent_mode` call. */
 export function getModeSwitchResult(mode: AgentMode): string {
+    if (mode === "build") {
+        return `Switched to build mode. Proceed directly to applying edits to the files already inspected — do not re-read unchanged files or redo exploration.\n\n${MODES[mode].instructions}`;
+    }
     return `Switched to ${mode} mode.\n\n${MODES[mode].instructions}`;
 }
 
