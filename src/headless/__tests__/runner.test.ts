@@ -862,7 +862,7 @@ describe("HeadlessRunner", () => {
             const result = await runner.run("Start background sleep");
             expect(result.status).toBe("completed");
             const output = result.toolResults[0]!.result.content;
-            const match = output.match(/Task ID:\s*(task-\d+)/);
+            const match = output.match(/Task ID:\s*(task-[0-9a-f]{8})/);
             expect(match).not.toBeNull();
             const taskId = match![1]!;
 
@@ -932,11 +932,11 @@ describe("HeadlessRunner", () => {
                             return;
                         }
 
-                        // Wait for subagent result (sa-1 etc.) from the dispatched tool response
+                        // Wait for subagent result (sa-<hex> etc.) from the dispatched tool response
                         const dispatchToolMsg = options.messages.find(
                             m => m.role === "tool" && m.content.includes("Subagent dispatched with ID:")
                         );
-                        const idMatch = dispatchToolMsg?.content.match(/ID:\s*(sa-\d+)/);
+                        const idMatch = dispatchToolMsg?.content.match(/ID:\s*(sa-[0-9a-f]{8})/);
                         const alreadyCollected = options.messages.some(
                             m => m.role === "tool" && m.metadata?.tool?.name === "get_subagent_results"
                         );
