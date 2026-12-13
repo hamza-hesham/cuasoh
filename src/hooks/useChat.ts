@@ -4,10 +4,10 @@ import type { AIProvider } from '../providers/types.js';
 import { toolRegistry } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
-import { runAgentLoop } from '../helpers/agentLoop.js';
-import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../agents/modes.js';
-import { buildEffectiveMessages, isCompactingSession } from '../helpers/compaction.js';
-import { generateSessionTitle, shouldGenerateTitle } from '../agents/titleAgent.js';
+import { runAgentLoop } from '../core/agentLoop.js';
+import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../core/modes.js';
+import { buildEffectiveMessages, isCompactingSession } from '../core/compaction.js';
+import { generateSessionTitle, shouldGenerateTitle } from '../core/titleAgent.js';
 import { getSessionPath, loadSession, saveSession } from '../state/sessions.js';
 import { getResolvedSettings } from '../helpers/settings.js';
 

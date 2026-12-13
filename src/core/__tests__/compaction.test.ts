@@ -50,7 +50,7 @@ import {
     prepareEffectiveMessages,
 } from '../compaction.js';
 import { COMPACTION_BUDGET } from '../../constants/defaults.js';
-import type { Task } from '../types.js';
+import type { Task } from '../../helpers/types.js';
 import type { ShellTask } from '../../tools/shell/ShellTaskManager.js';
 import type { SubAgentInfo } from '../../tools/subagent/types.js';
 

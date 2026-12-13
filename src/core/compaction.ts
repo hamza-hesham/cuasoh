@@ -13,8 +13,8 @@ import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.j
 import { taskManager, type ShellTask } from '../tools/shell/ShellTaskManager.js';
 import { subAgentManager } from '../tools/subagent/manager.js';
 import type { SubAgentInfo } from '../tools/subagent/types.js';
-import { applyModeContext } from '../agents/modes.js';
-import type { Task } from './types.js';
+import { applyModeContext } from './modes.js';
+import type { Task } from '../helpers/types.js';
 
 export type CompactionStrategy = "transcript" | "cache";
 

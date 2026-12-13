@@ -1,7 +1,7 @@
 import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js";
 import { sessionStore } from "./state/SessionProvider.js";
 import { createSession, getSessionDir } from "./state/sessions.js";
-import { compactSession } from "./helpers/compaction.js";
+import { compactSession } from "./core/compaction.js";
 import { getResolvedSettings } from "./helpers/settings.js";
 import { toolRegistry } from "./tools/registry.js";
 import {

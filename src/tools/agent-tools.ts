@@ -1,6 +1,6 @@
 import { defineTool, alwaysConfirm } from "./define.js";
 import type { ToolSpec, ToolResult } from "./types.js";
-import { isAgentMode, getModeSwitchResult, AGENT_MODES, type AgentMode } from "../agents/modes.js";
+import { isAgentMode, getModeSwitchResult, AGENT_MODES, type AgentMode } from "../core/modes.js";
 import { sessionStore } from "../state/SessionProvider.js";
 
 export function switchAgentMode(mode: string): string {

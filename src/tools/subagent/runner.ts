@@ -4,7 +4,7 @@ import type { SubAgentPermissions } from "./types.js";
 import { subAgentManager } from "./manager.js";
 import { buildSubAgentPrompt } from "./prompts.js";
 import { getSkillsCatalog } from "../../skills/catalog.js";
-import { runAgentLoop } from "../../helpers/agentLoop.js";
+import { runAgentLoop } from "../../core/agentLoop.js";
 import { loadConfig } from "../../config.js";
 import { getProvider } from "../../providers/registry.js";
 import { sessionStore } from "../../state/SessionProvider.js";

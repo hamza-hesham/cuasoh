@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import TextInput from './TextInput.js';
-import { getModeColor } from '../agents/modes.js';
+import { getModeColor } from '../core/modes.js';
 import { useSession } from '../state/SessionProvider.js';
 
 interface InputBarProps {

@@ -2,7 +2,7 @@ import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnect
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { coalesceTokenUsage } from '../state/usageStore.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type AskUserCallback, type ToolResult } from '../tools/registry.js';
-import { applyModeContext, type AgentMode } from '../agents/modes.js';
+import { applyModeContext, type AgentMode } from './modes.js';
 import { isRetryableError } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag, type CompactionStrategy } from './compaction.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
