@@ -533,11 +533,23 @@ describe('OpenAIProvider', () => {
             expect(info.thinkingSupported).toBe(true);
         });
 
-        it('passes timeout of 3000ms to client.models.retrieve to prevent hanging', async () => {
+        it('passes timeout of 3000ms and maxRetries: 0 to client.models.retrieve to prevent hanging', async () => {
             mockModelsRetrieve.mockResolvedValueOnce({ id: 'gpt-4o' });
 
             await provider.getModelInfo('gpt-4o');
-            expect(mockModelsRetrieve).toHaveBeenCalledWith('gpt-4o', { timeout: 3000 });
+            expect(mockModelsRetrieve).toHaveBeenCalledWith('gpt-4o', { timeout: 3000, maxRetries: 0 });
+        });
+
+        it('forwards optional AbortSignal to client.models.retrieve', async () => {
+            const controller = new AbortController();
+            mockModelsRetrieve.mockResolvedValueOnce({ id: 'gpt-4o' });
+
+            await provider.getModelInfo('gpt-4o', undefined, controller.signal);
+            expect(mockModelsRetrieve).toHaveBeenCalledWith('gpt-4o', {
+                timeout: 3000,
+                maxRetries: 0,
+                signal: controller.signal,
+            });
         });
 
         it('falls back gracefully to local catalog when models.retrieve times out or throws', async () => {

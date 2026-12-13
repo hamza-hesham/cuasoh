@@ -203,7 +203,7 @@ export interface AIProvider {
     displayName: string;
     isConfigured(config?: ProviderConnectionConfig): boolean;
     listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]>;
-    getModelInfo?(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo>;
+    getModelInfo?(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo>;
     chat(options: {
         model: string;
         messages: ChatMessage[];

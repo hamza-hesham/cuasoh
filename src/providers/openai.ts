@@ -432,7 +432,7 @@ export class OpenAIProvider implements AIProvider {
         }
     }
 
-    async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
+    async getModelInfo(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo> {
         const client = this.createClient(config);
 
         let contextLength: number | undefined = undefined;
@@ -441,7 +441,11 @@ export class OpenAIProvider implements AIProvider {
         let thinkingSupported: boolean | undefined = undefined;
 
         try {
-            const res = await client.models.retrieve(model, { timeout: 3000 }) as any;
+            const res = await client.models.retrieve(model, {
+                timeout: 3000,
+                maxRetries: 0,
+                ...(signal ? { signal } : {}),
+            }) as any;
             if (res) {
                 const possibleKeys = ["context_length", "context_window", "max_context_length", "max_position_embeddings", "max_tokens"];
                 for (const key of possibleKeys) {
