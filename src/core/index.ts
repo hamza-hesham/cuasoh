@@ -52,3 +52,7 @@ export {
     generateSessionTitle,
     type GenerateSessionTitleOptions,
 } from './titleAgent.js';
+export {
+    createUserTurnMessage,
+    applySessionFlag,
+} from './turn.js';
