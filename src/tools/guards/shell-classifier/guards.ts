@@ -1,6 +1,6 @@
 import path from "path";
 
-import { sessionStore } from "../../../state/SessionProvider.js";
+import { sessionStore } from "../../../state/sessionStore.js";
 import { getSessionDir } from "../../../state/paths.js";
 import { getResolvedSettings } from "../../../helpers/settings.js";
 import { taskManager } from "../../shell/ShellTaskManager.js";

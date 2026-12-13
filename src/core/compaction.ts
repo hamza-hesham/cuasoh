@@ -4,10 +4,9 @@ import * as os from 'os';
 import { isRetryableError } from './retryErrors.js';
 import type { ChatMessage, AIProvider, ProviderConnectionConfig, ToolDefinition, TokenUsage } from '../providers/types.js';
 import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../state/sessions.js';
-import { sessionStore } from '../state/SessionProvider.js';
+import { sessionStore } from '../state/sessionStore.js';
 import { coalesceTokenUsage, recordLlmUsage } from '../state/usageStore.js';
 import { getSessionDir } from '../state/paths.js';
-import { setGlobalStatus, setGlobalIsStreaming } from '../state/UIProvider.js';
 import { compactSystemPrompt, buildCompactUserPrompt, buildCacheCompactUserPrompt, extractSummary } from '../constants/compactPrompts.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
 import { taskManager, type ShellTask } from '../tools/shell/ShellTaskManager.js';
@@ -40,6 +39,8 @@ export interface CompactOptions {
     tools?: ToolDefinition[] | undefined;
     /** Tokens to preserve after compaction (defaults to COMPACTION_BUDGET). */
     compactionBudget?: number | undefined;
+    onStatus?: ((status: string) => void) | undefined;
+    onStreamingChange?: ((isStreaming: boolean) => void) | undefined;
 }
 
 export interface CompactResult {
@@ -573,7 +574,7 @@ export async function compactMessages(
             return { success: false, error: `Compaction failed; history preserved: ${err.message}` };
         }
 
-        setGlobalStatus(`Compaction failed (attempt ${attempt}). Retrying...`);
+        options.onStatus?.(`Compaction failed (attempt ${attempt}). Retrying...`);
 
         const delay = baseDelayMs > 0
             ? (baseDelayMs * Math.pow(2, attempt - 1)) + (Math.random() * 500)
@@ -592,7 +593,7 @@ export async function compactMessages(
  * while retaining the system prompt and a specified window of recent messages.
  */
 export async function compactSession(options: CompactOptions): Promise<CompactResult> {
-    const {model, provider, keepRecentCount, onChunk, providerConfig, trigger} = options;
+    const {model, provider, keepRecentCount, onChunk, providerConfig, trigger, onStatus, onStreamingChange} = options;
     
     if (isCompacting) {
         return {
@@ -617,10 +618,10 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
 
     isCompacting = true;
     if (trigger === "system"){
-        setGlobalStatus('auto-compacting session...')    
+        onStatus?.('auto-compacting session...')
     } else {
-        setGlobalIsStreaming(true);
-        setGlobalStatus("Compacting Session...")
+        onStreamingChange?.(true);
+        onStatus?.("Compacting Session...")
     }
 
     try {
@@ -712,9 +713,9 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
     } finally {
         isCompacting = false;
 
-        if (trigger !== "system") { 
-            setGlobalIsStreaming(false);
-            setGlobalStatus('Ready');
+        if (trigger !== "system") {
+            onStreamingChange?.(false);
+            onStatus?.('Ready');
         }
     }
 }
@@ -763,6 +764,7 @@ export interface PrepareEffectiveMessagesOptions {
     compactionBudget?: number | undefined;
     /** When false, automatic compaction is skipped. */
     autoCompact?: boolean | undefined;
+    onStatus?: ((status: string) => void) | undefined;
 }
 
 export interface PrepareEffectiveMessagesResult {
@@ -772,14 +774,14 @@ export interface PrepareEffectiveMessagesResult {
 }
 
 export async function prepareEffectiveMessages(options: PrepareEffectiveMessagesOptions): Promise<PrepareEffectiveMessagesResult> {
-    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages, signal, tools, compactionThreshold, compactionBudget, autoCompact } = options;
+    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages, signal, tools, compactionThreshold, compactionBudget, autoCompact, onStatus } = options;
     let newCompactionFlag: CompactionFlag | undefined;
     let compactedTokens: number | undefined;
     const activeFlags: SessionFlag[] = flags ? [...flags] : [];
 
     if (autoCompact !== false && !signal?.aborted && !isCompactingSession() && usageRatio >= (compactionThreshold ?? COMPACTION_THRESHOLD)) {
         isCompacting = true;
-        setGlobalStatus('auto-compacting session...');
+        onStatus?.('auto-compacting session...');
         try {
             const resolvedStrategy = strategy ?? session?.settings?.compactionStrategy ?? sessionStore.getSnapshot()?.settings?.compactionStrategy;
             const result = await compactMessages(history, activeFlags, {
@@ -798,6 +800,7 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
                 signal,
                 tools,
                 ...(compactionBudget !== undefined ? { compactionBudget } : {}),
+                ...(onStatus ? { onStatus } : {}),
             });
 
             if (!signal?.aborted && result.success && result.summary) {

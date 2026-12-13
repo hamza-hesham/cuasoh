@@ -144,7 +144,10 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 reasoningEffort,
                 dispatchContext: { agentId: 'main', agentRole: 'main', sessionId: sessionSnapshot?.id },
                 requestToolConfirmation,
-                requestUserInput
+                requestUserInput,
+                onStatus: (nextStatus) => {
+                    if (isCurrentTurn()) setStatus(nextStatus);
+                },
             });
 
             let lastUpdateTime = Date.now();

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as os from "os";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 import { getBaseDir, getUserSkillsDir } from "../../state/paths.js";
 import type { Session } from "../../state/sessions.js";
 import {

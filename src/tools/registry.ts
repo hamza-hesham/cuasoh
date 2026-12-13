@@ -9,7 +9,7 @@ import type {
 } from "./types.js";
 import { ToolError } from "./types.js";
 import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
-import { sessionStore } from "../state/SessionProvider.js";
+import { sessionStore } from "../state/sessionStore.js";
 import { recordToolUsage } from "../state/usageStore.js";
 import { sanitizeOutput } from "./output/sanitize.js";
 import { truncate } from "./output/truncate.js";
@@ -307,8 +307,18 @@ export class ToolRegistry {
         }
 
         // 4. Execute handler
+        const handlerCtx: ToolContext =
+            confirm && !ctx.runtimeOverrides?.requestToolConfirmation
+                ? {
+                      ...ctx,
+                      runtimeOverrides: {
+                          ...ctx.runtimeOverrides,
+                          requestToolConfirmation: confirm,
+                      },
+                  }
+                : ctx;
         try {
-            const result = await spec.handler(coercedArgs, ctx);
+            const result = await spec.handler(coercedArgs, handlerCtx);
 
             // Attach timing and guard verdict
             result.metadata = {

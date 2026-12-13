@@ -59,6 +59,7 @@ export interface RunAgentLoopOptions {
     dispatchContext?: ToolContext;
     requestToolConfirmation?: ConfirmationCallback;
     requestUserInput?: AskUserCallback | undefined;
+    onStatus?: ((status: string) => void) | undefined;
 }
 
 const MAX_RETRIES = 5;
@@ -160,6 +161,7 @@ export async function* runAgentLoop({
     dispatchContext = {},
     requestToolConfirmation,
     requestUserInput,
+    onStatus,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
     let newHistory = [...messages];
     let keepLooping = true;
@@ -192,6 +194,7 @@ export async function* runAgentLoop({
             compactionThreshold: resolvedCompactionThreshold,
             compactionBudget: resolvedCompactionBudget,
             autoCompact,
+            ...(onStatus ? { onStatus } : {}),
         });
 
         effectiveMessages = applyModeContext(prepResult.effectiveMessages);
@@ -379,11 +382,16 @@ export async function* runAgentLoop({
                         ...(toolCall.id ? { toolCallId: toolCall.id } : {}),
                         args: parsedArgs,
                     };
+                    const effectiveRuntimeOverrides =
+                        requestToolConfirmation && !dispatchContext.runtimeOverrides?.requestToolConfirmation
+                            ? { ...dispatchContext.runtimeOverrides, requestToolConfirmation }
+                            : dispatchContext.runtimeOverrides;
                     const result = await toolRegistry.dispatch(
                         toolCall.function.name,
                         parsedArgs,
                         {
                             ...dispatchContext,
+                            ...(effectiveRuntimeOverrides ? { runtimeOverrides: effectiveRuntimeOverrides } : {}),
                             ...(requestUserInput && !dispatchContext.requestUserInput ? { requestUserInput } : {}),
                             signal,
                             messages: newHistory,

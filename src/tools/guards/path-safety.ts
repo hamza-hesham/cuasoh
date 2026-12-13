@@ -1,7 +1,7 @@
 import * as fsSync from "fs";
 import os from "os";
 import path from "path";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 import { getBaseDir, getSessionDir, getUserSkillsDir } from "../../state/paths.js";
 import { getResolvedSettings } from "../../helpers/settings.js";
 import type { GuardVerdict, ToolContext } from "../types.js";

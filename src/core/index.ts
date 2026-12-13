@@ -35,7 +35,6 @@ export {
     MODES,
     isAgentMode,
     otherMode,
-    getModeColor,
     getModeSwitchResult,
     buildModeContext,
     renderModeBlock,

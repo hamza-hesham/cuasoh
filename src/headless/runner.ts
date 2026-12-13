@@ -11,7 +11,7 @@ import type {
 import { runAgentLoop, type AgentEvent } from "../core/agentLoop.js";
 import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from "../core/modes.js";
 import { buildEffectiveMessages } from "../core/compaction.js";
-import { sessionStore } from "../state/SessionProvider.js";
+import { sessionStore } from "../state/sessionStore.js";
 import {
     type Session,
     ensureSessionFolders,

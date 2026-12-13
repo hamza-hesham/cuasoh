@@ -10,7 +10,7 @@ import {
     formatByteSize,
 } from "../image.js";
 import { ToolRegistry } from "../../registry.js";
-import { sessionStore } from "../../../state/SessionProvider.js";
+import { sessionStore } from "../../../state/sessionStore.js";
 
 /** Builds a minimal valid PNG buffer with an IHDR chunk encoding the given dimensions. */
 function makePng(width = 320, height = 240): Buffer {

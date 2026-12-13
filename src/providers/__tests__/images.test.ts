@@ -12,7 +12,7 @@ import { formatMessagesForCompaction, buildEffectiveMessages } from "../../core/
 import { serializeMessagesAndFlags, parseMessagesFromJSONL, getMessageSignature } from "../../state/sessions.js";
 import { toolRegistry } from "../../tools/registry.js";
 import { readFileTool } from "../../tools/file-tools/read-file.js";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 
 const SAMPLE_PNG: ImageAttachment = {
     mediaType: "image/png",
