@@ -172,11 +172,15 @@ export type ModelPurpose = "chat" | "decision" | "all";
 export interface ListModelsOptions {
     /** Optional filter hint for callers ('chat', 'decision', or 'all'). */
     purpose?: ModelPurpose;
+    /** Optional abort signal for cancelling slow model listing requests. */
+    signal?: AbortSignal | undefined;
 }
 
 export interface ModelInfo {
     name: string;
     displayName?: string;
+    provider?: string | undefined;
+    providerDisplayName?: string | undefined;
     contextLength?: number | undefined;
     supportedReasoningEfforts?: string[] | undefined;
     defaultReasoningEffort?: string | undefined;

@@ -153,7 +153,7 @@ export class OllamaProvider implements AIProvider {
     }
 
     async listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]> {
-        const ollama = new Ollama(createOllamaConfig(config));
+        const ollama = new Ollama(createOllamaConfig(config, options?.signal));
         const res = await ollama.list();
         const mapped: ModelInfo[] = res.models.map((m: any) => {
             const { modelType: inferredType, outputModalities } = inferModelType(m);

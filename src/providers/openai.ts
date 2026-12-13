@@ -382,13 +382,18 @@ export class OpenAIProvider implements AIProvider {
         const purpose = options?.purpose;
 
         try {
-            let res: Awaited<ReturnType<typeof client.models.list>>;
-            if (isOpenRouter(baseUrl, this.name) && (purpose === "decision" || purpose === "all")) {
-                const outputModalities = purpose === "decision" ? "decisions" : "all";
-                res = await client.models.list({ query: { output_modalities: outputModalities } });
-            } else {
-                res = await client.models.list();
-            }
+            const requestOptions: {
+                maxRetries: number;
+                signal?: AbortSignal;
+                query?: Record<string, string>;
+            } = {
+                maxRetries: 0,
+                ...(options?.signal ? { signal: options.signal } : {}),
+                ...(isOpenRouter(baseUrl, this.name) && (purpose === "decision" || purpose === "all")
+                    ? { query: { output_modalities: purpose === "decision" ? "decisions" : "all" } }
+                    : {}),
+            };
+            const res = await client.models.list(requestOptions);
 
             const mapped: ModelInfo[] = res.data
                 .sort((a, b) => a.id.localeCompare(b.id))
@@ -405,6 +410,9 @@ export class OpenAIProvider implements AIProvider {
 
             return filterModelsByPurpose(mapped, purpose);
         } catch (error) {
+            if (options?.signal?.aborted) {
+                throw error;
+            }
             if (customModelsStr) {
                 const customList: ModelInfo[] = customModelsStr
                     .split(",")

@@ -807,6 +807,7 @@ describe('OpenAIProvider', () => {
             );
 
             expect(mockModelsList).toHaveBeenCalledWith({
+                maxRetries: 0,
                 query: { output_modalities: 'decisions' },
             });
             expect(models).toEqual([
@@ -847,6 +848,36 @@ describe('OpenAIProvider', () => {
                 { purpose: 'chat' },
             );
             expect(chatModels.map(m => m.name)).toEqual(['anthropic/claude-sonnet-4']);
+        });
+
+        it('passes maxRetries: 0 and forwards options.signal to client.models.list', async () => {
+            const controller = new AbortController();
+            mockModelsList.mockResolvedValueOnce({ data: [{ id: 'gpt-4o' }] });
+
+            await provider.listModels(
+                { apiKey: 'sk-test' },
+                { purpose: 'chat', signal: controller.signal },
+            );
+
+            expect(mockModelsList).toHaveBeenLastCalledWith({
+                maxRetries: 0,
+                signal: controller.signal,
+            });
+        });
+
+        it('rethrows abort errors instead of falling back to customModels when aborted', async () => {
+            const controller = new AbortController();
+            controller.abort();
+            const abortError = new Error('Request was aborted.');
+            abortError.name = 'AbortError';
+            mockModelsList.mockRejectedValueOnce(abortError);
+
+            await expect(
+                provider.listModels(
+                    { apiKey: 'sk-test', customModels: 'custom-a,custom-b' },
+                    { purpose: 'chat', signal: controller.signal },
+                ),
+            ).rejects.toThrow('Request was aborted.');
         });
     });
 
