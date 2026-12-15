@@ -4,10 +4,11 @@ import os from 'os';
 import path from 'path';
 import React from 'react';
 import { DiffViewer } from '../../../components/ui/DiffViewer.js';
+import { renderToolPreviewBody } from '../../../components/ui/ToolPreviewRenderer.js';
 import getToolPreview, { type ToolPreview } from '../getToolPreview.js';
 
 const session = vi.hoisted(() => ({ rootPath: undefined as string | undefined }));
-vi.mock('../../../state/SessionProvider.js', () => ({
+vi.mock('../../../state/sessionStore.js', () => ({
     sessionStore: { getSnapshot: () => session.rootPath ? { rootPath: session.rootPath } : null }
 }));
 vi.mock('../../../components/Markdown/highlight.js', () => ({
@@ -15,7 +16,7 @@ vi.mock('../../../components/Markdown/highlight.js', () => ({
 }));
 
 function renderedDiff(preview: ToolPreview, isExpanded = false) {
-    const element = preview.render({ isExpanded });
+    const element = renderToolPreviewBody(preview, { isExpanded });
     expect(React.isValidElement(element)).toBe(true);
     const diff = element as React.ReactElement<React.ComponentProps<typeof DiffViewer>>;
     expect(diff.type).toBe(DiffViewer);
@@ -49,7 +50,7 @@ describe('getToolPreview', () => {
             action: 'Run shell command', target: path.join(root, 'work'),
             summary: 'Background', hasContent: true
         });
-        expect(textContent(preview.render({ isExpanded: false }))).toContain('pwd');
+        expect(textContent(renderToolPreviewBody(preview, { isExpanded: false }))).toContain('pwd');
     });
 
     it.each([undefined, false])('summarizes %s background mode as Foreground', background => {
@@ -85,8 +86,8 @@ describe('getToolPreview', () => {
     ])('provides resolved metadata without a redundant body for %s', (tool, args, action, target) => {
         const preview = getToolPreview(tool as string, args as Record<string, any>);
         expect(preview).toMatchObject({ action, target: path.resolve(root, target as string), hasContent: false });
-        expect(preview.render({ isExpanded: false })).toBeNull();
-        expect(preview.render({ isExpanded: true })).toBeNull();
+        expect(renderToolPreviewBody(preview, { isExpanded: false })).toBeNull();
+        expect(renderToolPreviewBody(preview, { isExpanded: true })).toBeNull();
     });
 
     it('marks deletion destructive and preserves the legacy title', () => {
@@ -114,7 +115,7 @@ describe('getToolPreview', () => {
             target: path.join(root, 'new.ts'), summary, hasContent
         });
         expect(preview.warning).toBeUndefined();
-        expect(textContent(preview.render({ isExpanded: false }))).toBe(content);
+        expect(textContent(renderToolPreviewBody(preview, { isExpanded: false }))).toBe(content);
     });
 
     it('shows replacement diffs and counts only changed lines without touching the file', () => {
@@ -151,7 +152,7 @@ describe('getToolPreview', () => {
         writeFileSync(path.join(root, 'same.txt'), 'same\n');
         const preview = getToolPreview('write_file', { filePath: 'same.txt', content: 'same\n' });
         expect(preview).toMatchObject({ action: 'Replace file', warning: 'Replaces existing file', summary: '1 line · +0 −0', hasContent: false });
-        expect(preview.render({ isExpanded: false })).toBeNull();
+        expect(renderToolPreviewBody(preview, { isExpanded: false })).toBeNull();
     });
 
     it('does not mislabel inspection errors as file creation', () => {
@@ -159,7 +160,7 @@ describe('getToolPreview', () => {
         const preview = getToolPreview('write_file', { filePath: 'directory', content: 'new' });
         expect(preview.action).toBe('Write file');
         expect(preview.warning).toContain('Unable to inspect');
-        expect(textContent(preview.render({ isExpanded: false }))).toBe('new');
+        expect(textContent(renderToolPreviewBody(preview, { isExpanded: false }))).toBe('new');
     });
 
     it.each([false, true])('summarizes edit blocks in array/JSON formats (JSON: %s)', asJson => {
@@ -188,23 +189,23 @@ describe('getToolPreview', () => {
     ])('avoids empty edit diff bodies for $diff', ({ diff }) => {
         const preview = getToolPreview('edit_file', { filePath: 'edit.txt', diff });
         expect(preview.hasContent).toBe(false);
-        expect(preview.render({ isExpanded: false })).toBeNull();
+        expect(renderToolPreviewBody(preview, { isExpanded: false })).toBeNull();
     });
 
     it.each(['list_shell', 'unknown_tool', 'abort_subagent', 'get_subagent_results', 'manage_shell'])('avoids empty bodies for %s', tool => {
         const preview = getToolPreview(tool, {});
         expect(preview.hasContent).toBe(false);
-        expect(preview.render({ isExpanded: false })).toBeNull();
+        expect(renderToolPreviewBody(preview, { isExpanded: false })).toBeNull();
     });
 
     it('preserves code preview truncation and expansion', () => {
         const content = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n');
         const preview = getToolPreview('write_file', { filePath: 'long.txt', content });
-        const collapsed = textContent(preview.render({ isExpanded: false }));
+        const collapsed = textContent(renderToolPreviewBody(preview, { isExpanded: false }));
         expect(collapsed).toContain('line 50');
         expect(collapsed).not.toContain('line 51');
         expect(collapsed).toContain('10 more lines');
-        const expanded = textContent(preview.render({ isExpanded: true }));
+        const expanded = textContent(renderToolPreviewBody(preview, { isExpanded: true }));
         expect(expanded).toContain('line 60');
         expect(expanded).toContain('collapse back to chat');
     });
@@ -221,7 +222,7 @@ describe('getToolPreview', () => {
                 summary: 'Cover previews',
                 hasContent: false,
             });
-            expect(single.render({ isExpanded: false })).toBeNull();
+            expect(renderToolPreviewBody(single, { isExpanded: false })).toBeNull();
 
             const multi = getToolPreview('create_tasks', {
                 tasks: JSON.stringify([{ name: 'First' }, { name: 'Second' }]),
@@ -283,7 +284,7 @@ describe('getToolPreview', () => {
                 summary: '',
                 hasContent: false,
             });
-            expect(single.render({ isExpanded: false })).toBeNull();
+            expect(renderToolPreviewBody(single, { isExpanded: false })).toBeNull();
 
             const multi = getToolPreview('delete_tasks', { ids: JSON.stringify(['t1', 't2']) });
             expect(multi).toMatchObject({
@@ -302,7 +303,7 @@ describe('getToolPreview', () => {
                 action: 'Get tasks',
                 hasContent: false,
             });
-            expect(preview.render({ isExpanded: false })).toBeNull();
+            expect(renderToolPreviewBody(preview, { isExpanded: false })).toBeNull();
         });
     });
 });

@@ -18,7 +18,7 @@ import {
     mapMessages as mapOllamaMessages,
 } from '../ollama.js';
 import type { ChatMessage, ImageAttachment } from '../types.js';
-import { runAgentLoop } from '../../helpers/agentLoop.js';
+import { runAgentLoop } from '../../core/agentLoop.js';
 import { serializeMessagesAndFlags, parseMessagesFromJSONL } from '../../state/sessions.js';
 import { toolRegistry } from '../../tools/registry.js';
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 import type { Session } from "../../state/sessions.js";
 import type { Task } from "../../helpers/types.js";
 import {

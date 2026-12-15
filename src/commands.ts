@@ -1,7 +1,7 @@
 import type { AIProvider, ProviderConnectionConfig } from "./providers/types.js";
-import { sessionStore } from "./state/SessionProvider.js";
+import { sessionStore } from "./state/sessionStore.js";
 import { createSession, getSessionDir } from "./state/sessions.js";
-import { compactSession } from "./helpers/compaction.js";
+import { compactSession } from "./core/compaction.js";
 import { getResolvedSettings } from "./helpers/settings.js";
 import { toolRegistry } from "./tools/registry.js";
 import {
@@ -103,7 +103,11 @@ export async function handleCommand(
     command: string,
     provider: AIProvider,
     model: string,
-    providerConfig: ProviderConnectionConfig | undefined
+    providerConfig: ProviderConnectionConfig | undefined,
+    options?: {
+        onStatus?: ((status: string) => void) | undefined;
+        onStreamingChange?: ((isStreaming: boolean) => void) | undefined;
+    }
 ): Promise<CommandResult> {
     const trimmed = command.trim();
 
@@ -186,6 +190,8 @@ export async function handleCommand(
             keepRecentCount: 10,
             tools: toolRegistry.getDefinitions(),
             compactionBudget: resolvedSettings.compactionBudget,
+            ...(options?.onStatus ? { onStatus: options.onStatus } : {}),
+            ...(options?.onStreamingChange ? { onStreamingChange: options.onStreamingChange } : {}),
         });
 
         if (!result.success) {

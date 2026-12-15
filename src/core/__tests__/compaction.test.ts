@@ -9,19 +9,11 @@ import type { SessionFlag, CompactionFlag, ContextLevelFlag, Session } from '../
 // sessionStore
 const mockGetSnapshot = vi.fn<() => Session | null>();
 const mockUpdateSession = vi.fn();
-vi.mock('../../state/SessionProvider.js', () => ({
+vi.mock('../../state/sessionStore.js', () => ({
     sessionStore: {
         getSnapshot: () => mockGetSnapshot(),
         updateSession: (...args: any[]) => mockUpdateSession(...args),
     },
-}));
-
-// UIProvider
-const mockSetGlobalStatus = vi.fn();
-const mockSetGlobalIsStreaming = vi.fn();
-vi.mock('../../state/UIProvider.js', () => ({
-    setGlobalStatus: (...args: any[]) => mockSetGlobalStatus(...args),
-    setGlobalIsStreaming: (...args: any[]) => mockSetGlobalIsStreaming(...args),
 }));
 
 // fs — suppress debug file writes
@@ -50,7 +42,7 @@ import {
     prepareEffectiveMessages,
 } from '../compaction.js';
 import { COMPACTION_BUDGET } from '../../constants/defaults.js';
-import type { Task } from '../types.js';
+import type { Task } from '../../helpers/types.js';
 import type { ShellTask } from '../../tools/shell/ShellTaskManager.js';
 import type { SubAgentInfo } from '../../tools/subagent/types.js';
 
@@ -1168,16 +1160,18 @@ describe('compactMessages', () => {
                 },
             };
 
+            const onStatus = vi.fn();
             const result = await compactMessages(messages, [], {
                 provider: retryProvider,
                 model: 'test-model',
                 baseDelayMs: 0,
+                onStatus,
             });
 
             expect(result.success).toBe(true);
             expect(result.summary).toContain('Success attempt 2');
             expect(callCount).toBe(2);
-            expect(mockSetGlobalStatus).toHaveBeenCalledWith('Compaction failed (attempt 1). Retrying...');
+            expect(onStatus).toHaveBeenCalledWith('Compaction failed (attempt 1). Retrying...');
         });
 
         it('retries when response is empty and succeeds on a subsequent attempt', async () => {
@@ -1200,16 +1194,18 @@ describe('compactMessages', () => {
                 },
             };
 
+            const onStatus = vi.fn();
             const result = await compactMessages(messages, [], {
                 provider: retryProvider,
                 model: 'test-model',
                 baseDelayMs: 0,
+                onStatus,
             });
 
             expect(result.success).toBe(true);
             expect(result.summary).toContain('Success after empty');
             expect(callCount).toBe(2);
-            expect(mockSetGlobalStatus).toHaveBeenCalledWith('Compaction failed (attempt 1). Retrying...');
+            expect(onStatus).toHaveBeenCalledWith('Compaction failed (attempt 1). Retrying...');
         });
 
         it('retries up to maxAttempts and fails when all attempts return incomplete summaries', async () => {
@@ -1228,19 +1224,21 @@ describe('compactMessages', () => {
                 },
             };
 
+            const onStatus = vi.fn();
             const result = await compactMessages(messages, [], {
                 provider: incompleteProvider,
                 model: 'test-model',
                 maxAttempts: 3,
                 baseDelayMs: 0,
+                onStatus,
             });
 
             expect(result.success).toBe(false);
             expect(result.summary).toBeUndefined();
             expect(callCount).toBe(3);
             expect(result.error).toContain('invalid summary or incomplete response');
-            expect(mockSetGlobalStatus).toHaveBeenCalledWith('Compaction failed (attempt 1). Retrying...');
-            expect(mockSetGlobalStatus).toHaveBeenCalledWith('Compaction failed (attempt 2). Retrying...');
+            expect(onStatus).toHaveBeenCalledWith('Compaction failed (attempt 1). Retrying...');
+            expect(onStatus).toHaveBeenCalledWith('Compaction failed (attempt 2). Retrying...');
         });
     });
 
@@ -1457,16 +1455,21 @@ describe('compactSession', () => {
         });
         mockGetSnapshot.mockReturnValue(session);
 
+        const onStatus = vi.fn();
+        const onStreamingChange = vi.fn();
+
         await compactSession({
             provider: fakeProvider('System trigger'),
             model: 'test-model',
             session,
             trigger: 'system',
+            onStatus,
+            onStreamingChange,
         });
 
-        expect(mockSetGlobalStatus).toHaveBeenCalledWith('auto-compacting session...');
-        // system trigger should NOT call setGlobalIsStreaming
-        expect(mockSetGlobalIsStreaming).not.toHaveBeenCalled();
+        expect(onStatus).toHaveBeenCalledWith('auto-compacting session...');
+        // system trigger should NOT call onStreamingChange
+        expect(onStreamingChange).not.toHaveBeenCalled();
     });
 
     it('sets streaming for user-triggered compaction and resets on completion', async () => {
@@ -1476,16 +1479,21 @@ describe('compactSession', () => {
         });
         mockGetSnapshot.mockReturnValue(session);
 
+        const onStatus = vi.fn();
+        const onStreamingChange = vi.fn();
+
         await compactSession({
             provider: fakeProvider('User trigger'),
             model: 'test-model',
             session,
             trigger: 'user',
+            onStatus,
+            onStreamingChange,
         });
 
-        expect(mockSetGlobalIsStreaming).toHaveBeenCalledWith(true);
-        expect(mockSetGlobalIsStreaming).toHaveBeenCalledWith(false);
-        expect(mockSetGlobalStatus).toHaveBeenCalledWith('Ready');
+        expect(onStreamingChange).toHaveBeenCalledWith(true);
+        expect(onStreamingChange).toHaveBeenCalledWith(false);
+        expect(onStatus).toHaveBeenCalledWith('Ready');
     });
 
     it('resets isCompacting even when compactMessages fails', async () => {

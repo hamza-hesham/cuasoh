@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { type Dirent } from 'node:fs';
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
-import { sessionStore } from '../state/SessionProvider.js';
+import { sessionStore } from '../state/sessionStore.js';
 
 const EXCLUDED_DIRS = new Set([
     '.git',

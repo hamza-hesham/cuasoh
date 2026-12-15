@@ -25,7 +25,6 @@ function makePreview(title: string): ToolPreview {
         title,
         action: title,
         hasContent: false,
-        render: () => <Text>{title}</Text>,
     };
 }
 

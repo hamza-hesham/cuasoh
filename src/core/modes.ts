@@ -17,8 +17,6 @@ export function otherMode(mode: AgentMode): AgentMode {
 export interface ModeDefinition {
     id: AgentMode;
     label: string;
-    /** Ink color used by the footer and input border. */
-    color: string;
     /** Full instructions, sent when the mode is first established or changes. */
     instructions: string;
 }
@@ -39,13 +37,9 @@ Build mode: full write and execute access inside the project root.
 `.trim();
 
 export const MODES: Record<AgentMode, ModeDefinition> = {
-    plan: { id: "plan", label: "plan", color: "yellow", instructions: PLAN_INSTRUCTIONS },
-    build: { id: "build", label: "build", color: "cyan", instructions: BUILD_INSTRUCTIONS },
+    plan: { id: "plan", label: "plan", instructions: PLAN_INSTRUCTIONS },
+    build: { id: "build", label: "build", instructions: BUILD_INSTRUCTIONS },
 };
-
-export function getModeColor(mode: AgentMode | undefined): string {
-    return MODES[mode ?? DEFAULT_AGENT_MODE].color;
-}
 
 /** The text returned to the model as the result of a `switch_agent_mode` call. */
 export function getModeSwitchResult(mode: AgentMode): string {

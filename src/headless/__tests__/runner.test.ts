@@ -8,7 +8,7 @@ import { HeadlessRunner, createHeadlessRunner } from "../runner.js";
 import { parseHeadlessCliArgs, runHeadlessCli } from "../cli.js";
 import { clearClassifierVerdictCache, type ShellApprovalRule } from "../../tools/guards/shell-classifier.js";
 import { SHELL_CLASSIFIER_SYSTEM_PROMPT } from "../../tools/guards/shell-classifier/tiers.js";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 import { getSessionDir, getSessionsIndexFile } from "../../state/paths.js";
 import { deleteSession, deleteSessionDir, loadSession, getSessionPath, type Session } from "../../state/sessions.js";
 import * as configModule from "../../config.js";

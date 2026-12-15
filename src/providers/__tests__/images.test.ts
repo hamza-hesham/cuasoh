@@ -7,12 +7,12 @@ import { mapMessages as mapOpenAIMessages, buildChatParams } from "../openai.js"
 import { mapMessages as mapAnthropicMessages } from "../anthropic.js";
 import { mapMessages as mapGeminiMessages } from "../gemini.js";
 import { mapMessages as mapOllamaMessages } from "../ollama.js";
-import { runAgentLoop } from "../../helpers/agentLoop.js";
-import { formatMessagesForCompaction, buildEffectiveMessages } from "../../helpers/compaction.js";
+import { runAgentLoop } from "../../core/agentLoop.js";
+import { formatMessagesForCompaction, buildEffectiveMessages } from "../../core/compaction.js";
 import { serializeMessagesAndFlags, parseMessagesFromJSONL, getMessageSignature } from "../../state/sessions.js";
 import { toolRegistry } from "../../tools/registry.js";
 import { readFileTool } from "../../tools/file-tools/read-file.js";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 
 const SAMPLE_PNG: ImageAttachment = {
     mediaType: "image/png",

@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, Text, type Key } from "ink";
+import { render, type Key } from "ink";
 import { PassThrough } from "stream";
 import { ConfirmationModal } from "../ToolConfirmationModal.js";
 
@@ -28,7 +28,7 @@ async function mount(overrides: Partial<React.ComponentProps<typeof Confirmation
             action: "Edit file",
             target: "src/test.ts",
             summary: "+1 −0",
-            render: () => <Text>+ const greeting = 'hello';</Text>,
+            body: { kind: "code" as const, content: "+ const greeting = 'hello';", lang: "" },
         },
         onApprove: vi.fn(),
         onReject: vi.fn(),
@@ -104,14 +104,20 @@ describe("ConfirmationModal", () => {
     });
 
     it("defaults destructive actions to Deny and skips empty previews", async () => {
-        const renderPreview = vi.fn(() => null);
         const view = await mount({
             toolName: "delete_file",
-            preview: { title: "Deleting file: test.ts", action: "Delete file", target: "test.ts", hasContent: false, destructive: true, render: renderPreview },
+            preview: {
+                title: "Deleting file: test.ts",
+                action: "Delete file",
+                target: "test.ts",
+                hasContent: false,
+                destructive: true,
+                body: { kind: "code", content: "should not appear", lang: "" },
+            },
         });
         expect(view.output()).toContain("Permanent deletion");
         expect(view.output()).toContain("› [ Deny ]");
-        expect(renderPreview).not.toHaveBeenCalled();
+        expect(view.output()).not.toContain("should not appear");
         await view.press("", { return: true });
         expect(view.props.onReject).toHaveBeenCalledOnce();
         expect(view.props.onApprove).not.toHaveBeenCalled();
@@ -136,7 +142,7 @@ describe("ConfirmationModal", () => {
     it("resets focus when the pending action changes", async () => {
         const view = await mount();
         await view.press("", { rightArrow: true });
-        await view.rerender({ preview: { title: "Another edit", action: "Edit file", hasContent: false, render: () => null } });
+        await view.rerender({ preview: { title: "Another edit", action: "Edit file", hasContent: false } });
         expect(view.output()).toContain("› [ Allow once ]");
         await view.press("", { return: true });
         expect(view.props.onApprove).toHaveBeenCalledOnce();
@@ -150,7 +156,7 @@ describe("ConfirmationModal", () => {
                 title: "Running shell",
                 action: "Run shell command",
                 target: "/home/hamza/projects/lite-code",
-                render: () => <Text>ls -la ~</Text>,
+                body: { kind: "code", content: "ls -la ~", lang: "bash" },
             },
             targetDir: "/home/hamza",
             reason: "Shell command accesses path outside allowed directories (/home/hamza). User approval is required.",

@@ -91,6 +91,7 @@ export function App({ initialConfig }: AppProps) {
         isStreaming,
         status,
         setStatus,
+        setIsStreaming,
         activeModal,
         pendingConfirmation,
         resolveConfirmation,
@@ -281,7 +282,10 @@ export function App({ initialConfig }: AppProps) {
                 return;
             }
 
-            const result = await handleCommand(trimmed, provider, model, connConfig);
+            const result = await handleCommand(trimmed, provider, model, connConfig, {
+                onStatus: setStatus,
+                onStreamingChange: setIsStreaming,
+            });
             if (result.type === 'exit') {
                 abortRef.current = true;
                 await flushUsage();
@@ -296,7 +300,7 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setShowCommand, resolvedModel.supportedEfforts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts]);
 
     const onCommandSelect = useCallback((selected: string) => {
         if (!showCommandRef.current) return;

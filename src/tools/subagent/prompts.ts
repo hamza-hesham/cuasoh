@@ -1,5 +1,3 @@
-import { sessionStore } from "../../state/SessionProvider.js";
-
 export function buildSubAgentPrompt(
     role: string,
     projectRoot: string,

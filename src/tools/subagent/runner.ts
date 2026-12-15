@@ -4,12 +4,11 @@ import type { SubAgentPermissions } from "./types.js";
 import { subAgentManager } from "./manager.js";
 import { buildSubAgentPrompt } from "./prompts.js";
 import { getSkillsCatalog } from "../../skills/catalog.js";
-import { runAgentLoop } from "../../helpers/agentLoop.js";
+import { runAgentLoop } from "../../core/agentLoop.js";
 import { loadConfig } from "../../config.js";
 import { getProvider } from "../../providers/registry.js";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 import { recordLlmUsage } from "../../state/usageStore.js";
-import { globalRequestToolConfirmation } from "../../state/UIProvider.js";
 import { getSessionDir } from "../../state/paths.js";
 import { getResolvedSettings } from "../../helpers/settings.js";
 import * as fs from "fs/promises";
@@ -70,7 +69,7 @@ export async function executeSubAgent(
     const session = sessionStore.getSnapshot();
     const resolvedSettings = getResolvedSettings(session?.settings);
     const rootPath = session?.rootPath ?? process.cwd();
-    const confirmCallback = runtimeOverrides?.requestToolConfirmation ?? globalRequestToolConfirmation;
+    const confirmCallback = runtimeOverrides?.requestToolConfirmation;
 
     const skillsBlock = await getSkillsCatalog(rootPath);
     const systemPrompt = buildSubAgentPrompt(role, rootPath, skillsBlock);

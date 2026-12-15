@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
 import type { ToolPreview } from "../tools/utils/getToolPreview.js";
+import { renderToolPreviewBody } from "./ui/ToolPreviewRenderer.js";
 import type {
     ShellApprovalChoice,
     ShellApprovalRule,
@@ -169,7 +170,7 @@ export function ConfirmationModal({
                 {showPreview && (
                     <Box marginTop={1} flexDirection="column" width="100%">
                         <ScrollView ref={scrollRef} height={previewHeight}>
-                            {preview.render({ isExpanded })}
+                            {renderToolPreviewBody(preview, { isExpanded })}
                         </ScrollView>
                     </Box>
                 )}

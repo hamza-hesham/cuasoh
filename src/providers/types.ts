@@ -1,4 +1,4 @@
-import type { AgentMode } from "../agents/modes.js";
+import type { AgentMode } from "../core/modes.js";
 
 export type ImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 

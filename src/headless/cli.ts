@@ -14,7 +14,7 @@ import {
     formatVerboseToolStart,
     formatVerboseUsage,
 } from "./verbose.js";
-import type { AgentMode } from "../agents/modes.js";
+import type { AgentMode } from "../core/modes.js";
 import type { ReasoningEffortLevel } from "../providers/types.js";
 
 export interface HeadlessCliOptions {
