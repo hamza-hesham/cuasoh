@@ -5,7 +5,6 @@ export {
 } from './agentLoop.js';
 export {
     isCompactingSession,
-    formatMessagesForCompaction,
     buildEffectiveMessages,
     extractFileActivity,
     extractRunningShellTasks,
@@ -15,12 +14,9 @@ export {
     buildHeuristicSummary,
     compactMessages,
     compactSession,
-    compactMessagesWithCache,
-    compactSessionWithCache,
     prepareEffectiveMessages,
     getHighestContextTokens,
     maybeCreateContextLevelFlag,
-    type CompactionStrategy,
     type CompactOptions,
     type CompactResult,
     type ActiveCompactionStateOptions,

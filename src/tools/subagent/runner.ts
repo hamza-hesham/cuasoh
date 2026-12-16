@@ -93,7 +93,6 @@ export async function executeSubAgent(
             messages: history,
             tools,
             signal: controller.signal,
-            compactionStrategy: resolvedSettings.compactionStrategy,
             compactionThreshold: resolvedSettings.compactionThreshold,
             compactionBudget: resolvedSettings.compactionBudget,
             autoCompact: resolvedSettings.autoCompact,

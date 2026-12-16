@@ -24,7 +24,6 @@ vi.mock('fs/promises', () => ({
 
 // Import after mocks
 import {
-    formatMessagesForCompaction,
     buildEffectiveMessages,
     extractFileActivity,
     extractRunningShellTasks,
@@ -35,9 +34,7 @@ import {
     getHighestContextTokens,
     maybeCreateContextLevelFlag,
     compactMessages,
-    compactMessagesWithCache,
     compactSession,
-    compactSessionWithCache,
     isCompactingSession,
     prepareEffectiveMessages,
 } from '../compaction.js';
@@ -152,119 +149,6 @@ function buildConversation(count: number): ChatMessage[] {
 // ═══════════════════════════════════════════════════════════════════════════
 // TIER 1 — Pure function tests
 // ═══════════════════════════════════════════════════════════════════════════
-
-describe('formatMessagesForCompaction', () => {
-    it('formats user and assistant messages with role prefix', () => {
-        const messages = [
-            msg('user', 'Hello'),
-            msg('assistant', 'Hi there'),
-        ];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toBe('USER: Hello\n\nASSISTANT: Hi there');
-    });
-
-    it('filters out system messages', () => {
-        const messages = [
-            msg('system', 'You are helpful'),
-            msg('user', 'Hi'),
-        ];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toBe('USER: Hi');
-    });
-
-    it('filters out command messages', () => {
-        const messages = [
-            msg('user', 'Hello'),
-            msg('command', '/help output'),
-            msg('assistant', 'Here is help'),
-        ];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toBe('USER: Hello\n\nASSISTANT: Here is help');
-    });
-
-    it('truncates tool role content to 300 chars', () => {
-        const longContent = 'x'.repeat(500);
-        const messages = [msg('tool', longContent)];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toContain('TOOL: ' + 'x'.repeat(300));
-        expect(result).toContain('[... truncated, 500 chars total]');
-    });
-
-    it('preserves ask_user tool results up to 1500 chars', () => {
-        const answerContent = 'Answered 2 questions: ' + 'y'.repeat(800);
-        const messages: ChatMessage[] = [{
-            role: 'tool',
-            content: answerContent,
-            metadata: { tool: { name: 'ask_user', status: 'success' } },
-        }];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toBe('TOOL: ' + answerContent);
-    });
-
-    it('does not truncate non-tool content', () => {
-        const longContent = 'x'.repeat(500);
-        const messages = [msg('user', longContent)];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toBe('USER: ' + longContent);
-    });
-
-    it('formats tool_calls with function name and truncated args', () => {
-        const messages: ChatMessage[] = [{
-            role: 'assistant',
-            content: 'Let me check.',
-            tool_calls: [{
-                id: 'tc1',
-                type: 'function',
-                function: { name: 'read_file', arguments: '{"path": "/foo/bar.ts"}' },
-            }],
-        }];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toContain('[Tool Call: read_file({"path": "/foo/bar.ts"})]');
-        expect(result).toContain('Let me check.');
-    });
-
-    it('truncates tool_call arguments to 200 chars', () => {
-        const longArgs = 'a'.repeat(300);
-        const messages: ChatMessage[] = [{
-            role: 'assistant',
-            content: '',
-            tool_calls: [{
-                id: 'tc1',
-                type: 'function',
-                function: { name: 'write', arguments: longArgs },
-            }],
-        }];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toContain('a'.repeat(200));
-        expect(result).toContain('[... truncated, 300 chars total]');
-    });
-
-    it('handles messages with no content (undefined)', () => {
-        const messages: ChatMessage[] = [{ role: 'user', content: '' }];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toBe('USER: ');
-    });
-
-    it('returns empty string for empty array', () => {
-        expect(formatMessagesForCompaction([])).toBe('');
-    });
-
-    it('handles tool_calls with object arguments (non-string)', () => {
-        const messages: ChatMessage[] = [{
-            role: 'assistant',
-            content: '',
-            tool_calls: [{
-                id: 'tc1',
-                type: 'function',
-                function: { name: 'edit', arguments: { path: '/a.ts', line: 5 } },
-            }],
-        }];
-        const result = formatMessagesForCompaction(messages);
-        expect(result).toContain('[Tool Call: edit({"path":"/a.ts","line":5})]');
-    });
-});
-
-// ---------------------------------------------------------------------------
 
 describe('extractFileActivity', () => {
     it('returns empty string when there is no file activity', () => {
@@ -1061,14 +945,14 @@ describe('compactMessages', () => {
         });
     });
 
-    it('passes the previous summary, scoped transcript, empty runtime, focus, and budget as tagged inputs', async () => {
+    it('passes the previous summary, scoped history prefix, empty runtime, focus, and budget', async () => {
         const messages = buildConversation(30);
         const flags = [compactionFlag({ messageIndex: 10, summary: 'Preserve user constraints.' })];
-        let prompt = '';
+        let sentMessages: ChatMessage[] = [];
         const provider = fakeProvider('Updated summary');
         const chat = provider.chat.bind(provider);
         provider.chat = (options) => {
-            prompt = options.messages[1]!.content;
+            sentMessages = [...options.messages];
             return chat(options);
         };
 
@@ -1076,16 +960,17 @@ describe('compactMessages', () => {
             provider, model: 'test-model', keepRecentCount: 5,
             retentionFocus: 'Authentication', maxTokens: 1800,
             shellTasks: [], tasks: [], subagents: [],
-            strategy: 'transcript',
         });
 
         expect(result.success).toBe(true);
-        expect(prompt).toContain('<previous_summary>\nPreserve user constraints.');
+        const allContents = sentMessages.map(m => m.content);
+        const prompt = sentMessages[sentMessages.length - 1]!.content;
+        expect(sentMessages[1]!.content).toContain('Preserve user constraints.');
+        expect(allContents).toContain('Message 10');
+        expect(allContents).not.toContain('Message 9');
+        expect(allContents).not.toContain('Message 25');
         expect(prompt).toContain('<retention_focus>\nAuthentication');
         expect(prompt).toContain('No running shell tasks, todos, or running subagents.');
-        expect(prompt).toContain('ASSISTANT: Message 10');
-        expect(prompt).not.toContain('USER: Message 9');
-        expect(prompt).not.toContain('USER: Message 25');
         expect(prompt).toContain('Budget: about 1800 tokens.');
     });
 
@@ -1822,7 +1707,7 @@ describe('integration: full compaction pipeline', () => {
         expect(receivedChatOptions.maxTokens).toBe(2048);
     });
 
-    describe('second path: cache compaction', () => {
+    describe('prompt prefix compaction and tool forwarding', () => {
         it('uses running messages as prefix and attaches a compaction user message at the end', async () => {
             const messages = buildConversation(20);
             mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
@@ -1842,7 +1727,6 @@ describe('integration: full compaction pipeline', () => {
             const result = await compactMessages(messages, [], {
                 provider,
                 model: 'test-model',
-                strategy: 'cache',
                 keepRecentCount: 5,
             });
 
@@ -1851,7 +1735,7 @@ describe('integration: full compaction pipeline', () => {
 
             // Running messages prefix: only up to split point (20 - 5 = 15 messages) + 1 compact user message
             expect(chatMessages.length).toBe(16);
-            // First message is original system message, NOT compactSystemPrompt
+            // First message is original system message
             expect(chatMessages[0]?.role).toBe('system');
             expect(chatMessages[0]?.content).toBe('You are a helpful assistant.');
             // Messages 1..14 match original conversation turns up to the split point
@@ -1891,7 +1775,6 @@ describe('integration: full compaction pipeline', () => {
             const result = await compactMessages(messages, [], {
                 provider,
                 model: 'test-model',
-                strategy: 'cache',
                 effectiveMessages: customEffective,
                 keepRecentCount: 2,
             });
@@ -1903,33 +1786,6 @@ describe('integration: full compaction pipeline', () => {
             expect(chatMessages[2]?.content).toBe('Custom a1');
             expect(chatMessages[3]?.role).toBe('user');
             expect(chatMessages[3]?.content).toContain('Summarize and compact the conversation history above');
-        });
-
-        it('compactMessagesWithCache helper function delegates with strategy: cache', async () => {
-            const messages = buildConversation(20);
-            mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
-
-            let attachedMsgContent = '';
-            const provider: AIProvider = {
-                name: 'cache-provider',
-                displayName: 'Cache Provider',
-                isConfigured: () => true,
-                listModels: async () => [],
-                async *chat(options) {
-                    attachedMsgContent = options.messages[options.messages.length - 1]?.content || '';
-                    yield { content: summaryResponse('Helper summary'), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 30, total_tokens: 30 } };
-                },
-            };
-
-            const result = await compactMessagesWithCache(messages, [], {
-                provider,
-                model: 'test-model',
-                keepRecentCount: 5,
-            });
-
-            expect(result.success).toBe(true);
-            expect(result.summary).toContain('Helper summary');
-            expect(attachedMsgContent).toContain('Summarize and compact the conversation history above');
         });
 
         it('injects active runtime state and focus into the attached user prompt', async () => {
@@ -1964,7 +1820,6 @@ describe('integration: full compaction pipeline', () => {
             const result = await compactMessages(messages, [], {
                 provider,
                 model: 'test-model',
-                strategy: 'cache',
                 keepRecentCount: 5,
                 shellTasks: mockShellTasks,
                 retentionFocus: 'Server architecture',
@@ -1978,25 +1833,9 @@ describe('integration: full compaction pipeline', () => {
             expect(attachedPrompt).toContain('Budget: about 1500 tokens.');
         });
 
-        it('compactSessionWithCache updates session store and flags', async () => {
-            const session = makeSession({ messages: buildConversation(20) });
-            mockGetSnapshot.mockReturnValue(session);
-
-            const result = await compactSessionWithCache({
-                session,
-                provider: fakeProvider('Session cache summary', 75),
-                model: 'test-model',
-                keepRecentCount: 5,
-            });
-
-            expect(result.success).toBe(true);
-            expect(result.summary).toContain('Session cache summary');
-            expect(mockUpdateSession).toHaveBeenCalled();
-        });
-
-        it('prepareEffectiveMessages passes strategy: cache to compactMessages', async () => {
+        it('prepareEffectiveMessages attaches the compaction prompt to the live conversation prefix', async () => {
             const messages = buildConversation(20);
-            let usedStrategy: string | undefined;
+            let usedPrefixCompaction = false;
 
             const provider: AIProvider = {
                 name: 'cache-provider',
@@ -2006,7 +1845,7 @@ describe('integration: full compaction pipeline', () => {
                 async *chat(options) {
                     const lastMsg = options.messages[options.messages.length - 1]?.content || '';
                     if (lastMsg.includes('Summarize and compact the conversation history above')) {
-                        usedStrategy = 'cache';
+                        usedPrefixCompaction = true;
                     }
                     yield { content: summaryResponse('Auto cache summary'), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 50, total_tokens: 50 } };
                 },
@@ -2018,14 +1857,13 @@ describe('integration: full compaction pipeline', () => {
                 usageRatio: 0.9,
                 provider,
                 model: 'test-model',
-                strategy: 'cache',
             });
 
             expect(result.newCompactionFlag).toBeDefined();
-            expect(usedStrategy).toBe('cache');
+            expect(usedPrefixCompaction).toBe(true);
         });
 
-        it('passes tools and toolChoice: none to provider.chat when tools are present in cache strategy', async () => {
+        it('passes tools and toolChoice: none to provider.chat when tools are present', async () => {
             const messages = buildConversation(20);
             mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
 
@@ -2055,7 +1893,6 @@ describe('integration: full compaction pipeline', () => {
             const result = await compactMessages(messages, [], {
                 provider,
                 model: 'test-model',
-                strategy: 'cache',
                 keepRecentCount: 5,
                 tools: sampleTools,
             });
@@ -2064,47 +1901,6 @@ describe('integration: full compaction pipeline', () => {
             expect(receivedChatOptions).not.toBeNull();
             expect(receivedChatOptions.tools).toEqual(sampleTools);
             expect(receivedChatOptions.toolChoice).toBe('none');
-        });
-
-        it('does not pass tools or toolChoice when strategy is transcript', async () => {
-            const messages = buildConversation(20);
-            mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
-
-            let receivedChatOptions: any = null;
-            const provider: AIProvider = {
-                name: 'transcript-provider',
-                displayName: 'Transcript Provider',
-                isConfigured: () => true,
-                listModels: async () => [],
-                async *chat(options) {
-                    receivedChatOptions = options;
-                    yield { content: summaryResponse('Transcript summary'), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 50, total_tokens: 50 } };
-                },
-            };
-
-            const sampleTools: any[] = [
-                {
-                    type: 'function',
-                    function: {
-                        name: 'sample_tool',
-                        description: 'A tool for testing',
-                        parameters: { type: 'object', properties: {} },
-                    },
-                },
-            ];
-
-            const result = await compactMessages(messages, [], {
-                provider,
-                model: 'test-model',
-                strategy: 'transcript',
-                keepRecentCount: 5,
-                tools: sampleTools,
-            });
-
-            expect(result.success).toBe(true);
-            expect(receivedChatOptions).not.toBeNull();
-            expect(receivedChatOptions.tools).toBeUndefined();
-            expect(receivedChatOptions.toolChoice).toBeUndefined();
         });
 
         it('prepareEffectiveMessages forwards tools to compactMessages', async () => {
@@ -2140,7 +1936,6 @@ describe('integration: full compaction pipeline', () => {
                 usageRatio: 0.9,
                 provider,
                 model: 'test-model',
-                strategy: 'cache',
                 tools: sampleTools,
             });
 

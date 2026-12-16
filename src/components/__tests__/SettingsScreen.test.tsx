@@ -246,8 +246,8 @@ describe("SettingsScreen", () => {
 
     it("scrolls long option lists inside short terminals", async () => {
         const view = await mountScreen({ scope: "global", terminalHeight: 17 });
-        // Context has 5 options; maxVisibleOptions = max(2, 17 - 15) = 2
-        expect(view.output()).toContain("↓ 3 more");
+        // Context has 4 options; maxVisibleOptions = max(2, 17 - 15) = 2
+        expect(view.output()).toContain("↓ 2 more");
 
         await view.press("", { downArrow: true });
         await view.press("", { downArrow: true });

@@ -2,7 +2,6 @@ import * as os from "os";
 import * as path from "path";
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from "../constants/defaults.js";
 
-export type CompactionStrategySetting = "transcript" | "cache";
 export type SettingScope = "global" | "session";
 export type SettingSource = "session" | "global" | "default";
 
@@ -26,7 +25,6 @@ export interface SettingsValues {
     autoAcceptEdits?: boolean | undefined;
     /** Run tools without confirmations or the shell classifier. */
     skipPermissions?: boolean | undefined;
-    compactionStrategy?: CompactionStrategySetting | undefined;
 }
 
 export type GlobalSettings = SettingsValues;
@@ -41,7 +39,6 @@ export interface ResolvedSettings {
     autoCompact: boolean;
     autoAcceptEdits: boolean;
     skipPermissions: boolean;
-    compactionStrategy: CompactionStrategySetting;
 }
 
 export const DEFAULT_SETTINGS: ResolvedSettings = {
@@ -51,13 +48,11 @@ export const DEFAULT_SETTINGS: ResolvedSettings = {
     maxConcurrentSubagents: 8,
     autoAcceptEdits: false,
     skipPermissions: false,
-    compactionStrategy: "cache",
 };
 
 export const COMPACTION_THRESHOLD_PRESETS = [0.5, 0.6, 0.7, 0.8, 0.9] as const;
 export const COMPACTION_BUDGET_PRESETS = [4_000, 8_000, 10_000, 16_000, 32_000, 64_000] as const;
 export const CONTEXT_WINDOW_PRESETS = [32_768, 65_536, 131_072, 200_000, 400_000, 1_000_000] as const;
-export const COMPACTION_STRATEGY_PRESETS = ["cache", "transcript"] as const;
 export const MAX_CONCURRENT_SUBAGENTS_PRESETS = [1, 2, 4, 8, 16] as const;
 export const SYSTEM_ONE_THRESHOLD_PRESETS = [0.15, 0.2, 0.3, 0.5, 0.7] as const;
 export const SYSTEM_ONE_LOW_THRESHOLD_PRESETS = [0.05, 0.1, 0.15, 0.25] as const;
@@ -97,9 +92,6 @@ export function sanitizeSettings(input: SettingsValues | undefined): SettingsVal
     if (typeof input.autoAcceptEdits === "boolean") out.autoAcceptEdits = input.autoAcceptEdits;
     if (typeof input.skipPermissions === "boolean") {
         out.skipPermissions = input.skipPermissions;
-    }
-    if (input.compactionStrategy === "transcript" || input.compactionStrategy === "cache") {
-        out.compactionStrategy = input.compactionStrategy;
     }
 
     return out;
@@ -144,10 +136,6 @@ export function resolveSettings(
             sessionSanitized.skipPermissions ??
             globalSanitized.skipPermissions ??
             DEFAULT_SETTINGS.skipPermissions,
-        compactionStrategy:
-            sessionSanitized.compactionStrategy ??
-            globalSanitized.compactionStrategy ??
-            DEFAULT_SETTINGS.compactionStrategy,
     };
 }
 
