@@ -8,7 +8,7 @@ import { mapMessages as mapAnthropicMessages } from "../anthropic.js";
 import { mapMessages as mapGeminiMessages } from "../gemini.js";
 import { mapMessages as mapOllamaMessages } from "../ollama.js";
 import { runAgentLoop } from "../../core/agentLoop.js";
-import { formatMessagesForCompaction, buildEffectiveMessages } from "../../core/compaction.js";
+import { buildEffectiveMessages } from "../../core/compaction.js";
 import { serializeMessagesAndFlags, parseMessagesFromJSONL, getMessageSignature } from "../../state/sessions.js";
 import { toolRegistry } from "../../tools/registry.js";
 import { readFileTool } from "../../tools/file-tools/read-file.js";
@@ -604,11 +604,6 @@ describe("End-to-end image reading across agentLoop, compaction, and session per
         const restoredToolMsg = parsed.messages.find((m) => m.role === "tool");
         expect(restoredToolMsg?.images).toEqual(toolMsgSentToModel!.images);
         expect(getMessageSignature(restoredToolMsg)).toContain(":img=1");
-
-        // Transcript compaction includes concise image annotation without base64 payload
-        const formatted = formatMessagesForCompaction(finalMessages);
-        expect(formatted).toContain(`[Image: ${pngPath} (1x1)]`);
-        expect(formatted).not.toContain(SAMPLE_PNG.data);
 
         // Compaction drops old image messages before messageIndex
         const effective = buildEffectiveMessages(finalMessages, [

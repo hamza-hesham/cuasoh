@@ -43,7 +43,6 @@ describe("resolveSettings", () => {
                 autoCompact: true,
                 autoAcceptEdits: true,
                 maxConcurrentSubagents: 16,
-                compactionStrategy: "transcript",
             },
             {
                 compactionThreshold: 0.5,
@@ -58,7 +57,6 @@ describe("resolveSettings", () => {
         expect(resolved.autoCompact).toBe(false);
         expect(resolved.autoAcceptEdits).toBe(true);
         expect(resolved.maxConcurrentSubagents).toBe(4);
-        expect(resolved.compactionStrategy).toBe("transcript");
     });
 
     it("treats explicit false as an override", () => {
@@ -99,12 +97,10 @@ describe("sanitizeSettings", () => {
         expect(sanitized.maxConcurrentSubagents).toBe(50);
     });
 
-    it("ignores invalid enum and string values", () => {
+    it("ignores invalid string values for numeric settings", () => {
         const sanitized = sanitizeSettings({
-            compactionStrategy: "unknown" as unknown as "cache",
             maxConcurrentSubagents: "4" as unknown as number,
         });
-        expect(sanitized.compactionStrategy).toBeUndefined();
         expect(sanitized.maxConcurrentSubagents).toBeUndefined();
     });
 });
@@ -157,8 +153,8 @@ describe("nextPreset", () => {
     });
 
     it("cycles string presets", () => {
-        expect(nextPreset(["cache", "transcript"] as const, "cache")).toBe("transcript");
-        expect(nextPreset(["cache", "transcript"] as const, "transcript")).toBe("cache");
+        expect(nextPreset(["low", "high"] as const, "low")).toBe("high");
+        expect(nextPreset(["low", "high"] as const, "high")).toBe("low");
     });
 
     it("handles empty preset lists", () => {
@@ -215,8 +211,8 @@ describe("prevPreset", () => {
         expect(prevPreset(COMPACTION_THRESHOLD_PRESETS, 0.5)).toBe(0.9);
         expect(prevPreset(COMPACTION_THRESHOLD_PRESETS, 0.75)).toBe(0.7);
         expect(prevPreset(COMPACTION_THRESHOLD_PRESETS, undefined)).toBe(0.9);
-        expect(prevPreset(["cache", "transcript"] as const, "cache")).toBe("transcript");
-        expect(prevPreset(["cache", "transcript"] as const, "transcript")).toBe("cache");
+        expect(prevPreset(["low", "high"] as const, "low")).toBe("high");
+        expect(prevPreset(["low", "high"] as const, "high")).toBe("low");
     });
 });
 

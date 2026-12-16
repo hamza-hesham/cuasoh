@@ -128,7 +128,6 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 flags: sessionSnapshot?.flags,
                 lastUsageTokens: sessionSnapshot?.lastPromptTokens,
                 contextLength: sessionSnapshot?.contextLength,
-                compactionStrategy: resolvedSettings.compactionStrategy,
                 compactionThreshold: resolvedSettings.compactionThreshold,
                 compactionBudget: resolvedSettings.compactionBudget,
                 autoCompact: resolvedSettings.autoCompact,

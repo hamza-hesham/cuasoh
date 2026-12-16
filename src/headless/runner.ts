@@ -891,7 +891,6 @@ export class HeadlessRunner {
                 flags: session.flags,
                 lastUsageTokens: session.lastPromptTokens,
                 contextLength: resolvedModel.contextLength ?? session.contextLength,
-                compactionStrategy: resolvedSettings.compactionStrategy,
                 compactionThreshold: resolvedSettings.compactionThreshold,
                 compactionBudget: resolvedSettings.compactionBudget,
                 autoCompact: resolvedSettings.autoCompact,
