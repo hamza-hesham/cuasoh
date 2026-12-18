@@ -178,6 +178,7 @@ export interface ModelInfo {
     name: string;
     displayName?: string;
     contextLength?: number | undefined;
+    contextLengthSource?: 'provider' | 'catalog' | undefined;
     supportedReasoningEfforts?: string[] | undefined;
     defaultReasoningEffort?: string | undefined;
     thinkingSupported?: boolean | undefined;
