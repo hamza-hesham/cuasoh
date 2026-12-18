@@ -169,7 +169,9 @@ export class OllamaProvider implements AIProvider {
     }
 
     async getModelInfo(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo> {
-        const ollama = new Ollama(createOllamaConfig(config, signal));
+        const timeoutSignal = AbortSignal.timeout(6000);
+        const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+        const ollama = new Ollama(createOllamaConfig(config, effectiveSignal));
         const res = await ollama.show({ model }) as any;
 
         let contextLength: number | undefined = undefined;
@@ -183,6 +185,7 @@ export class OllamaProvider implements AIProvider {
         return {
             name: res.model_info?.name || model,
             contextLength: contextLength,
+            ...(contextLength !== undefined ? { contextLengthSource: 'provider' as const } : {}),
         };
     }
 

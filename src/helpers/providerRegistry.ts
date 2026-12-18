@@ -233,11 +233,17 @@ export function getRegistryProviderModels(providerId: string, purpose?: ModelPur
  * Resolves the default base URL for a provider from registry or fallback table.
  */
 export function resolveProviderBaseUrl(providerId: string): string | undefined {
-    const info = getRegistryProvider(providerId);
-    if (info?.baseUrl) return info.baseUrl;
+    if (!providerId) return undefined;
     const norm = providerId.toLowerCase().trim();
     const alias = PROVIDER_ALIASES[norm];
-    return KNOWN_PROVIDER_BASE_URLS[norm] || (alias ? KNOWN_PROVIDER_BASE_URLS[alias] : undefined);
+    if (REGISTRY_LOADED) {
+        const info = DYNAMIC_PROVIDER_REGISTRY.get(alias ?? norm);
+        if (info?.baseUrl) return info.baseUrl;
+    }
+    const known = KNOWN_PROVIDER_BASE_URLS[norm] || (alias ? KNOWN_PROVIDER_BASE_URLS[alias] : undefined);
+    if (known) return known;
+    const info = getRegistryProvider(providerId);
+    return info?.baseUrl;
 }
 
 /**

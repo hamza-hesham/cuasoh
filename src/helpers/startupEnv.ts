@@ -1,37 +1,23 @@
-import * as fs from "fs";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
 import { detectProjectEcosystem } from "./detect-ecosystem.js";
 
-const execAsync = promisify(exec);
-const accessAsync = promisify(fs.access);
+const execFileAsync = promisify(execFile);
 
 // Environment facts used by the welcome message. Captured exactly once at process
 // start so the rendered card never changes for the rest of the session.
 
 async function gitStatusAsync(): Promise<{ gitBranch: string | null; unstagedCount: number }> {
-    let gitBranch: string | null = null;
-    let unstagedCount = 0;
-    try {
-        const branchResult = await execAsync("git rev-parse --abbrev-ref HEAD", {
-            timeout: 800,
-            encoding: "utf-8",
-        });
-        gitBranch = branchResult.stdout.trim() || null;
-    } catch {
-        // Not a git repository or git command missing
-    }
+    const opts = { timeout: 800, encoding: "utf-8" as const, windowsHide: true };
+    const [branchResult, statusResult] = await Promise.all([
+        execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], opts).catch(() => null),
+        execFileAsync("git", ["status", "--porcelain"], opts).catch(() => null),
+    ]);
 
-    try {
-        const statusResult = await execAsync("git status --porcelain", {
-            timeout: 800,
-            encoding: "utf-8",
-        });
-        const lines = statusResult.stdout.trim().split("\n").filter(l => l.trim().length > 0);
-        unstagedCount = lines.length;
-    } catch {
-        // Not a git repo or error
-    }
+    const gitBranch = branchResult?.stdout.trim() || null;
+    const unstagedCount = statusResult
+        ? statusResult.stdout.trim().split("\n").filter(l => l.trim().length > 0).length
+        : 0;
 
     return { gitBranch, unstagedCount };
 }
@@ -68,14 +54,11 @@ export async function captureStartupEnv(): Promise<StartupEnv> {
     if (capturePromise) return capturePromise;
 
     capturePromise = (async () => {
-        const { gitBranch, unstagedCount } = await gitStatusAsync();
-        let ecosystem: string | null = null;
-        try {
-            const raw = await detectProjectEcosystem(process.cwd());
-            if (raw && !raw.startsWith('unknown')) {
-                ecosystem = raw;
-            }
-        } catch {}
+        const [{ gitBranch, unstagedCount }, raw] = await Promise.all([
+            gitStatusAsync(),
+            detectProjectEcosystem(process.cwd()).catch(() => null),
+        ]);
+        const ecosystem = raw && !raw.startsWith('unknown') ? raw : null;
 
         snapshot = {
             gitBranch,

@@ -428,17 +428,19 @@ export class OpenAIProvider implements AIProvider {
         const client = this.createClient(config);
 
         let contextLength: number | undefined = undefined;
+        let contextLengthSource: 'provider' | 'catalog' | undefined = undefined;
         let supportedReasoningEfforts: string[] | undefined = undefined;
         let defaultReasoningEffort: string | undefined = undefined;
         let thinkingSupported: boolean | undefined = undefined;
 
         try {
-            const res = await client.models.retrieve(model, { timeout: 3000 }) as any;
+            const res = await client.models.retrieve(model, { timeout: 6000, maxRetries: 0 }) as any;
             if (res) {
                 const possibleKeys = ["context_length", "context_window", "max_context_length", "max_position_embeddings", "max_tokens"];
                 for (const key of possibleKeys) {
                     if (res[key] !== undefined && typeof res[key] === "number") {
                         contextLength = res[key];
+                        contextLengthSource = 'provider';
                         break;
                     }
                 }
@@ -462,8 +464,9 @@ export class OpenAIProvider implements AIProvider {
 
         const resolved = resolveModel(model);
 
-        if (contextLength === undefined) {
+        if (contextLength === undefined && resolved.contextLength !== undefined) {
             contextLength = resolved.contextLength;
+            contextLengthSource = 'catalog';
         }
 
         if (thinkingSupported === undefined) {
@@ -481,6 +484,7 @@ export class OpenAIProvider implements AIProvider {
         return {
             name: model,
             contextLength,
+            ...(contextLengthSource ? { contextLengthSource } : {}),
             supportedReasoningEfforts,
             defaultReasoningEffort,
             thinkingSupported,
