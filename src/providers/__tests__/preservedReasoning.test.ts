@@ -8,6 +8,7 @@ import {
     ReasoningDetailsAccumulator,
     StreamReasoningParser,
     isOutOfBandReasoningField,
+    isZhipuEndpoint,
 } from '../reasoning.js';
 import {
     clearDynamicModelCatalog,
@@ -382,12 +383,12 @@ describe('OpenAIProvider.chat reasoning field and details capture', () => {
     });
 });
 
-describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () => {
+describe('Preserved reasoning pass-back in buildChatParams / mapMessages', () => {
     afterEach(() => {
         clearDynamicModelCatalog();
     });
 
-    it('passes reasoning_content back within the current user turn and strips prior turns on DeepSeek / compat endpoints', () => {
+    it('preserves reasoning_content across all user turns on DeepSeek / compat endpoints', () => {
         const messages: ChatMessage[] = [
             { role: 'system', content: 'System' },
             { role: 'user', content: 'Turn 1 prompt' },
@@ -418,13 +419,20 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
         );
 
         const mapped = params.messages as any[];
-        expect(mapped[2].reasoning_content).toBeUndefined();
-        expect(mapped[4].reasoning_content).toBeUndefined();
+        expect(mapped[2].reasoning_content).toBe('Turn 1 thought');
+        expect(mapped[4].reasoning_content).toBe('Turn 1 final thought');
         expect(mapped[6].reasoning_content).toBe('Turn 2 step 1 design');
     });
 
-    it('keeps current-turn reasoning_content across synthetic tool-image user messages', () => {
+    it('keeps preserved reasoning_content across synthetic tool-image user messages and prior turns', () => {
         const messages: ChatMessage[] = [
+            { role: 'user', content: 'Initial plan' },
+            {
+                role: 'assistant',
+                content: 'Planned',
+                thinking: 'Initial architectural plan',
+                metadata: { reasoningField: 'reasoning_content' },
+            },
             { role: 'user', content: 'Build pagoda and inspect screenshot' },
             {
                 role: 'assistant',
@@ -456,14 +464,16 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
         );
 
         const mapped = params.messages as any[];
-        expect(mapped.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'user', 'assistant', 'tool']);
-        expect(mapped[1].reasoning_content).toBe('Pagoda layout specs...');
-        expect(mapped[4].reasoning_content).toBe('Screenshot shows missing roof tier, fixing...');
+        expect(mapped.map(m => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'tool', 'user', 'assistant', 'tool']);
+        expect(mapped[1].reasoning_content).toBe('Initial architectural plan');
+        expect(mapped[3].reasoning_content).toBe('Pagoda layout specs...');
+        expect(mapped[6].reasoning_content).toBe('Screenshot shows missing roof tier, fixing...');
     });
 
-    it('injects empty reasoning_content on tool-call assistant messages only when the turn uses reasoning_content', () => {
+    it('injects empty reasoning_content on tool-call assistant messages across turns only when required, and skips plain assistant messages', () => {
         const deepseekMessages: ChatMessage[] = [
-            { role: 'user', content: 'Build pagoda' },
+            { role: 'assistant', content: '[CONVERSATION HISTORY COMPACTED] summary' },
+            { role: 'user', content: 'Turn 1' },
             {
                 role: 'assistant',
                 content: '',
@@ -478,13 +488,23 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
                 tool_calls: [{ id: 'c2', function: { name: 'write_file', arguments: {} } }],
             },
             { role: 'tool', tool_call_id: 'c2', content: 'ok' },
+            { role: 'user', content: 'Turn 2' },
+            {
+                role: 'assistant',
+                content: '',
+                tool_calls: [{ id: 'c3', function: { name: 'read_file', arguments: {} } }],
+            },
+            { role: 'tool', tool_call_id: 'c3', content: 'ok' },
         ];
 
         const dsParams = buildChatParams(
             { model: 'deepseek-reasoner', messages: deepseekMessages },
             'https://api.deepseek.com/v1'
         );
-        expect((dsParams.messages[3] as any).reasoning_content).toBe('');
+        expect('reasoning_content' in (dsParams.messages[0] as any)).toBe(false);
+        expect((dsParams.messages[2] as any).reasoning_content).toBe('Step 1 thinking');
+        expect((dsParams.messages[4] as any).reasoning_content).toBe('');
+        expect((dsParams.messages[7] as any).reasoning_content).toBe('');
 
         const nonReasoningMessages: ChatMessage[] = [
             { role: 'user', content: 'Run tool' },
@@ -503,7 +523,7 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
         expect('reasoning_content' in (nonReasoningParams.messages[1] as any)).toBe(false);
     });
 
-    it('re-wraps think_tag reasoning back into content for current-turn pass-back', () => {
+    it('re-wraps think_tag reasoning back into content across prior and current turns', () => {
         const messages: ChatMessage[] = [
             { role: 'user', content: 'Old turn' },
             { role: 'assistant', content: 'Old answer', thinking: 'Old think', metadata: { reasoningField: 'think_tag' } },
@@ -529,12 +549,13 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
             'http://localhost:8000/v1'
         );
         const mapped = params.messages as any[];
-        expect(mapped[1].content).toBe('Old answer');
+        expect(mapped[1].content).toBe('<think>Old think</think>Old answer');
         expect(mapped[3].content).toBe('<think>Designing step 1</think>');
         expect(mapped[5].content).toBe('<think>Step 2 notes</think>Intermediate text');
     });
 
-    it('echoes reasoning_details verbatim on OpenRouter and falls back to reasoning when details absent', () => {
+    it('echoes reasoning_details verbatim and falls back to reasoning across all turns on OpenRouter', () => {
+        const prevDetails = [{ type: 'reasoning.text', index: 0, text: 'Old OR', signature: 'sig_old' }];
         const details = [{ type: 'reasoning.text', index: 0, text: 'OR detailed', signature: 'sig_x' }];
         const messages: ChatMessage[] = [
             { role: 'user', content: 'Prev turn' },
@@ -544,7 +565,7 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
                 thinking: 'Old OR',
                 metadata: {
                     reasoningField: 'reasoning',
-                    reasoningDetails: [{ type: 'reasoning.text', index: 0, text: 'Old OR' }],
+                    reasoningDetails: prevDetails,
                 },
             },
             { role: 'user', content: 'Current turn' },
@@ -575,7 +596,7 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
             'openrouter'
         );
         const mapped = params.messages as any[];
-        expect(mapped[1].reasoning_details).toBeUndefined();
+        expect(mapped[1].reasoning_details).toEqual(prevDetails);
         expect(mapped[1].reasoning).toBeUndefined();
 
         expect(mapped[3].reasoning_details).toEqual(details);
@@ -607,8 +628,18 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
         expect(asst.reasoning_content).toBeUndefined();
     });
 
-    it('never attaches interleaved reasoning on official OpenAI or Azure endpoints or when thinking is false', () => {
+    it('never attaches preserved reasoning on official OpenAI or Azure endpoints or when thinking is false', () => {
         const messages: ChatMessage[] = [
+            { role: 'user', content: 'Turn 1' },
+            {
+                role: 'assistant',
+                content: 'Turn 1 reply',
+                thinking: 'Prior turn thought',
+                metadata: {
+                    reasoningField: 'reasoning_content',
+                    reasoningDetails: [{ type: 'reasoning.text', text: 'Prior turn thought' }],
+                },
+            },
             { role: 'user', content: 'Test' },
             {
                 role: 'assistant',
@@ -636,11 +667,13 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
         );
 
         for (const p of [openaiParams, azureParams, disabledCompatParams, disabledOrParams]) {
-            const asst = p.messages[1] as any;
-            expect(asst.reasoning_content).toBeUndefined();
-            expect(asst.reasoning).toBeUndefined();
-            expect(asst.reasoning_details).toBeUndefined();
-            expect(asst.content).toBe('Working');
+            for (const asst of (p.messages as any[]).filter(m => m.role === 'assistant')) {
+                expect(asst.reasoning_content).toBeUndefined();
+                expect(asst.reasoning).toBeUndefined();
+                expect(asst.reasoning_details).toBeUndefined();
+            }
+            expect((p.messages[1] as any).content).toBe('Turn 1 reply');
+            expect((p.messages[3] as any).content).toBe('Working');
         }
     });
 
@@ -921,15 +954,74 @@ describe('Interleaved reasoning pass-back in buildChatParams / mapMessages', () 
         expect(mapped[3].reasoning).toBe('Step 2');
         expect(mapped[3].thought).toBeUndefined();
     });
+
+    it('enables preserved thinking (clear_thinking: false) on Z.ai and ZhipuAI endpoints and disables cleanly when thinking is false', () => {
+        expect(isZhipuEndpoint('https://api.z.ai/api/paas/v4')).toBe(true);
+        expect(isZhipuEndpoint('https://api.z.ai/api/coding/paas/v4')).toBe(true);
+        expect(isZhipuEndpoint('https://open.bigmodel.cn/api/paas/v4')).toBe(true);
+        expect(isZhipuEndpoint('https://custom-proxy.example.com/v1', 'zai')).toBe(true);
+        expect(isZhipuEndpoint('https://custom-proxy.example.com/v1', 'zhipuai-coding-plan')).toBe(true);
+        expect(isZhipuEndpoint('https://api.deepseek.com/v1', 'deepseek')).toBe(false);
+
+        const messages: ChatMessage[] = [
+            { role: 'user', content: 'Turn 1' },
+            {
+                role: 'assistant',
+                content: 'Turn 1 reply',
+                thinking: 'GLM turn 1 thought',
+                metadata: { reasoningField: 'reasoning_content' },
+            },
+            { role: 'user', content: 'Turn 2' },
+        ];
+
+        const zaiParams = buildChatParams(
+            { model: 'glm-4.7', messages },
+            'https://api.z.ai/api/paas/v4',
+            'zai'
+        ) as any;
+        expect(zaiParams.thinking).toEqual({ type: 'enabled', clear_thinking: false });
+        expect(zaiParams.messages[1].reasoning_content).toBe('GLM turn 1 thought');
+
+        const bigmodelParams = buildChatParams(
+            { model: 'glm-5.3', messages },
+            'https://open.bigmodel.cn/api/paas/v4',
+            'zhipuai'
+        ) as any;
+        expect(bigmodelParams.thinking).toEqual({ type: 'enabled', clear_thinking: false });
+        expect(bigmodelParams.messages[1].reasoning_content).toBe('GLM turn 1 thought');
+
+        const zaiNonReasoningParams = buildChatParams(
+            { model: 'glm-4-flash', messages: [{ role: 'user', content: 'Hi' }] },
+            'https://api.z.ai/api/paas/v4',
+            'zai'
+        ) as any;
+        expect(zaiNonReasoningParams.thinking).toBeUndefined();
+
+        const zaiDisabledParams = buildChatParams(
+            { model: 'glm-4.7', messages, thinking: false },
+            'https://api.z.ai/api/paas/v4',
+            'zai'
+        ) as any;
+        expect(zaiDisabledParams.thinking).toEqual({ type: 'disabled' });
+        expect(zaiDisabledParams.chat_template_kwargs).toBeUndefined();
+        expect(zaiDisabledParams.messages[1].reasoning_content).toBeUndefined();
+
+        const deepseekParams = buildChatParams(
+            { model: 'deepseek-reasoner', messages },
+            'https://api.deepseek.com/v1',
+            'deepseek'
+        ) as any;
+        expect(deepseekParams.thinking).toBeUndefined();
+    });
 });
 
-describe('OllamaProvider interleaved thinking pass-back', () => {
+describe('OllamaProvider preserved thinking pass-back', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockOllamaShow.mockResolvedValue({ model_info: { 'qwen3.context_length': 131072 } });
     });
 
-    it('preserves thinking in current turn across mid-turn images, strips prior turns, and honors flag', () => {
+    it('preserves thinking across prior and current turns including mid-turn images, and honors preserveReasoning flag', () => {
         const messages: ChatMessage[] = [
             { role: 'user', content: 'Turn 1' },
             { role: 'assistant', content: 'T1 reply', thinking: 'T1 think' },
@@ -951,18 +1043,21 @@ describe('OllamaProvider interleaved thinking pass-back', () => {
         ];
 
         const preserved = mapOllamaMessages(messages);
-        expect(preserved[1]!.thinking).toBeUndefined();
+        expect(preserved[1]!.thinking).toBe('T1 think');
         expect(preserved[3]!.thinking).toBe('T2 step 1 think');
         expect(preserved[6]!.thinking).toBe('T2 step 2 think');
 
-        const disabled = mapOllamaMessages(messages, { preserveInterleavedReasoning: false });
+        const disabled = mapOllamaMessages(messages, { preserveReasoning: false });
+        expect(disabled[1]!.thinking).toBeUndefined();
         expect(disabled[3]!.thinking).toBeUndefined();
         expect(disabled[6]!.thinking).toBeUndefined();
     });
 
-    it('passes preserveInterleavedReasoning based on options.thinking in OllamaProvider.chat', async () => {
+    it('passes preserveReasoning based on options.thinking in OllamaProvider.chat', async () => {
         const ollamaProvider = new OllamaProvider();
         const messages: ChatMessage[] = [
+            { role: 'user', content: 'Turn 1' },
+            { role: 'assistant', content: 'Done 1', thinking: 'Prior thought' },
             { role: 'user', content: 'Build' },
             { role: 'assistant', content: '', thinking: 'Current thought', tool_calls: [{ id: 'c1', function: { name: 'run_shell', arguments: {} } }] },
             { role: 'tool', content: 'ok' },
@@ -972,13 +1067,15 @@ describe('OllamaProvider interleaved thinking pass-back', () => {
             yield { message: { content: 'Done' }, done: true, done_reason: 'stop' };
         })());
         await collectChunks(ollamaProvider.chat({ model: 'qwen3', messages }));
-        expect(mockOllamaChat.mock.calls[0]![0].messages[1].thinking).toBe('Current thought');
+        expect(mockOllamaChat.mock.calls[0]![0].messages[1].thinking).toBe('Prior thought');
+        expect(mockOllamaChat.mock.calls[0]![0].messages[3].thinking).toBe('Current thought');
 
         mockOllamaChat.mockResolvedValueOnce((async function* () {
             yield { message: { content: 'Done' }, done: true, done_reason: 'stop' };
         })());
         await collectChunks(ollamaProvider.chat({ model: 'qwen3', messages, thinking: false }));
         expect(mockOllamaChat.mock.calls[1]![0].messages[1].thinking).toBeUndefined();
+        expect(mockOllamaChat.mock.calls[1]![0].messages[3].thinking).toBeUndefined();
     });
 });
 
@@ -991,7 +1088,7 @@ describe('End-to-end runAgentLoop + OpenAIProvider + JSONL round-trip', () => {
         vi.restoreAllMocks();
     });
 
-    it('preserves reasoning_content across multi-round tools, strips across user turns, and round-trips JSONL', async () => {
+    it('preserves reasoning across multi-round tools and subsequent user turns after JSONL round-trip', async () => {
         vi.spyOn(toolRegistry, 'dispatch').mockResolvedValue({
             content: '/usr/bin/chromium',
             status: 'success',
@@ -1076,7 +1173,7 @@ describe('End-to-end runAgentLoop + OpenAIProvider + JSONL round-trip', () => {
         expect(restored[restored.length - 1]?.metadata?.reasoningDetails).toEqual(finalAsstMsg.metadata?.reasoningDetails);
         expect(restored[restored.length - 1]?.metadata?.reasoningField).toBe('reasoning');
 
-        // Turn 2 (new user message after JSONL restore) strips Turn 1's reasoning
+        // Turn 2 (new user message after JSONL restore) preserves Turn 1's reasoning across turns
         for await (const _ of runAgentLoop({
             provider,
             providerConfig: config,
@@ -1093,9 +1190,10 @@ describe('End-to-end runAgentLoop + OpenAIProvider + JSONL round-trip', () => {
         expect(capturedCalls).toHaveLength(3);
         const turn2PriorAsst1 = capturedCalls[2].messages[2];
         const turn2PriorAsst2 = capturedCalls[2].messages[4];
-        expect(turn2PriorAsst1.reasoning_content).toBeUndefined();
+        expect(turn2PriorAsst1.reasoning_content).toBe('Pagoda architecture plan...');
+        expect(turn2PriorAsst2.reasoning_details).toEqual([
+            { type: 'reasoning.text', index: 0, text: 'Chromium ready.', signature: 'sig_final' },
+        ]);
         expect(turn2PriorAsst2.reasoning_content).toBeUndefined();
-        expect(turn2PriorAsst2.reasoning).toBeUndefined();
-        expect(turn2PriorAsst2.reasoning_details).toBeUndefined();
     });
 });
