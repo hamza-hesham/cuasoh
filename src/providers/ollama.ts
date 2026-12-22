@@ -28,7 +28,7 @@ function buildPendingImagesPrefix(images: ImageAttachment[]): string {
 
 export function mapMessages(
     messages: ChatMessage[],
-    options?: { preserveInterleavedReasoning?: boolean }
+    options?: { preserveReasoning?: boolean }
 ) {
     let pendingToolImages: ImageAttachment[] = [];
     const result: Array<{
@@ -41,8 +41,7 @@ export function mapMessages(
     }> = [];
 
     const filtered = messages.filter((m) => m.role !== "command");
-    const lastUserIdx = filtered.findLastIndex((m) => m.role === "user");
-    const preserveInterleaved = options?.preserveInterleavedReasoning !== false;
+    const preserveReasoning = options?.preserveReasoning !== false;
 
     const flushPendingToolImagesAsUser = () => {
         if (pendingToolImages.length === 0) return;
@@ -54,8 +53,7 @@ export function mapMessages(
         pendingToolImages = [];
     };
 
-    for (let i = 0; i < filtered.length; i++) {
-        const m = filtered[i]!;
+    for (const m of filtered) {
         if (m.role === "tool") {
             result.push({
                 role: "tool",
@@ -102,11 +100,10 @@ export function mapMessages(
 
         flushPendingToolImagesAsUser();
 
-        const isCurrentTurn = i > lastUserIdx;
         result.push({
             role: m.role,
             content: m.content,
-            ...(preserveInterleaved && isCurrentTurn && m.role === "assistant" && m.thinking
+            ...(preserveReasoning && m.role === "assistant" && m.thinking
                 ? { thinking: m.thinking }
                 : {}),
             ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
@@ -220,7 +217,7 @@ export class OllamaProvider implements AIProvider {
         const chatOptions: any = {
             model: options.model,
             messages: mapMessages(options.messages, {
-                preserveInterleavedReasoning: options.thinking !== false,
+                preserveReasoning: options.thinking !== false,
             }),
             stream: true,
             // thinking: true,

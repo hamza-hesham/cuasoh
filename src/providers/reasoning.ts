@@ -47,7 +47,27 @@ export function isStrictNoReasoningInputEndpoint(baseUrl: string, providerName?:
     return false;
 }
 
-export type InterleavedReasoningMode =
+/**
+ * Endpoints hosted by Z.ai / ZhipuAI (BigModel) where preserved thinking is controlled
+ * via the native `thinking: { type: "enabled", clear_thinking: false }` request parameter.
+ */
+export function isZhipuEndpoint(baseUrl: string, providerName?: string): boolean {
+    const lowerProvider = providerName?.toLowerCase().trim() ?? "";
+    const lowerUrl = baseUrl.toLowerCase();
+    if (
+        lowerProvider === "zai" ||
+        lowerProvider === "z-ai" ||
+        lowerProvider === "zai-coding-plan" ||
+        lowerProvider === "zhipu" ||
+        lowerProvider === "zhipuai" ||
+        lowerProvider === "zhipuai-coding-plan"
+    ) {
+        return true;
+    }
+    return lowerUrl.includes("api.z.ai") || lowerUrl.includes("open.bigmodel.cn");
+}
+
+export type PreservedReasoningMode =
     | { kind: "openrouter" }
     | {
         kind: "compat";
@@ -56,15 +76,16 @@ export type InterleavedReasoningMode =
     };
 
 /**
- * Resolves how interleaved reasoning should be passed back for an OpenAI-compatible chat request.
+ * Resolves how preserved reasoning should be passed back across conversation turns
+ * for an OpenAI-compatible chat request.
  * Returns `undefined` when thinking is disabled or when targeting endpoints that reject reasoning pass-back.
  */
-export function resolveInterleavedReasoningMode(options: {
+export function resolvePreservedReasoningMode(options: {
     baseUrl: string;
     providerName?: string | undefined;
     spec: ModelReasoningSpec;
     thinking?: boolean | undefined;
-}): InterleavedReasoningMode | undefined {
+}): PreservedReasoningMode | undefined {
     if (options.thinking === false) return undefined;
     if (isOpenRouter(options.baseUrl, options.providerName)) {
         return { kind: "openrouter" };
@@ -84,10 +105,10 @@ export function resolveInterleavedReasoningMode(options: {
 /**
  * Attaches preserved reasoning fields onto an outgoing assistant message payload.
  */
-export function attachInterleavedReasoning(
+export function attachPreservedReasoning(
     param: Record<string, unknown>,
     m: ChatMessage,
-    mode: InterleavedReasoningMode,
+    mode: PreservedReasoningMode,
     requireReasoningContent: boolean
 ): void {
     const details = m.metadata?.reasoningDetails;

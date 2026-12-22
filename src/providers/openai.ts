@@ -17,10 +17,11 @@ import {
 import { filterModelsByPurpose, inferModelType } from "../helpers/modelTypes.js";
 import { getRegistryProviderModelType, resolveProviderBaseUrl } from "../helpers/providerRegistry.js";
 import {
-    type InterleavedReasoningMode,
+    type PreservedReasoningMode,
     StreamReasoningParser,
-    attachInterleavedReasoning,
-    resolveInterleavedReasoningMode,
+    attachPreservedReasoning,
+    isZhipuEndpoint,
+    resolvePreservedReasoningMode,
 } from "./reasoning.js";
 
 function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatCompletionTool[] {
@@ -62,7 +63,7 @@ function buildImageContentParts(images: ImageAttachment[]): OpenAI.Chat.Completi
 }
 
 export interface MapMessagesOptions {
-    interleavedReasoning?: InterleavedReasoningMode | undefined;
+    preservedReasoning?: PreservedReasoningMode | undefined;
 }
 
 export function mapMessages(
@@ -75,14 +76,12 @@ export function mapMessages(
     const result: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [];
 
     const filtered = messages.filter((m) => m.role !== "command");
-    // Compute the turn boundary on raw input messages before synthetic image user messages are injected.
-    const lastUserIdx = filtered.findLastIndex((m) => m.role === "user");
-    const mode = options?.interleavedReasoning;
-    const currentTurnAssistants = filtered.slice(lastUserIdx + 1).filter((m) => m.role === "assistant");
-    const hasObservedReasoningContent = currentTurnAssistants.some(
+    const mode = options?.preservedReasoning;
+    const assistantMessages = filtered.filter((m) => m.role === "assistant");
+    const hasObservedReasoningContent = assistantMessages.some(
         (m) => m.metadata?.reasoningField === "reasoning_content"
     );
-    const hasObservedOtherReasoning = currentTurnAssistants.some(
+    const hasObservedOtherReasoning = assistantMessages.some(
         (m) =>
             (m.metadata?.reasoningDetails && m.metadata.reasoningDetails.length > 0) ||
             (m.metadata?.reasoningField !== undefined && m.metadata.reasoningField !== "reasoning_content")
@@ -103,8 +102,7 @@ export function mapMessages(
         pendingToolImages = [];
     };
 
-    for (let i = 0; i < filtered.length; i++) {
-        const m = filtered[i]!;
+    for (const m of filtered) {
 
         if (m.role === "tool") {
             const toolCallId = m.tool_call_id || pendingToolCallIds.shift() || "1";
@@ -163,8 +161,8 @@ export function mapMessages(
                     }
                     : {}),
             };
-            if (mode && i > lastUserIdx) {
-                attachInterleavedReasoning(param, m, mode, requireReasoningContent);
+            if (mode) {
+                attachPreservedReasoning(param, m, mode, requireReasoningContent);
             }
             result.push(param as OpenAI.Chat.Completions.ChatCompletionMessageParam);
             continue;
@@ -244,7 +242,8 @@ export function buildChatParams(
     const spec = resolveModelReasoning(options.model);
     const isOpenRouterEndpoint = isOpenRouter(baseUrl, providerName);
     const isOpenAI = isOpenAIEndpoint(baseUrl);
-    const interleavedReasoning = resolveInterleavedReasoningMode({
+    const isZhipu = isZhipuEndpoint(baseUrl, providerName);
+    const preservedReasoning = resolvePreservedReasoningMode({
         baseUrl,
         providerName,
         spec,
@@ -255,7 +254,7 @@ export function buildChatParams(
         model: options.model,
         messages: mapMessages(
             options.messages,
-            interleavedReasoning ? { interleavedReasoning } : undefined
+            preservedReasoning ? { preservedReasoning } : undefined
         ),
         stream: true,
         // @ts-ignore
@@ -325,8 +324,14 @@ export function buildChatParams(
                 (params as any).reasoning = { effort: "none" };
             }
         }
+    } else if (isZhipu) {
+        if (options.thinking === false) {
+            (params as any).thinking = { type: "disabled" };
+        } else if (spec.reasoning || /\bglm-?(?:4\.[5-9]|5)/i.test(options.model)) {
+            (params as any).thinking = { type: "enabled", clear_thinking: false };
+        }
     } else if (!isOpenAI && options.thinking === false) {
-        // For OpenAI-compatible gateways/proxies (e.g. SenseNova, vLLM, SGLang, DashScope, Zhipu)
+        // For OpenAI-compatible gateways/proxies (e.g. SenseNova, vLLM, SGLang, DashScope)
         // explicitly disable reasoning when requested so non-thinking utility calls (like the shell classifier)
         // do not exhaust max_tokens inside <think> / reasoning_content.
         (params as any).chat_template_kwargs = { enable_thinking: false };
