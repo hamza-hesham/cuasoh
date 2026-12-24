@@ -175,6 +175,9 @@ export interface ToolResultMetadata {
     filesModified?: string[] | undefined;
     bytesWritten?: number | undefined;
     bytesRead?: number | undefined;
+    editsApplied?: number | undefined;
+    linesAdded?: number | undefined;
+    linesRemoved?: number | undefined;
     isImage?: boolean | undefined;
     imageMediaType?: ImageMediaType | undefined;
     imageWidth?: number | undefined;

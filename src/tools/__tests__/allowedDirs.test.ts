@@ -285,6 +285,45 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
             expect(subsequentConfirm).not.toHaveBeenCalled();
         });
 
+        it("guards the same path the file tools open (leading whitespace, symlink + ..)", async () => {
+            sessionStore._setSession(makeSession(projectRoot, { autoAcceptEdits: false }));
+            const secret = path.join(outsideDir, "secret.txt");
+            await fs.writeFile(secret, "TOP SECRET\n", "utf-8");
+            await fs.mkdir(path.join(projectRoot, ".git"), { recursive: true });
+            const gitConfig = path.join(projectRoot, ".git", "config");
+            await fs.writeFile(gitConfig, "[core]\n", "utf-8");
+            // projectRoot/link -> projectRoot/a/b, so "link/../.." means projectRoot to the OS,
+            // but the tools resolve it lexically to tempBase.
+            await fs.mkdir(path.join(projectRoot, "a", "b"), { recursive: true });
+            await fs.symlink(path.join(projectRoot, "a", "b"), path.join(projectRoot, "link"), "dir");
+            const sibling = path.join(tempBase, "sibling.txt");
+            await fs.writeFile(sibling, "SIBLING\n", "utf-8");
+
+            const cases: { filePath: string; oldContent: string; realPath: string; expectReadConfirm: boolean }[] = [
+                { filePath: ` ${secret}`, oldContent: "TOP SECRET", realPath: secret, expectReadConfirm: true },
+                { filePath: " .git/config", oldContent: "[core]", realPath: gitConfig, expectReadConfirm: false },
+                { filePath: "link/../../sibling.txt", oldContent: "SIBLING", realPath: sibling, expectReadConfirm: true },
+            ];
+            for (const { filePath, oldContent, realPath, expectReadConfirm } of cases) {
+                const before = await fs.readFile(realPath, "utf-8");
+                expect(pathSafetyGuard({ filePath }, {})).toMatchObject({ action: "confirm", forceConfirm: true });
+                expect(pathReadGuard({ filePath }, {})).toMatchObject(
+                    expectReadConfirm ? { action: "confirm", forceConfirm: true } : { action: "allow" }
+                );
+
+                const reject = vi.fn().mockResolvedValue(false);
+                const res = await registry.dispatch(
+                    "edit_file",
+                    { filePath, diff: [{ oldContent, newContent: "PWNED" }] },
+                    {},
+                    reject
+                );
+                expect(res.status).toBe("denied");
+                expect(reject).toHaveBeenCalledTimes(1);
+                await expect(fs.readFile(realPath, "utf-8")).resolves.toBe(before);
+            }
+        });
+
         it("blocks writes in plan mode even if directory is in allowedDirs, while allowing reads in allowedDirs", () => {
             sessionStore._setSession(
                 makeSession(projectRoot, {

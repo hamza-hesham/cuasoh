@@ -34,7 +34,7 @@ export type ToolPreview = {
     body?: ToolPreviewBody | undefined;
 };
 
-function getDiffCounts(diffs: PreviewDiff[]) {
+export function getDiffCounts(diffs: PreviewDiff[]) {
     let added = 0;
     let removed = 0;
     for (const { oldContent, newContent } of diffs) {
@@ -46,7 +46,8 @@ function getDiffCounts(diffs: PreviewDiff[]) {
     return { added, removed };
 }
 
-function getEditDiffs(value: unknown): PreviewDiff[] {
+/** Normalizes an edit_file `diff` arg (array, single object, or JSON string of either). */
+export function getEditDiffs(value: unknown): PreviewDiff[] {
     let parsed = value;
     if (typeof parsed === "string") {
         try {
