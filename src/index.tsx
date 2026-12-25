@@ -213,6 +213,7 @@ function hasHeadlessFlag(args: string[]): boolean {
 }
 
 if (hasHeadlessFlag(cliArgs)) {
+    (globalThis as Record<string, unknown>).__LITE_CODE_VIA_INDEX__ = true;
     import('./headless/cli.js')
         .then(({ runHeadlessCli }) => runHeadlessCli(cliArgs))
         .then((code) => {
