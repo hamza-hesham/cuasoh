@@ -1048,9 +1048,9 @@ export const ToolMessage = React.memo(
                     <Text>
                         {args.filePath}
                     </Text>
-                    {args.startLine && args.endLine && (
+                    {(args.startLine != null || args.endLine != null) && (
                         <Text>
-                            #L{args.startLine}-{args.endLine}
+                            #L{args.startLine ?? 1}-{args.endLine ?? "end"}
                         </Text>
                     )}
                 </Box>

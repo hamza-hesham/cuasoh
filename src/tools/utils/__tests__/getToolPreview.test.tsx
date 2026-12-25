@@ -76,6 +76,12 @@ describe('getToolPreview', () => {
         expect(getToolPreview('read_file', { filePath: 'file.txt' }).target).toBe(path.resolve('file.txt'));
     });
 
+    it('treats null startLine/endLine as omitted in read_file previews', () => {
+        const preview = getToolPreview('read_file', { filePath: 'file.txt', startLine: null, endLine: null });
+        expect(preview.title).toBe('Reading file: file.txt');
+        expect(preview.summary).toBe('');
+    });
+
     it.each([
         ['read_file', { filePath: 'file.txt', startLine: 3, endLine: 8 }, 'Read file', 'file.txt'],
         ['list_directory', { dirPath: 'nested' }, 'List directory', 'nested'],

@@ -71,7 +71,7 @@ export default function getToolPreview(tool: string, args: Record<string, any>):
         switch (tool) {
             case "read_file": {
                 const rangeInfo =
-                    args.startLine !== undefined || args.endLine !== undefined
+                    args.startLine != null || args.endLine != null
                         ? ` (lines ${args.startLine ?? 1}-${args.endLine ?? "end"})`
                         : "";
                 return {

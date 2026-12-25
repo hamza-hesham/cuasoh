@@ -38,6 +38,17 @@ export interface OutputPolicy {
      * Must name a real recovery action. May reference `{spillPath}` placeholder.
      */
     hint: string;
+    /**
+     * Whether to run terminal output sanitization (ANSI strip, CR overwrite collapse,
+     * consecutive-line dedupe). Defaults to true. Set to false for verbatim file
+     * readers like `read_file` (still runs `.toWellFormed()`).
+     */
+    sanitize?: boolean | undefined;
+    /**
+     * Whether to write oversized output to a session spill file on disk. Defaults to true.
+     * Set to false when the full source is already on disk (e.g. `read_file`).
+     */
+    spill?: boolean | undefined;
 }
 
 
