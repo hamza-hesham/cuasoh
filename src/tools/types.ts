@@ -194,6 +194,13 @@ export interface ToolResultMetadata {
     imageWidth?: number | undefined;
     imageHeight?: number | undefined;
 
+    // ── Search tool metadata ──
+    matchCount?: number | undefined;
+    filesMatched?: number | undefined;
+    matchesTruncated?: boolean | undefined;
+    skippedTooLarge?: number | undefined;
+    skippedBinary?: boolean | undefined;
+
     // ── Shell tool metadata ──
     exitCode?: number | undefined;
     taskId?: string | undefined;
