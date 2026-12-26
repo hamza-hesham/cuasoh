@@ -26,22 +26,27 @@ export function truncate(text: string, policy: OutputPolicy, spillPath?: string)
     const noteTemplate = (n: number) =>
         `\n\n[… ${n.toLocaleString()} chars omitted. ${hint}]\n`;
 
-    // Reserve space for the notice itself
+    // Reserve space for the notice itself (originalLength is an upper bound on omitted digits)
     const budget = Math.max(policy.maxChars - noteTemplate(originalLength).length, 0);
-    const note = noteTemplate(originalLength - budget);
 
     let result: string;
     switch (policy.strategy) {
-        case 'head':
-            result = cutAtLine(text, 0, budget) + note;
+        case 'head': {
+            const kept = cutAtLine(text, 0, budget);
+            result = kept + noteTemplate(Math.max(0, originalLength - kept.length));
             break;
-        case 'tail':
-            result = note + cutAtLineFromEnd(text, budget);
+        }
+        case 'tail': {
+            const kept = cutAtLineFromEnd(text, budget);
+            result = noteTemplate(Math.max(0, originalLength - kept.length)) + kept;
             break;
+        }
         case 'head-tail': {
             const headBudget = Math.floor(budget * 0.25);
             const tailBudget = budget - headBudget;
-            result = cutAtLine(text, 0, headBudget) + note + cutAtLineFromEnd(text, tailBudget);
+            const head = cutAtLine(text, 0, headBudget);
+            const tail = cutAtLineFromEnd(text, tailBudget);
+            result = head + noteTemplate(Math.max(0, originalLength - head.length - tail.length)) + tail;
             break;
         }
     }
@@ -59,7 +64,9 @@ function cutAtLine(text: string, offset: number, budget: number): string {
     const slice = text.slice(offset, end);
     if (end < text.length) {
         const lastNl = slice.lastIndexOf('\n');
-        if (lastNl >= 0) {
+        // Only snap back to a newline when it preserves at least half the budget —
+        // otherwise a short header before a single long line would discard the entire line.
+        if (lastNl >= Math.floor(budget * 0.5)) {
             return slice.slice(0, lastNl + 1).replace(/^[\uDC00-\uDFFF]/, '');
         }
         // Only snap forward if the next newline is within 10% of budget or 100 chars (min 20 chars)
@@ -80,7 +87,7 @@ function cutAtLineFromEnd(text: string, budget: number): string {
     const slice = text.slice(start);
     if (start > 0) {
         const firstNl = slice.indexOf('\n');
-        if (firstNl >= 0 && firstNl < slice.length - 1) {
+        if (firstNl >= 0 && firstNl < slice.length - 1 && (slice.length - (firstNl + 1)) >= Math.floor(budget * 0.5)) {
             return slice.slice(firstNl + 1).replace(/[\uD800-\uDBFF]$/, '');
         }
         // Only snap backward if previous newline is within 10% of budget or 100 chars (min 20 chars)

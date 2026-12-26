@@ -2,6 +2,7 @@ import React from "react";
 import * as diff from "diff";
 import { Box, Text } from "ink";
 import { getHighlightedCode } from "../Markdown/highlight.js";
+import { getEditDiffs } from "../../tools/utils/getToolPreview.js";
 
 interface DiffViewerProps {
     diffs: any; // Can be a JSON string or an array of diff objects
@@ -10,15 +11,8 @@ interface DiffViewerProps {
 }
 
 export const DiffViewer = React.memo(function DiffViewer({ diffs, ext, isExpanded = false }: DiffViewerProps) {
-    let parsedDiffs: any[] = [];
-    try {
-        parsedDiffs = typeof diffs === 'string' ? JSON.parse(diffs) : diffs;
-        if (!Array.isArray(parsedDiffs)) {
-            parsedDiffs = [{ oldContent: "", newContent: String(diffs || "") }];
-        }
-    } catch {
-        parsedDiffs = [{ oldContent: "", newContent: String(diffs || "") }];
-    }
+    // Accepts an array, a single { oldContent, newContent } object, or a JSON string of either.
+    const parsedDiffs = getEditDiffs(diffs);
 
     // Process each diff block using diff.createPatch and diff.parsePatch
     const allBlocks = parsedDiffs.map((d: any) => {

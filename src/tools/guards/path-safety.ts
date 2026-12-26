@@ -92,6 +92,17 @@ export function resolvePhysicalPath(rawPath: string, baseDir?: string): string {
 }
 
 /**
+ * Resolves the path a file tool will actually open, then follows symlinks.
+ *
+ * File tools open `resolveSessionPath(rawPath)` (trimmed, `~`-expanded, lexically
+ * normalized). Guards must check that same location, or the guard and the tool can
+ * disagree (e.g. leading whitespace, or `link/..` where `link` is a symlink).
+ */
+export function resolveToolTargetPath(rawPath: string): string {
+    return resolvePhysicalPath(resolveSessionPath(rawPath));
+}
+
+/**
  * Checks whether `targetPath` is equal to `dirPath` or located inside `dirPath`
  * with proper path-segment boundary and symlink resolution (preventing `/foo/bar-other`
  * or symlinks escaping `/foo/bar`).
@@ -336,7 +347,7 @@ export function pathSafetyGuard(
         return { action: "deny", reason: "A file or directory path is required" };
     }
 
-    const normalizedPath = resolvePhysicalPath(rawPath);
+    const normalizedPath = resolveToolTargetPath(rawPath);
     const session = sessionStore.getSnapshot();
     const isSkip = getResolvedSettings(session?.settings).skipPermissions;
 
@@ -390,7 +401,7 @@ export function pathReadGuard(
         return { action: "deny", reason: "A file or directory path is required" };
     }
 
-    const normalizedPath = resolvePhysicalPath(rawPath);
+    const normalizedPath = resolveToolTargetPath(rawPath);
     const session = sessionStore.getSnapshot();
     const isSkip = getResolvedSettings(session?.settings).skipPermissions;
 
