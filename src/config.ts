@@ -35,9 +35,6 @@ export interface AppConfig {
     };
 }
 
-const CONFIG_DIR = getCoreDir();
-const CONFIG_FILE = getConfigFile();
-
 const DEFAULT_CONFIG: AppConfig = {
     activeProvider: "ollama",
     model: "qwen3:4b",
@@ -48,7 +45,7 @@ const DEFAULT_CONFIG: AppConfig = {
 
 export async function loadConfig(): Promise<AppConfig> {
     try {
-        const raw = await fs.readFile(CONFIG_FILE, "utf-8");
+        const raw = await fs.readFile(getConfigFile(), "utf-8");
         const parsed = JSON.parse(raw);
         const config = { ...DEFAULT_CONFIG, ...parsed };
         setGlobalSettings(config.settings);
@@ -60,8 +57,17 @@ export async function loadConfig(): Promise<AppConfig> {
 }
 
 export async function saveConfig(config: AppConfig): Promise<void> {
-    await fs.mkdir(CONFIG_DIR, { recursive: true });
-    await fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), "utf-8");
+    const configDir = getCoreDir();
+    const configFile = getConfigFile();
+    await fs.mkdir(configDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(configFile, JSON.stringify(config, null, 2), {
+        encoding: "utf-8",
+        mode: 0o600,
+    });
+    if (process.platform !== "win32") {
+        await fs.chmod(configDir, 0o700).catch(() => {});
+        await fs.chmod(configFile, 0o600).catch(() => {});
+    }
     setGlobalSettings(config.settings);
 }
 
@@ -78,7 +84,7 @@ export function validateToolOutputLimit(raw: unknown): number | undefined {
 
 export async function isConfigured(): Promise<boolean> {
     try {
-        await fs.access(CONFIG_FILE);
+        await fs.access(getConfigFile());
         return true;
     } catch {
         return false;
