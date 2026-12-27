@@ -555,11 +555,9 @@ export async function loadSession(
             });
 
             if (recoveredMetaFromBak && metaContent) {
-                console.warn(`[lite-code] Successfully recovered session metadata from backup ${metaFile}.bak`);
                 await writeAtomic(metaFile, metaContent).catch(() => {});
             }
             if (recoveredMessagesFromBak && messagesContent) {
-                console.warn(`[lite-code] Successfully recovered messages from backup ${messagesFile}.bak`);
                 await writeAtomic(messagesFile, messagesContent).catch(() => {});
             }
 
@@ -595,7 +593,6 @@ export async function loadSession(
                             if (tmpMeta && tmpMeta.id) {
                                 parsedMeta = tmpMeta;
                                 metaContent = tmpContent;
-                                console.warn(`[lite-code] Successfully recovered session metadata from temporary file ${tmpFile}`);
                                 await writeAtomic(metaFile, tmpContent).catch(() => {});
                             }
                         } catch {
