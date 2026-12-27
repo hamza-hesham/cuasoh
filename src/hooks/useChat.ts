@@ -55,7 +55,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
     }, [])
 
     const sendMessage = useCallback(async (content: string) => {
-        if (isStreaming || !content.trim() || isCompactingSession()) return;
+        const activeSessionId = sessionStore.getSnapshot()?.id;
+        if (isStreaming || !content.trim() || isCompactingSession(activeSessionId)) return;
 
         setIsStreaming(true);
         setStatus('Loading...');
