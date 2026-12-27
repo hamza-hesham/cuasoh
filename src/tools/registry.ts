@@ -9,7 +9,7 @@ import type {
 } from "./types.js";
 import { ToolError } from "./types.js";
 import getToolPreview, { type ToolPreview } from "./utils/getToolPreview.js";
-import { sessionStore } from "../state/SessionProvider.js";
+import { sessionStore } from "../state/sessionStore.js";
 import { recordToolUsage } from "../state/usageStore.js";
 import { sanitizeOutput } from "./output/sanitize.js";
 import { truncate } from "./output/truncate.js";
@@ -52,8 +52,13 @@ function autoCoerce(
 
         const defObj = def as Record<string, any>;
         if (defObj.type === "number" && typeof val === "string") {
-            const n = Number(val);
-            if (!isNaN(n)) coerced[key] = n;
+            const trimmed = val.trim();
+            if (trimmed === "") {
+                delete coerced[key];
+            } else {
+                const n = Number(trimmed);
+                if (!isNaN(n)) coerced[key] = n;
+            }
         } else if (defObj.type === "boolean" && typeof val === "string") {
             coerced[key] = val === "true";
         } else if (
@@ -307,8 +312,18 @@ export class ToolRegistry {
         }
 
         // 4. Execute handler
+        const handlerCtx: ToolContext =
+            confirm && !ctx.runtimeOverrides?.requestToolConfirmation
+                ? {
+                      ...ctx,
+                      runtimeOverrides: {
+                          ...ctx.runtimeOverrides,
+                          requestToolConfirmation: confirm,
+                      },
+                  }
+                : ctx;
         try {
-            const result = await spec.handler(coercedArgs, ctx);
+            const result = await spec.handler(coercedArgs, handlerCtx);
 
             // Attach timing and guard verdict
             result.metadata = {
@@ -346,13 +361,14 @@ export class ToolRegistry {
     ): Promise<ToolResult> {
         const policy = this.policyFor(name);
 
-        // 1. Sanitize (toWellFormed, strip ANSI, CR collapse, dedup)
-        const sanitized = sanitizeOutput(result.content || '');
+        // 1. Sanitize (toWellFormed, plus terminal ANSI/CR/dedupe unless disabled for verbatim file reads)
+        const rawContent = result.content || '';
+        const sanitized = policy.sanitize === false ? rawContent.toWellFormed() : sanitizeOutput(rawContent);
 
-        // 2. Spill to disk if over limit and sessionId is available
+        // 2. Spill to disk if over limit, enabled by policy, and sessionId is available
         let spillPath: string | undefined;
         const sessionId = ctx.sessionId ?? sessionStore.getSnapshot()?.id;
-        if (sanitized.length > policy.maxChars && sessionId) {
+        if (policy.spill !== false && sanitized.length > policy.maxChars && sessionId) {
             try {
                 spillPath = await spillToDisk(sanitized, name, sessionId);
             } catch {

@@ -2,9 +2,9 @@ import type { ChatMessage, AIProvider, ToolDefinition, ToolCall, ProviderConnect
 import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { coalesceTokenUsage } from '../state/usageStore.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type AskUserCallback, type ToolResult } from '../tools/registry.js';
-import { applyModeContext, type AgentMode } from '../agents/modes.js';
+import { applyModeContext, type AgentMode } from './modes.js';
 import { isRetryableError } from './retryErrors.js';
-import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag, type CompactionStrategy } from './compaction.js';
+import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
 import { truncate } from '../tools/output/truncate.js';
 
@@ -43,7 +43,6 @@ export interface RunAgentLoopOptions {
     reasoningEffort?: ReasoningEffortLevel | undefined;
     lastUsageTokens?: number | undefined;
     contextLength?: number | undefined;
-    compactionStrategy?: CompactionStrategy | undefined;
     /** Context usage ratio that triggers automatic compaction. */
     compactionThreshold?: number | undefined;
     /** Tokens preserved after compaction. */
@@ -59,6 +58,7 @@ export interface RunAgentLoopOptions {
     dispatchContext?: ToolContext;
     requestToolConfirmation?: ConfirmationCallback;
     requestUserInput?: AskUserCallback | undefined;
+    onStatus?: ((status: string) => void) | undefined;
 }
 
 const MAX_RETRIES = 5;
@@ -151,7 +151,6 @@ export async function* runAgentLoop({
     reasoningEffort,
     lastUsageTokens,
     contextLength,
-    compactionStrategy,
     compactionThreshold,
     compactionBudget,
     autoCompact,
@@ -160,6 +159,7 @@ export async function* runAgentLoop({
     dispatchContext = {},
     requestToolConfirmation,
     requestUserInput,
+    onStatus,
 }: RunAgentLoopOptions): AsyncGenerator<AgentEvent, void, unknown> {
     let newHistory = [...messages];
     let keepLooping = true;
@@ -186,12 +186,12 @@ export async function* runAgentLoop({
             provider,
             model,
             providerConfig,
-            strategy: compactionStrategy ?? 'cache',
             signal,
             tools,
             compactionThreshold: resolvedCompactionThreshold,
             compactionBudget: resolvedCompactionBudget,
             autoCompact,
+            ...(onStatus ? { onStatus } : {}),
         });
 
         effectiveMessages = applyModeContext(prepResult.effectiveMessages);
@@ -379,11 +379,16 @@ export async function* runAgentLoop({
                         ...(toolCall.id ? { toolCallId: toolCall.id } : {}),
                         args: parsedArgs,
                     };
+                    const effectiveRuntimeOverrides =
+                        requestToolConfirmation && !dispatchContext.runtimeOverrides?.requestToolConfirmation
+                            ? { ...dispatchContext.runtimeOverrides, requestToolConfirmation }
+                            : dispatchContext.runtimeOverrides;
                     const result = await toolRegistry.dispatch(
                         toolCall.function.name,
                         parsedArgs,
                         {
                             ...dispatchContext,
+                            ...(effectiveRuntimeOverrides ? { runtimeOverrides: effectiveRuntimeOverrides } : {}),
                             ...(requestUserInput && !dispatchContext.requestUserInput ? { requestUserInput } : {}),
                             signal,
                             messages: newHistory,

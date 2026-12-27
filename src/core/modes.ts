@@ -17,8 +17,6 @@ export function otherMode(mode: AgentMode): AgentMode {
 export interface ModeDefinition {
     id: AgentMode;
     label: string;
-    /** Ink color used by the footer and input border. */
-    color: string;
     /** Full instructions, sent when the mode is first established or changes. */
     instructions: string;
 }
@@ -27,7 +25,7 @@ const PLAN_INSTRUCTIONS = `
 Plan mode: read-only inside the project root (only <session_data> is writable; no project edits, mutating shell commands, or pasting implementation code in chat as a substitute for building it).
 - Questions, reviews, and analysis: inspect only the directly relevant files, answer directly, and stay in Plan.
 - Small or localized changes (1–3 files, clear fix or tweak): inspect only the target file(s) and relevant conventions, then immediately switch to Build with switch_agent_mode (mode: "build") — do not audit unrelated files, write a plan file, or create tasks.
-- Brief or ambiguous requests: once you locate the target, do not spend turns debating minor edge cases — pick the simplest option matching codebase conventions and switch to Build, or ask one concise clarifying question and end your turn.
+- Brief or ambiguous requests: once you locate the target, do not over-explore or debate options internally. If user-facing behavior, format, destination, or scope is underspecified with multiple valid choices, call ask_user (batching related questions) before switching to Build; for minor implementation details, pick the simplest option matching codebase conventions and switch to Build.
 - Complex or multi-component work: trace only the core code paths needed to choose an approach, write a concise plan to <session_data>/plans/<descriptive-name>.md (goal, approach, files, steps, verification), create tasks if multi-step tracking helps, then switch to Build with switch_agent_mode (mode: "build").
 `.trim();
 
@@ -39,13 +37,9 @@ Build mode: full write and execute access inside the project root.
 `.trim();
 
 export const MODES: Record<AgentMode, ModeDefinition> = {
-    plan: { id: "plan", label: "plan", color: "yellow", instructions: PLAN_INSTRUCTIONS },
-    build: { id: "build", label: "build", color: "cyan", instructions: BUILD_INSTRUCTIONS },
+    plan: { id: "plan", label: "plan", instructions: PLAN_INSTRUCTIONS },
+    build: { id: "build", label: "build", instructions: BUILD_INSTRUCTIONS },
 };
-
-export function getModeColor(mode: AgentMode | undefined): string {
-    return MODES[mode ?? DEFAULT_AGENT_MODE].color;
-}
 
 /** The text returned to the model as the result of a `switch_agent_mode` call. */
 export function getModeSwitchResult(mode: AgentMode): string {

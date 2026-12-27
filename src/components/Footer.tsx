@@ -3,7 +3,7 @@ import { useSession } from '../state/SessionProvider.js';
 import { useResolvedSettings } from '../hooks/useSettings.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
-import { getModeColor } from '../agents/modes.js';
+import { getModeColor } from './ui/modeColors.js';
 import { formatCost } from '../helpers/pricing.js';
 import path from 'path';
 import os from 'os';

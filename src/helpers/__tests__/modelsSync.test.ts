@@ -11,7 +11,9 @@ import {
 import {
     clearDynamicModelCatalog,
     getDynamicModelCatalogSize,
+    getModelCatalogVersion,
     resolveModelReasoning,
+    subscribeModelCatalog,
 } from '../models.js';
 
 describe('modelsSync', () => {
@@ -51,9 +53,18 @@ describe('modelsSync', () => {
             };
             await fs.writeFile(testCacheFile, JSON.stringify(mockCatalog), 'utf-8');
 
-            const result = await initializeModelCache(testCacheFile);
-            expect(result).toBe(true);
-            expect(getDynamicModelCatalogSize()).toBeGreaterThan(0);
+            const versionBefore = getModelCatalogVersion();
+            const onUpdate = vi.fn();
+            const unsubscribe = subscribeModelCatalog(onUpdate);
+            try {
+                const result = await initializeModelCache(testCacheFile);
+                expect(result).toBe(true);
+                expect(getDynamicModelCatalogSize()).toBeGreaterThan(0);
+                expect(getModelCatalogVersion()).toBeGreaterThan(versionBefore);
+                expect(onUpdate).toHaveBeenCalledTimes(1);
+            } finally {
+                unsubscribe();
+            }
 
             const resolved = resolveModelReasoning('gpt-custom-test');
             expect(resolved.reasoning).toBe(true);

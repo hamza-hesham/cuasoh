@@ -4,7 +4,7 @@ import * as path from "path";
 import { randomUUID } from "crypto";
 import type { ChatMessage } from "../providers/types.js";
 import type { Task } from "../helpers/types.js";
-import type { AgentMode } from "../agents/modes.js";
+import type { AgentMode } from "../core/modes.js";
 import type { ShellApprovalRule } from "../tools/guards/shell-classifier/types.js";
 import type { SettingsValues } from "../helpers/settings.js";
 import { getDefaultSession } from "./appstate.js";

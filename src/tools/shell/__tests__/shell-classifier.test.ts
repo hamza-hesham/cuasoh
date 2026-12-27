@@ -41,7 +41,7 @@ import { isInside, pathSafetyGuard, resolvePhysicalPath } from "../../guards/pat
 import { ToolRegistry } from "../../registry.js";
 import { runShellTool } from "../run-shell.js";
 import { taskManager } from "../ShellTaskManager.js";
-import { sessionStore } from "../../../state/SessionProvider.js";
+import { sessionStore } from "../../../state/sessionStore.js";
 import type { Session } from "../../../state/sessions.js";
 import type { AIProvider, ChatChunk, ChatMessage } from "../../../providers/types.js";
 import * as configModule from "../../../config.js";

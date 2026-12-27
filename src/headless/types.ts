@@ -6,8 +6,8 @@ import type {
     ProviderConnectionConfig,
     ReasoningEffortLevel,
 } from "../providers/types.js";
-import type { AgentEvent } from "../helpers/agentLoop.js";
-import type { AgentMode } from "../agents/modes.js";
+import type { AgentEvent } from "../core/agentLoop.js";
+import type { AgentMode } from "../core/modes.js";
 import type { Session } from "../state/sessions.js";
 import type {
     AskUserRequest,

@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import { defineTool, composeGuards, requireField } from "../define.js";
 import { pathSafetyGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
+import { getContentStats, pluralize } from "./utils.js";
 
 export async function writeFile(filePath: string, content: string): Promise<ToolResult> {
     const normalizedPath = resolveSessionPath(filePath);
@@ -16,12 +17,16 @@ export async function writeFile(filePath: string, content: string): Promise<Tool
 
     try {
         await fs.writeFile(normalizedPath, content, "utf-8");
+        const stats = getContentStats(content);
+        const action = alreadyExists ? "overwrote" : "created";
         return {
-            content: `Successfully wrote to ${normalizedPath}`,
+            content: `Successfully ${action} ${normalizedPath} (${pluralize(stats.lines, "line")}, ${pluralize(stats.bytes, "byte")})`,
             status: "success",
             metadata: {
                 filesModified: [normalizedPath],
                 created: !alreadyExists,
+                bytesWritten: stats.bytes,
+                linesWritten: stats.lines,
             },
         };
     } catch (error: any) {

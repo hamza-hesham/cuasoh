@@ -4,10 +4,11 @@ import type { AIProvider } from '../providers/types.js';
 import { toolRegistry } from '../tools/registry.js';
 import { useUI } from '../state/UIProvider.js';
 import { sessionStore } from '../state/SessionProvider.js';
-import { runAgentLoop } from '../helpers/agentLoop.js';
-import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from '../agents/modes.js';
-import { buildEffectiveMessages, isCompactingSession } from '../helpers/compaction.js';
-import { generateSessionTitle, shouldGenerateTitle } from '../agents/titleAgent.js';
+import { runAgentLoop } from '../core/agentLoop.js';
+import { DEFAULT_AGENT_MODE, type AgentMode } from '../core/modes.js';
+import { isCompactingSession } from '../core/compaction.js';
+import { generateSessionTitle, shouldGenerateTitle } from '../core/titleAgent.js';
+import { createUserTurnMessage, applySessionFlag } from '../core/turn.js';
 import { getSessionPath, loadSession, saveSession } from '../state/sessions.js';
 import { getResolvedSettings } from '../helpers/settings.js';
 
@@ -111,12 +112,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
         // Read the mode live (not from the render closure) so a Tab press is always reflected.
         const liveMode: AgentMode = sessionSnapshot?.agentMode ?? agentMode ?? DEFAULT_AGENT_MODE;
         // Decide against what the model will actually see, so instructions lost to compaction are re-sent.
-        const visibleHistory = buildEffectiveMessages(messages, sessionSnapshot?.flags ?? []);
-        const userMessage: ChatMessage = {
-            role: 'user',
-            content: trimmedContent,
-            metadata: { time: new Date().toISOString(), modeContext: buildModeContext(liveMode, visibleHistory) }
-        };
+        const userMessage = createUserTurnMessage(trimmedContent, liveMode, messages, sessionSnapshot?.flags ?? []);
         const newHistory = [...messages, userMessage];
         onMessagesChange([...newHistory]);
 
@@ -132,7 +128,6 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 flags: sessionSnapshot?.flags,
                 lastUsageTokens: sessionSnapshot?.lastPromptTokens,
                 contextLength: sessionSnapshot?.contextLength,
-                compactionStrategy: resolvedSettings.compactionStrategy,
                 compactionThreshold: resolvedSettings.compactionThreshold,
                 compactionBudget: resolvedSettings.compactionBudget,
                 autoCompact: resolvedSettings.autoCompact,
@@ -144,7 +139,10 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 reasoningEffort,
                 dispatchContext: { agentId: 'main', agentRole: 'main', sessionId: sessionSnapshot?.id },
                 requestToolConfirmation,
-                requestUserInput
+                requestUserInput,
+                onStatus: (nextStatus) => {
+                    if (isCurrentTurn()) setStatus(nextStatus);
+                },
             });
 
             let lastUpdateTime = Date.now();
@@ -215,24 +213,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                         sessionStore.updateSession((prev) => {
                             if (!prev) return prev!;
                             if (originSessionId && prev.id !== originSessionId) return prev;
-                            const existing = prev.flags || [];
-                            const isDuplicate = existing.some(f =>
-                                (f.subtype === event.flag.subtype &&
-                                 f.messageIndex === event.flag.messageIndex &&
-                                 f.timestamp === event.flag.timestamp) ||
-                                (f.subtype === 'compaction' &&
-                                 event.flag.subtype === 'compaction' &&
-                                 f.messageIndex === event.flag.messageIndex)
-                            );
-                            if (isDuplicate) return prev;
-                            return {
-                                ...prev,
-                                flags: [...existing, event.flag],
-                                ...(event.flag.subtype === 'compaction' && event.flag.tokens != null
-                                    ? { lastPromptTokens: event.flag.tokens }
-                                    : {}),
-                                updatedAt: new Date().toISOString()
-                            };
+                            return applySessionFlag(prev, event.flag);
                         });
                         break;
                 }

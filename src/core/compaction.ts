@@ -4,19 +4,16 @@ import * as os from 'os';
 import { isRetryableError } from './retryErrors.js';
 import type { ChatMessage, AIProvider, ProviderConnectionConfig, ToolDefinition, TokenUsage } from '../providers/types.js';
 import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../state/sessions.js';
-import { sessionStore } from '../state/SessionProvider.js';
+import { sessionStore } from '../state/sessionStore.js';
 import { coalesceTokenUsage, recordLlmUsage } from '../state/usageStore.js';
 import { getSessionDir } from '../state/paths.js';
-import { setGlobalStatus, setGlobalIsStreaming } from '../state/UIProvider.js';
-import { compactSystemPrompt, buildCompactUserPrompt, buildCacheCompactUserPrompt, extractSummary } from '../constants/compactPrompts.js';
+import { buildCompactUserPrompt, extractSummary } from '../constants/compactPrompts.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
 import { taskManager, type ShellTask } from '../tools/shell/ShellTaskManager.js';
 import { subAgentManager } from '../tools/subagent/manager.js';
 import type { SubAgentInfo } from '../tools/subagent/types.js';
-import { applyModeContext } from '../agents/modes.js';
-import type { Task } from './types.js';
-
-export type CompactionStrategy = "transcript" | "cache";
+import { applyModeContext } from './modes.js';
+import type { Task } from '../helpers/types.js';
 
 export interface CompactOptions {
     session?: Session | undefined;
@@ -34,12 +31,13 @@ export interface CompactOptions {
     retentionFocus?: string | undefined;
     maxAttempts?: number | undefined;
     baseDelayMs?: number | undefined;
-    strategy?: CompactionStrategy | undefined;
     effectiveMessages?: ChatMessage[] | undefined;
     signal?: AbortSignal | undefined;
     tools?: ToolDefinition[] | undefined;
     /** Tokens to preserve after compaction (defaults to COMPACTION_BUDGET). */
     compactionBudget?: number | undefined;
+    onStatus?: ((status: string) => void) | undefined;
+    onStreamingChange?: ((isStreaming: boolean) => void) | undefined;
 }
 
 export interface CompactResult {
@@ -58,51 +56,6 @@ let isCompacting = false;
 
 export function isCompactingSession(): boolean {
     return isCompacting;
-}
-
-const TOOL_CONTENT_CAP = 300;
-
-function truncateForSummary(text: string, cap = TOOL_CONTENT_CAP): string {
-    if (text.length <= cap) return text;
-    return text.slice(0, cap) + `\n[... truncated, ${text.length} chars total]`;
-}
-
-/**
- * Formats messages into a clean text representation for LLM summarization.
- * Ignores system messages and transient command outputs.
- * Tool results and tool_call arguments are truncated to avoid bloating
- * the summarization prompt with verbatim file contents or large outputs.
- */
-export function formatMessagesForCompaction(messages: ChatMessage[]): string {
-    return messages
-        .filter((m) => m.role !== 'system' && m.role !== 'command')
-        .map((m) => {
-            let rolePrefix = m.role.toUpperCase();
-            let content = m.role === 'tool' ? truncateForSummary(m.content || '') : (m.content || '');
-            if (m.images && m.images.length > 0) {
-                const imagesText = m.images
-                    .map((img) => {
-                        const label = img.filePath || img.mediaType;
-                        const dims = img.width && img.height ? ` (${img.width}x${img.height})` : '';
-                        return `[Image: ${label}${dims}]`;
-                    })
-                    .join(' ');
-                content = content ? `${content}\n${imagesText}` : imagesText;
-            }
-            if (m.tool_calls && m.tool_calls.length > 0) {
-                const callsText = m.tool_calls
-                    .map((tc) => {
-                        const args = typeof tc.function.arguments === 'string'
-                            ? tc.function.arguments
-                            : JSON.stringify(tc.function.arguments);
-                        return `[Tool Call: ${tc.function.name}(${truncateForSummary(args, 200)})]`;
-                    })
-                    .join('\n');
-                content = content ? `${content}\n${callsText}` : callsText;
-            }
-            return `${rolePrefix}: ${content}`;
-        })
-        .join('\n\n');
 }
 
 export function buildEffectiveMessages(messages: ChatMessage[], flags: SessionFlag[]): ChatMessage[] {
@@ -380,9 +333,6 @@ export async function compactMessages(
         historyToCompact = rawHistory.filter(m => m.role !== 'system' && m.role !== 'command');
     }
 
-    const strategy: CompactionStrategy = options.strategy ?? 'cache';
-    const isCacheStrategy = strategy === 'cache';
-
     if (historyToCompact.length === 0) {
         return { success: false, error: 'No messages to compact after calculating split point.' };
     }
@@ -394,57 +344,34 @@ export async function compactMessages(
         subagents: options.subagents,
     });
 
-    let messagesToSend: ChatMessage[];
-    let formattedHistoryLength = 0;
-    let promptLength = 0;
-
-    if (isCacheStrategy) {
-        let runningMessages: ChatMessage[];
-        if (options.effectiveMessages && options.effectiveMessages.length > 0) {
-            runningMessages = [...options.effectiveMessages];
-        } else {
-            const slicedMessages = messages.slice(0, originalSplitIndex);
-            runningMessages = buildEffectiveMessages(slicedMessages, flags);
-            if (session?.agentMode) {
-                runningMessages = applyModeContext(runningMessages);
-            }
-        }
-
-        const promptText = buildCacheCompactUserPrompt({
-            runtimeState: activeTasksAndSubagents || 'No running shell tasks, todos, or running subagents.',
-            ...(options.retentionFocus !== undefined ? { retentionFocus: options.retentionFocus } : {}),
-            ...(maxTokens !== undefined ? { maxTokens } : {}),
-        });
-        promptLength = promptText.length;
-
-        messagesToSend = [
-            ...runningMessages,
-            { role: 'user', content: promptText }
-        ];
+    let runningMessages: ChatMessage[];
+    if (options.effectiveMessages && options.effectiveMessages.length > 0) {
+        runningMessages = [...options.effectiveMessages];
     } else {
-        const formattedHistory = formatMessagesForCompaction(historyToCompact);
-        formattedHistoryLength = formattedHistory.length;
-        const userPrompt = buildCompactUserPrompt({
-            conversationText: formattedHistory,
-            ...(latestCompaction ? { previousSummary: latestCompaction.summary } : {}),
-            // Explicit empty state prevents stale runtime entries surviving from the prior summary.
-            runtimeState: activeTasksAndSubagents || 'No running shell tasks, todos, or running subagents.',
-            ...(options.retentionFocus !== undefined ? { retentionFocus: options.retentionFocus } : {}),
-            ...(maxTokens !== undefined ? { maxTokens } : {}),
-        });
-        promptLength = userPrompt.length;
-
-        messagesToSend = [
-            { role: 'system', content: compactSystemPrompt },
-            { role: 'user', content: userPrompt }
-        ];
+        const slicedMessages = messages.slice(0, originalSplitIndex);
+        runningMessages = buildEffectiveMessages(slicedMessages, flags);
+        if (session?.agentMode) {
+            runningMessages = applyModeContext(runningMessages);
+        }
     }
+
+    const promptText = buildCompactUserPrompt({
+        runtimeState: activeTasksAndSubagents || 'No running shell tasks, todos, or running subagents.',
+        ...(options.retentionFocus !== undefined ? { retentionFocus: options.retentionFocus } : {}),
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
+    });
+    const promptLength = promptText.length;
+
+    const messagesToSend: ChatMessage[] = [
+        ...runningMessages,
+        { role: 'user', content: promptText }
+    ];
 
     const maxAttempts = options.maxAttempts ?? 3;
     let attempt = 0;
     const baseDelayMs = options.baseDelayMs ?? 1000;
 
-    const toolsToSend = isCacheStrategy ? options.tools : undefined;
+    const toolsToSend = options.tools;
 
     while (attempt < maxAttempts) {
         if (options.signal?.aborted) {
@@ -523,14 +450,12 @@ export async function compactMessages(
         try {
             const debugData = {
                 timestamp: new Date().toISOString(),
-                strategy: isCacheStrategy ? 'cache' : 'transcript',
                 originalSplitIndex,
                 compactionOffset,
                 compactedMessagesCount: historyToCompact.length,
                 scopedMessagesCount: scopedMessages.length,
                 totalMessagesCount: messages.length,
                 messagesSentCount: messagesToSend.length,
-                formattedHistoryLength,
                 promptLength,
                 summaryLength: fullResponse.length,
                 summaryTokens,
@@ -573,7 +498,7 @@ export async function compactMessages(
             return { success: false, error: `Compaction failed; history preserved: ${err.message}` };
         }
 
-        setGlobalStatus(`Compaction failed (attempt ${attempt}). Retrying...`);
+        options.onStatus?.(`Compaction failed (attempt ${attempt}). Retrying...`);
 
         const delay = baseDelayMs > 0
             ? (baseDelayMs * Math.pow(2, attempt - 1)) + (Math.random() * 500)
@@ -592,7 +517,7 @@ export async function compactMessages(
  * while retaining the system prompt and a specified window of recent messages.
  */
 export async function compactSession(options: CompactOptions): Promise<CompactResult> {
-    const {model, provider, keepRecentCount, onChunk, providerConfig, trigger} = options;
+    const {model, provider, keepRecentCount, onChunk, providerConfig, trigger, onStatus, onStreamingChange} = options;
     
     if (isCompacting) {
         return {
@@ -617,18 +542,16 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
 
     isCompacting = true;
     if (trigger === "system"){
-        setGlobalStatus('auto-compacting session...')    
+        onStatus?.('auto-compacting session...')
     } else {
-        setGlobalIsStreaming(true);
-        setGlobalStatus("Compacting Session...")
+        onStreamingChange?.(true);
+        onStatus?.("Compacting Session...")
     }
 
     try {
         const flags = session.flags || [];
-        const strategy = options.strategy ?? session?.settings?.compactionStrategy ?? 'cache';
         const result = await compactMessages(session.messages, flags, {
             ...options,
-            strategy,
             session,
         });
         if (!result.success) {
@@ -712,32 +635,11 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
     } finally {
         isCompacting = false;
 
-        if (trigger !== "system") { 
-            setGlobalIsStreaming(false);
-            setGlobalStatus('Ready');
+        if (trigger !== "system") {
+            onStreamingChange?.(false);
+            onStatus?.('Ready');
         }
     }
-}
-
-/**
- * Compacts conversation history using the second path (cache-based),
- * reusing the current running messages sent to the model with an attached compact prompt.
- */
-export async function compactMessagesWithCache(
-    messages: ChatMessage[],
-    flags: SessionFlag[],
-    options: Omit<CompactOptions, 'strategy'>
-): Promise<{ success: boolean; summary?: string | undefined; messageIndex?: number; error?: string | undefined; tokenCount?: number }> {
-    return compactMessages(messages, flags, { ...options, strategy: 'cache' });
-}
-
-/**
- * Compacts the session history using the cache-based compaction path.
- */
-export async function compactSessionWithCache(
-    options: Omit<CompactOptions, 'strategy'>
-): Promise<CompactResult> {
-    return compactSession({ ...options, strategy: 'cache' });
 }
 
 export interface PrepareEffectiveMessagesOptions {
@@ -753,7 +655,6 @@ export interface PrepareEffectiveMessagesOptions {
     shellTasks?: ShellTask[] | undefined;
     tasks?: Task[] | undefined;
     subagents?: SubAgentInfo[] | undefined;
-    strategy?: CompactionStrategy | undefined;
     effectiveMessages?: ChatMessage[] | undefined;
     signal?: AbortSignal | undefined;
     tools?: ToolDefinition[] | undefined;
@@ -763,6 +664,7 @@ export interface PrepareEffectiveMessagesOptions {
     compactionBudget?: number | undefined;
     /** When false, automatic compaction is skipped. */
     autoCompact?: boolean | undefined;
+    onStatus?: ((status: string) => void) | undefined;
 }
 
 export interface PrepareEffectiveMessagesResult {
@@ -772,16 +674,15 @@ export interface PrepareEffectiveMessagesResult {
 }
 
 export async function prepareEffectiveMessages(options: PrepareEffectiveMessagesOptions): Promise<PrepareEffectiveMessagesResult> {
-    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, strategy, effectiveMessages: customEffectiveMessages, signal, tools, compactionThreshold, compactionBudget, autoCompact } = options;
+    let { history, flags, usageRatio, provider, model, providerConfig, maxTokens, currentTokens, session, shellTasks, tasks, subagents, effectiveMessages: customEffectiveMessages, signal, tools, compactionThreshold, compactionBudget, autoCompact, onStatus } = options;
     let newCompactionFlag: CompactionFlag | undefined;
     let compactedTokens: number | undefined;
     const activeFlags: SessionFlag[] = flags ? [...flags] : [];
 
     if (autoCompact !== false && !signal?.aborted && !isCompactingSession() && usageRatio >= (compactionThreshold ?? COMPACTION_THRESHOLD)) {
         isCompacting = true;
-        setGlobalStatus('auto-compacting session...');
+        onStatus?.('auto-compacting session...');
         try {
-            const resolvedStrategy = strategy ?? session?.settings?.compactionStrategy ?? sessionStore.getSnapshot()?.settings?.compactionStrategy;
             const result = await compactMessages(history, activeFlags, {
                 model,
                 provider,
@@ -793,11 +694,11 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
                 shellTasks,
                 tasks,
                 subagents,
-                strategy: resolvedStrategy,
                 effectiveMessages: customEffectiveMessages,
                 signal,
                 tools,
                 ...(compactionBudget !== undefined ? { compactionBudget } : {}),
+                ...(onStatus ? { onStatus } : {}),
             });
 
             if (!signal?.aborted && result.success && result.summary) {

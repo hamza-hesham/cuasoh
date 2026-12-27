@@ -15,7 +15,7 @@ import {
 import { getProvider, listProviders, registerProvider } from "../../../providers/registry.js";
 import { OpenAIProvider } from "../../../providers/openai.js";
 import type { ChatMessage, TokenUsage } from "../../../providers/types.js";
-import { sessionStore } from "../../../state/SessionProvider.js";
+import { sessionStore } from "../../../state/sessionStore.js";
 import { coalesceTokenUsage, recordLlmUsage } from "../../../state/usageStore.js";
 import { getSessionDir } from "../../../state/paths.js";
 import {

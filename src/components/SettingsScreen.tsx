@@ -13,7 +13,6 @@ import { fetchModelsForProvider } from '../helpers/modelSelection.js';
 import { reconcileEffort, resolveModel } from '../helpers/models.js';
 import {
     COMPACTION_BUDGET_PRESETS,
-    COMPACTION_STRATEGY_PRESETS,
     COMPACTION_THRESHOLD_PRESETS,
     CONTEXT_WINDOW_PRESETS,
     MAX_CONCURRENT_SUBAGENTS_PRESETS,
@@ -121,14 +120,6 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
             label: 'Auto-compaction',
             description: 'Automatically compact the conversation near the context limit.',
             type: 'toggle',
-        },
-        {
-            id: 'compactionStrategy',
-            settingKey: 'compactionStrategy',
-            label: 'Compaction strategy',
-            description: 'Cache reuses the live prompt; transcript summarizes from scratch.',
-            type: 'cycle',
-            presets: COMPACTION_STRATEGY_PRESETS,
         },
     ],
     models: [
@@ -267,8 +258,6 @@ function formatOptionValue(option: OptionDef, value: unknown): string {
             return typeof value === 'number' ? formatTokenCount(value) : '—';
         case 'maxConcurrentSubagents':
             return typeof value === 'number' ? String(value) : '—';
-        case 'compactionStrategy':
-            return value === 'transcript' ? 'transcript' : 'cache';
         case 'activeProvider':
         case 'activeModel':
         case 'reasoningEffort':

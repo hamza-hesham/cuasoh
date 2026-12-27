@@ -78,4 +78,48 @@ describe('ToolRegistry Limits & Finalize', () => {
         // Length ~95 chars is <= 150 (tool's limit) even though > 50 (global limit)
         expect(result.metadata?.truncated).toBeFalsy();
     });
+
+    it('preserves ANSI/CR/repeated lines when output.sanitize is false while still fixing lone surrogates', async () => {
+        registry.setGlobalPolicy({ maxChars: 500 });
+        registry.register({
+            name: 'verbatim_tool',
+            description: 'Returns verbatim text',
+            parameters: { type: 'object', properties: {} },
+            output: { sanitize: false, spill: false },
+            handler: () => ({
+                content: '\x1b[31mred\x1b[0m\nfoo\rbar\nsame\nsame\nbad\uD800surrogate',
+                status: 'success',
+            }),
+        });
+
+        const result = await registry.dispatch('verbatim_tool', {}, {});
+        expect(result.content).toBe('\x1b[31mred\x1b[0m\nfoo\rbar\nsame\nsame\nbad\uFFFDsurrogate');
+    });
+
+    it('omits empty numeric strings instead of coercing them to 0', async () => {
+        let received: Record<string, any> | undefined;
+        registry.register({
+            name: 'range_tool',
+            description: 'Takes optional numbers',
+            parameters: {
+                type: 'object',
+                properties: {
+                    startLine: { type: 'number' },
+                    endLine: { type: 'number' },
+                },
+            },
+            handler: (args) => {
+                received = args;
+                return { content: 'ok', status: 'success' };
+            },
+        });
+
+        await registry.dispatch('range_tool', { startLine: '', endLine: '  ' }, {});
+        expect(received?.startLine).toBeUndefined();
+        expect(received?.endLine).toBeUndefined();
+
+        await registry.dispatch('range_tool', { startLine: ' 12 ', endLine: '20' }, {});
+        expect(received?.startLine).toBe(12);
+        expect(received?.endLine).toBe(20);
+    });
 });

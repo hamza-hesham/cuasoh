@@ -8,10 +8,10 @@ import type {
     ProviderConnectionConfig,
     ReasoningEffortLevel,
 } from "../providers/types.js";
-import { runAgentLoop, type AgentEvent } from "../helpers/agentLoop.js";
-import { buildModeContext, DEFAULT_AGENT_MODE, type AgentMode } from "../agents/modes.js";
-import { buildEffectiveMessages } from "../helpers/compaction.js";
-import { sessionStore } from "../state/SessionProvider.js";
+import { runAgentLoop, type AgentEvent } from "../core/agentLoop.js";
+import { DEFAULT_AGENT_MODE, type AgentMode } from "../core/modes.js";
+import { createUserTurnMessage, applySessionFlag } from "../core/turn.js";
+import { sessionStore } from "../state/sessionStore.js";
 import {
     type Session,
     ensureSessionFolders,
@@ -817,15 +817,7 @@ export class HeadlessRunner {
 
         session = this.getSession();
         const liveMode = session.agentMode ?? this.options.agentMode ?? DEFAULT_AGENT_MODE;
-        const visibleHistory = buildEffectiveMessages(session.messages, session.flags ?? []);
-        const userMessage: ChatMessage = {
-            role: "user",
-            content: prompt.trim(),
-            metadata: {
-                time: new Date().toISOString(),
-                modeContext: buildModeContext(liveMode, visibleHistory),
-            },
-        };
+        const userMessage = createUserTurnMessage(prompt, liveMode, session.messages, session.flags ?? []);
 
         const startMessageIndex = session.messages.length;
         session = this.updateCurrentSession(prev => ({
@@ -899,7 +891,6 @@ export class HeadlessRunner {
                 flags: session.flags,
                 lastUsageTokens: session.lastPromptTokens,
                 contextLength: resolvedModel.contextLength ?? session.contextLength,
-                compactionStrategy: resolvedSettings.compactionStrategy,
                 compactionThreshold: resolvedSettings.compactionThreshold,
                 compactionBudget: resolvedSettings.compactionBudget,
                 autoCompact: resolvedSettings.autoCompact,
@@ -972,27 +963,7 @@ export class HeadlessRunner {
                         break;
                     }
                     case "flag": {
-                        session = this.updateCurrentSession(prev => {
-                            const existing = prev.flags || [];
-                            const isDuplicate = existing.some(
-                                f =>
-                                    (f.subtype === event.flag.subtype &&
-                                        f.messageIndex === event.flag.messageIndex &&
-                                        f.timestamp === event.flag.timestamp) ||
-                                    (f.subtype === "compaction" &&
-                                        event.flag.subtype === "compaction" &&
-                                        f.messageIndex === event.flag.messageIndex)
-                            );
-                            if (isDuplicate) return prev;
-                            return {
-                                ...prev,
-                                flags: [...existing, event.flag],
-                                ...(event.flag.subtype === "compaction" && event.flag.tokens != null
-                                    ? { lastPromptTokens: event.flag.tokens }
-                                    : {}),
-                                updatedAt: new Date().toISOString(),
-                            };
-                        });
+                        session = this.updateCurrentSession(prev => applySessionFlag(prev, event.flag));
                         break;
                     }
                     case "tool_start": {

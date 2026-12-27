@@ -1,4 +1,4 @@
-import type { AgentMode } from "../agents/modes.js";
+import type { AgentMode } from "../core/modes.js";
 
 export type ImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
@@ -76,7 +76,11 @@ export interface ChatMessage {
             classifierCategory?: string | undefined;
             filesModified?: string[] | undefined;
             filesRead?: string[] | undefined;
+            bytesWritten?: number | undefined;
             bytesRead?: number | undefined;
+            editsApplied?: number | undefined;
+            linesAdded?: number | undefined;
+            linesRemoved?: number | undefined;
             isImage?: boolean | undefined;
             imageMediaType?: ImageMediaType | undefined;
             imageWidth?: number | undefined;
@@ -182,6 +186,7 @@ export interface ModelInfo {
     provider?: string | undefined;
     providerDisplayName?: string | undefined;
     contextLength?: number | undefined;
+    contextLengthSource?: 'provider' | 'catalog' | undefined;
     supportedReasoningEfforts?: string[] | undefined;
     defaultReasoningEffort?: string | undefined;
     thinkingSupported?: boolean | undefined;

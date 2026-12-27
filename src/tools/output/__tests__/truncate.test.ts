@@ -139,5 +139,20 @@ describe('truncate', () => {
             expect(res.text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
             expect(res.text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
         });
+
+        it('preserves long line content after a short header instead of snapping back to header-only', () => {
+            const policy: OutputPolicy = {
+                maxChars: 500,
+                strategy: 'head',
+                hint: 'Use startLine/endLine.',
+            };
+            const header = 'file: /app/min.js | lines: 1-1 of 1\n';
+            const body = '1: ' + 'x'.repeat(10_000);
+            const res = truncate(header + body, policy);
+            expect(res.truncated).toBe(true);
+            expect(res.text.startsWith(header + '1: xxxxxx')).toBe(true);
+            expect(res.text.length).toBeGreaterThan(400);
+            expect(res.text.length).toBeLessThanOrEqual(520);
+        });
     });
 });

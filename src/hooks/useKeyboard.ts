@@ -4,7 +4,7 @@ import type { ScrollViewRef } from 'ink-scroll-view';
 import { sessionStore } from '../state/SessionProvider.js';
 import { getResolvedSettings } from '../helpers/settings.js';
 import { useUI } from '../state/UIProvider.js';
-import { otherMode } from '../agents/modes.js';
+import { otherMode } from '../core/modes.js';
 
 export const keyboardState = { lastCtrlOTime: 0, lastCtrlTTime: 0, lastCtrlATime: 0, lastCtrlSTime: 0 };
 

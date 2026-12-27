@@ -1,7 +1,7 @@
 import * as fsSync from "fs";
 import os from "os";
 import path from "path";
-import { sessionStore } from "../../state/SessionProvider.js";
+import { sessionStore } from "../../state/sessionStore.js";
 import { getBaseDir, getSessionDir, getUserSkillsDir } from "../../state/paths.js";
 import { getResolvedSettings } from "../../helpers/settings.js";
 import type { GuardVerdict, ToolContext } from "../types.js";
@@ -89,6 +89,17 @@ export function resolvePhysicalPath(rawPath: string, baseDir?: string): string {
         pending.unshift(...linkTarget.split(separators));
     }
     return resolved;
+}
+
+/**
+ * Resolves the path a file tool will actually open, then follows symlinks.
+ *
+ * File tools open `resolveSessionPath(rawPath)` (trimmed, `~`-expanded, lexically
+ * normalized). Guards must check that same location, or the guard and the tool can
+ * disagree (e.g. leading whitespace, or `link/..` where `link` is a symlink).
+ */
+export function resolveToolTargetPath(rawPath: string): string {
+    return resolvePhysicalPath(resolveSessionPath(rawPath));
 }
 
 /**
@@ -336,7 +347,7 @@ export function pathSafetyGuard(
         return { action: "deny", reason: "A file or directory path is required" };
     }
 
-    const normalizedPath = resolvePhysicalPath(rawPath);
+    const normalizedPath = resolveToolTargetPath(rawPath);
     const session = sessionStore.getSnapshot();
     const isSkip = getResolvedSettings(session?.settings).skipPermissions;
 
@@ -390,7 +401,7 @@ export function pathReadGuard(
         return { action: "deny", reason: "A file or directory path is required" };
     }
 
-    const normalizedPath = resolvePhysicalPath(rawPath);
+    const normalizedPath = resolveToolTargetPath(rawPath);
     const session = sessionStore.getSnapshot();
     const isSkip = getResolvedSettings(session?.settings).skipPermissions;
 

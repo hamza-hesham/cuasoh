@@ -35,11 +35,8 @@ function Root() {
         // 0. Move any pre-restructure data into core/ and sessions/ (idempotent).
         migrateLayout().catch(() => {});
 
-        // 1. Instant local disk cache load
-        initializeModelCache().then(() => {
-            // 2. Fire-and-forget background sync (never blocks rendering)
-            syncModelsInBackground();
-        });
+        // Start git/ecosystem capture in parallel with config loading.
+        const envPromise = captureStartupEnv();
 
         loadConfig().then(async (c) => {
             if (c?.providers) {
@@ -67,8 +64,8 @@ function Root() {
                     await saveConfig(c);
                 }
             }
-            // Capture startup env asynchronously before rendering the app.
-            await captureStartupEnv();
+            // Await the already-started startup env probe before rendering the welcome card.
+            await envPromise;
             if (c?.settings?.toolOutputLimit) {
                 const validated = validateToolOutputLimit(c.settings.toolOutputLimit);
                 if (validated) {
@@ -79,6 +76,15 @@ function Root() {
             setLoading(false);
         });
     }, []);
+
+    // Defer parsing the 5MB models-dev.json cache until after the first UI paint.
+    React.useEffect(() => {
+        if (loading) return;
+        const timer = setTimeout(() => {
+            initializeModelCache().then(() => syncModelsInBackground()).catch(() => {});
+        }, 50);
+        return () => clearTimeout(timer);
+    }, [loading]);
 
 
     const handleSetupComplete = async (newConfig: Awaited<ReturnType<typeof loadConfig>>) => {
@@ -207,6 +213,7 @@ function hasHeadlessFlag(args: string[]): boolean {
 }
 
 if (hasHeadlessFlag(cliArgs)) {
+    (globalThis as Record<string, unknown>).__LITE_CODE_VIA_INDEX__ = true;
     import('./headless/cli.js')
         .then(({ runHeadlessCli }) => runHeadlessCli(cliArgs))
         .then((code) => {

@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
+import { randomUUID } from 'crypto';
 import { platform } from 'os';
 import path from 'path';
 import { existsSync, statSync } from 'fs';
@@ -251,7 +252,6 @@ export class HeadTailBuffer {
 export class ShellTaskManager {
     private tasks: Map<string, InternalTask> = new Map();
     private activeExecutions: Set<ActiveExecution> = new Set();
-    private nextId = 1;
     private shellConfig: ShellConfig | null = null;
     private listeners: Set<() => void> = new Set();
     private maxConcurrentTasks: number;
@@ -276,7 +276,11 @@ export class ShellTaskManager {
     }
 
     private generateId(): string {
-        return `task-${this.nextId++}`;
+        let id: string;
+        do {
+            id = `task-${randomUUID().slice(0, 8)}`;
+        } while (this.tasks.has(id));
+        return id;
     }
 
     /**

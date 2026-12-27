@@ -1,15 +1,19 @@
+import { randomUUID } from "crypto";
 import type { SubAgentInfo, SubAgentStatus, SubAgentUsage } from "./types.js";
 import { taskManager } from "../shell/ShellTaskManager.js";
 
-class SubAgentManager {
+export class SubAgentManager {
     private agents = new Map<string, SubAgentInfo>();
     private abortControllers = new Map<string, AbortController>();
     private waiters = new Map<string, Array<(info: SubAgentInfo) => void>>();
     private listeners = new Set<() => void>();
-    private counter = 0;
 
     generateId(): string {
-        return `sa-${++this.counter}`;
+        let id: string;
+        do {
+            id = `sa-${randomUUID().slice(0, 8)}`;
+        } while (this.agents.has(id));
+        return id;
     }
 
     register(info: SubAgentInfo): void {

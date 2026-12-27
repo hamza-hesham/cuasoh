@@ -26,7 +26,7 @@ async function runAfterAction(after: AfterActionArgs, ctx?: ToolContext): Promis
 
 export const waitTool: ToolSpec = defineTool({
     name: "wait",
-    description: "Pauses for the specified number of seconds, pausing the agent loop. Optionally runs a read-only check after the wait finishes (e.g. checking a background shell task's status). Use this instead of polling in a tight loop.",
+    description: "Pauses for the specified number of seconds, pausing the agent loop. Optionally runs a read-only check after the wait finishes (e.g. checking a background shell task's status — wakes early if the watched task exits). Use this instead of polling in a tight loop.",
     parameters: {
         type: "object",
         properties: {

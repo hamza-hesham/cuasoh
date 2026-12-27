@@ -4,7 +4,7 @@ import getToolPreview from "./utils/getToolPreview.js";
 import { randomUUID } from "crypto";
 import type { Task, TaskStatus } from "../helpers/types.js";
 import { TASK_STATUSES } from "../helpers/types.js";
-import { sessionStore } from "../state/SessionProvider.js";
+import { sessionStore } from "../state/sessionStore.js";
 
 /**
  * Fields a model is allowed to change on an existing task.

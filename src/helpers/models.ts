@@ -158,6 +158,26 @@ let DYNAMIC_MODELS_CATALOG: Record<string, ModelReasoningSpec> = {};
 let NORMALIZED_DYNAMIC_CATALOG: Map<string, ModelReasoningSpec> = new Map();
 let DYNAMIC_MODEL_COSTS: Record<string, ModelCostSpec> = {};
 let NORMALIZED_DYNAMIC_COSTS: Map<string, ModelCostSpec> = new Map();
+let dynamicCatalogVersion = 0;
+const catalogListeners = new Set<() => void>();
+
+function notifyModelCatalogListeners(): void {
+    dynamicCatalogVersion += 1;
+    for (const listener of catalogListeners) {
+        listener();
+    }
+}
+
+export function getModelCatalogVersion(): number {
+    return dynamicCatalogVersion;
+}
+
+export function subscribeModelCatalog(listener: () => void): () => void {
+    catalogListeners.add(listener);
+    return () => {
+        catalogListeners.delete(listener);
+    };
+}
 
 function parseCostTier(raw: any): ModelCostTier | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
@@ -280,6 +300,7 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
     NORMALIZED_DYNAMIC_CATALOG = nextNormalized;
     DYNAMIC_MODEL_COSTS = nextCosts;
     NORMALIZED_DYNAMIC_COSTS = nextNormalizedCosts;
+    notifyModelCatalogListeners();
 }
 
 /**
@@ -336,6 +357,7 @@ export function clearDynamicModelCatalog(): void {
     NORMALIZED_DYNAMIC_CATALOG.clear();
     DYNAMIC_MODEL_COSTS = {};
     NORMALIZED_DYNAMIC_COSTS.clear();
+    notifyModelCatalogListeners();
 }
 
 /**
