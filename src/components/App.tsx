@@ -1,4 +1,4 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useApp, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import React, { useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AppConfig } from '../config.js';
@@ -38,12 +38,15 @@ import { addShellApprovalRules } from '../tools/guards/shell-classifier.js';
 import { TasksView } from './TasksView.js';
 import { SubAgentsView } from './SubAgentsView.js';
 import { ShellTasksView } from './ShellTasksView.js';
+import { taskManager } from '../tools/shell/ShellTaskManager.js';
 
 interface AppProps {
     initialConfig: AppConfig;
+    onExit?: (() => void) | undefined;
 }
 
-export function App({ initialConfig }: AppProps) {
+export function App({ initialConfig, onExit }: AppProps) {
+    const { exit: exitInk } = useApp();
     const { columns: terminalWidth, rows: terminalHeight } = useTerminalSize();
     const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
@@ -340,8 +343,16 @@ export function App({ initialConfig }: AppProps) {
             });
             if (result.type === 'exit') {
                 abortRef.current = true;
-                await flushUsage();
+                abort();
+                if (onExit) {
+                    onExit();
+                    return;
+                }
+                taskManager.cleanup();
+                await flushUsage().catch(() => {});
+                exitInk();
                 process.exit(0);
+                return;
             }
             const commandLabel = trimmed.split(/\s+/)[0];
             handleCommandResult(result.message, 'command', {
@@ -352,7 +363,7 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts, abort, onExit, exitInk]);
 
     const onCommandSelect = useCallback((selected: string) => {
         if (!showCommandRef.current) return;

@@ -111,6 +111,10 @@ export async function handleCommand(
 ): Promise<CommandResult> {
     const trimmed = command.trim();
 
+    if (trimmed === "/exit" || trimmed === "/quit") {
+        return { type: "exit", message: "" };
+    }
+
     if (trimmed === "/auto") {
         const current = sessionStore.getSnapshot();
         const nextAuto = !getResolvedSettings(current?.settings).autoAcceptEdits;
