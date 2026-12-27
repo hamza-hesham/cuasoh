@@ -264,14 +264,12 @@ export class ShellTaskManager {
 
     private registerExitHandlers(): void {
         process.on('exit', this.exitHandler);
-        process.on('SIGINT', this.exitHandler);
-        process.on('SIGTERM', this.exitHandler);
+        process.on('beforeExit', this.exitHandler);
     }
 
     public dispose(): void {
         process.off('exit', this.exitHandler);
-        process.off('SIGINT', this.exitHandler);
-        process.off('SIGTERM', this.exitHandler);
+        process.off('beforeExit', this.exitHandler);
         this.cleanup();
     }
 
