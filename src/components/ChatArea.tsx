@@ -38,8 +38,9 @@ export const ChatArea = React.memo(function ChatArea({
     const { session } = useSession();
     const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
 
-    // Build display items: inject compaction markers and hide compacted messages
-    const displayItems = useMemo(() => {
+    // Build display items: inject compaction markers, hide compacted/legacy-welcome messages,
+    // and show WelcomeMessage only as an empty state before the first conversation turn.
+    const { displayItems, showWelcome } = useMemo(() => {
         const flags = session.flags || [];
         const compactionFlags = flags.filter((f): f is CompactionFlag => f.subtype === "compaction");
 
@@ -61,7 +62,7 @@ export const ChatArea = React.memo(function ChatArea({
             // Count non-system messages that were compacted
             const compactedCount = allMessages
                 .slice(0, latestCompaction.messageIndex)
-                .filter(m => m.role !== 'system').length;
+                .filter(m => m.role !== 'system' && !m.metadata?.isAsciiArt).length;
 
             items.push({
                 kind: 'compaction',
@@ -70,14 +71,20 @@ export const ChatArea = React.memo(function ChatArea({
             });
         }
 
+        let hasConversation = Boolean(latestCompaction);
+
         // Add visible messages (from compaction point onward), skipping non-displayable messages
         for (let i = startIndex; i < allMessages.length; i++) {
             const msg = allMessages[i]!;
             if (msg.role === 'system' || msg.role === 'tool') continue;
+            if (msg.role === 'command' && (msg.content === ASCII_ART || msg.metadata?.isAsciiArt)) continue;
+            if (msg.role === 'user' || msg.role === 'assistant') {
+                hasConversation = true;
+            }
             items.push({ kind: 'message', msg, originalIndex: i });
         }
 
-        return items;
+        return { displayItems: items, showWelcome: !hasConversation };
     }, [allMessages, session.flags]);
 
     // O(1) lookup map of tool messages indexed by tool_call_id
@@ -97,6 +104,16 @@ export const ChatArea = React.memo(function ChatArea({
         <Box flexGrow={1} flexShrink={1} flexDirection="column" overflow="hidden">
             <Box flexDirection="column" height="100%" paddingX={1} paddingY={0} overflowY="hidden">
                 <ScrollView ref={scrollRef}>
+                    {showWelcome && (
+                        <WelcomeMessage
+                            key="welcome-empty-state"
+                            model={model}
+                            provider={provider}
+                            rootPath={session.rootPath}
+                            terminalWidth={terminalWidth}
+                            terminalHeight={terminalHeight}
+                        />
+                    )}
                     {displayItems.map((item, i) => {
                         if (item.kind === 'compaction') {
                             return (
@@ -211,18 +228,6 @@ export const ChatArea = React.memo(function ChatArea({
                             );
                         }
                         if (msg.role === 'command') {
-                            if (msg.content === ASCII_ART || msg.metadata?.isAsciiArt) {
-                                return (
-                                    <WelcomeMessage
-                                        key={key}
-                                        content={msg.content || ASCII_ART}
-                                        model={model}
-                                        provider={provider}
-                                        terminalWidth={terminalWidth}
-                                        terminalHeight={terminalHeight}
-                                    />
-                                );
-                            }
                             return <CommandMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
                         }
                         return null;

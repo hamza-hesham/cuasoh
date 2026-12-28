@@ -6,7 +6,6 @@ import os from "os";
 import { DiffViewer } from "./ui/DiffViewer.js";
 import { getDiffCounts, getEditDiffs } from "../tools/utils/getToolPreview.js";
 import { getHighlightedCode } from "./Markdown/highlight.js";
-import { sessionStore } from "../state/SessionProvider.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
 import { BRAND, themeStore } from "../constants/theme.js";
 import { ASCII_ART, CROISSANT_PALETTE, CROISSANT_PIXELS, CROISSANT_SHIMMER_MAP } from "../constants/asciiArt.js";
@@ -194,16 +193,8 @@ export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({
     );
 });
 
-let initialModel: string | undefined;
-let initialProvider: string | undefined;
-let initialIsFreshSession: boolean | undefined;
-const cachedWelcomeElements = new Map<string, React.ReactElement>();
-
 export function resetWelcomeMessageCache() {
-    initialModel = undefined;
-    initialProvider = undefined;
-    initialIsFreshSession = undefined;
-    cachedWelcomeElements.clear();
+    // Retained as a no-op for backwards compatibility; WelcomeMessage is stateless.
 }
 
 function getEffectiveWidth(width?: number): number {
@@ -214,219 +205,107 @@ function getEffectiveHeight(height?: number): number {
     return height ?? (typeof process !== 'undefined' ? process.stdout?.rows : undefined) ?? 24;
 }
 
-export const ASCII_ART_MIN_WIDTH = 100;
-export const ASCII_ART_MIN_HEIGHT = 22;
+export const ASCII_ART_MIN_WIDTH = 80;
+export const ASCII_ART_MIN_HEIGHT = 16;
+
+const WELCOME_SHORTCUTS = [
+    { key: '/', label: 'Commands' },
+    { key: 'Tab', label: 'Mode' },
+    { key: 'Shift+Tab', label: 'Effort' },
+    { key: 'Ctrl+O', label: 'Details' },
+] as const;
 
 export const WelcomeMessage = React.memo(
     function WelcomeMessage({
         content = ASCII_ART,
         model,
         provider,
+        rootPath,
         terminalWidth: propWidth,
         terminalHeight: propHeight,
     }: {
         content?: string | undefined;
         model?: string | undefined;
         provider?: string | undefined;
+        rootPath?: string | undefined;
         terminalWidth?: number | undefined;
         terminalHeight?: number | undefined;
     }) {
-        if (initialModel === undefined && model) {
-            initialModel = model;
-        }
-        if (initialProvider === undefined && provider) {
-            initialProvider = provider;
-        }
-        const displayModel = initialModel ?? model;
-        const displayProvider = initialProvider ?? provider;
-
-        const themeKey = useThemeCacheKey();
+        useThemeCacheKey();
         const terminalWidth = getEffectiveWidth(propWidth);
         const terminalHeight = getEffectiveHeight(propHeight);
-        const cacheKey = `${terminalWidth}x${terminalHeight}:${themeKey}:${content}`;
-
-        if (cachedWelcomeElements.has(cacheKey)) {
-            return cachedWelcomeElements.get(cacheKey)!;
-        }
-
         const showAsciiArt = terminalWidth >= ASCII_ART_MIN_WIDTH && terminalHeight >= ASCII_ART_MIN_HEIGHT;
-        const isCompact = terminalWidth < 70;
 
         const env = getStartupEnv();
-        const gitBranch = env?.gitBranch ?? null;
-        const unstagedCount = env?.unstagedCount ?? 0;
-        const ecosystem = env?.ecosystem ?? null;
+        const effectiveRoot = rootPath || process.cwd();
+        const isStartupRoot = !rootPath || path.resolve(rootPath) === path.resolve(process.cwd());
+        const gitBranch = isStartupRoot ? (env?.gitBranch ?? null) : null;
+        const unstagedCount = isStartupRoot ? (env?.unstagedCount ?? 0) : 0;
 
-        const rootDir = process.cwd();
         const branchLabel = gitBranch ? ` (${gitBranch}${unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})` : '';
-        const cardInnerWidth = terminalWidth - (showAsciiArt ? 42 : 8);
-        const maxPathLen = !isCompact
-            ? Math.min(36, Math.max(16, cardInnerWidth - 12 - branchLabel.length))
-            : Math.max(16, terminalWidth - 20);
-        const displayPath = truncateMiddle(formatPath(rootDir), maxPathLen);
-
-        if (initialIsFreshSession === undefined) {
-            initialIsFreshSession = !(sessionStore.getSnapshot()?.messages || []).some((m) => m.role === "user");
-        }
-        const isFreshSession = initialIsFreshSession;
-
-        const suggestedPrompts = env?.suggestedPrompts ?? [
-            'Explain the architecture of this project',
-            'Find and fix failing unit tests',
-            'Review unstaged git diff',
-        ];
-
-        const quickKeysRow = (
-            <Box flexDirection="row" gap={1} flexWrap="wrap">
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Tab</Text><Text color="gray"> Mode</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Shift+Tab</Text><Text color="gray"> Effort</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+Y</Text><Text color="gray"> Auto-Accept</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+T</Text><Text color="gray"> Tasks</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+A</Text><Text color="gray"> Agents</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+S</Text><Text color="gray"> Shell</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+O</Text><Text color="gray"> Logs</Text></Box>
-                <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color={BRAND.gold} bold>/</Text><Text color="gray"> Commands</Text></Box>
-            </Box>
-        );
-
-        if (isCompact) {
-            const compactElement = (
-                <Box flexDirection="column" gap={1} marginBottom={1}>
-                    <Box flexDirection="column">
-                        <Box flexDirection="row" gap={1} alignItems="center">
-                            <Text bold color={BRAND.gold}>{APP_NAME}</Text>
-                            <Text color="gray">v{APP_VERSION}</Text>
-                        </Box>
-                        <Text>
-                            {displayPath}
-                            {gitBranch ? (
-                                <Text color={BRAND.berry}> ({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})</Text>
-                            ) : null}
-                        </Text>
-                        {ecosystem && (
-                            <Text color="gray">
-                                Ecosystem: <Text color={BRAND.butter}>{ecosystem}</Text>
-                            </Text>
-                        )}
-                        {displayModel && (
-                            <Text color="gray">
-                                <Text color={BRAND.gold}>{displayModel}</Text>
-                                {displayProvider ? ` · ${displayProvider}` : ''}
-                            </Text>
-                        )}
-                    </Box>
-                    <Box
-                        flexDirection="column"
-                        borderStyle="round"
-                        borderColor={BRAND.amber}
-                        paddingX={1}
-                        paddingY={0}
-                    >
-                        <Text color="gray" dimColor>QUICK KEYS</Text>
-                        {quickKeysRow}
-                        {isFreshSession && (
-                            <>
-                                <Box height={1} />
-                                <Text color="gray" dimColor>SUGGESTED PROMPTS</Text>
-                                {suggestedPrompts.slice(0, 2).map((prompt, idx) => (
-                                    <Box key={idx} flexDirection="row">
-                                        <Text color={BRAND.gold} bold>› </Text>
-                                        <Text color="gray">"{prompt}"</Text>
-                                    </Box>
-                                ))}
-                            </>
-                        )}
-                    </Box>
-                </Box>
-            );
-            cachedWelcomeElements.set(cacheKey, compactElement);
-            return compactElement;
-        }
+        const artWidth = CROISSANT_PIXELS[0]?.length ?? 20;
+        const cardInnerWidth = Math.max(24, terminalWidth - (showAsciiArt ? artWidth + 6 : 4));
+        const maxPathLen = Math.max(16, cardInnerWidth - branchLabel.length);
+        const displayPath = truncateMiddle(formatPath(effectiveRoot), maxPathLen);
 
         const card = (
             <Box
                 flexDirection="column"
                 flexShrink={1}
-                borderStyle="round"
-                borderColor={BRAND.amber}
                 paddingX={1}
                 paddingY={0}
             >
-                <Box flexDirection="row" gap={1} alignItems="center">
+                <Box flexDirection="row" columnGap={1} alignItems="center">
                     <Text bold color={BRAND.gold}>{APP_NAME}</Text>
                     <Text color="gray">v{APP_VERSION}</Text>
                 </Box>
                 <Box height={1} />
-                <Box flexDirection="row">
-                    <Box width={12}><Text color="gray">Workspace:</Text></Box>
-                    <Text>{displayPath}</Text>
+                {model && (
+                    <Text wrap="truncate-end">
+                        <Text color={BRAND.cream}>{model}</Text>
+                        {provider && <Text color="gray"> · {provider}</Text>}
+                    </Text>
+                )}
+                <Text wrap="truncate-end">
+                    <Text color="gray">{displayPath}</Text>
                     {gitBranch && (
                         <Text color={BRAND.berry}>
-                            {' '}({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})
+                            {branchLabel}
                         </Text>
                     )}
+                </Text>
+                <Box height={1} />
+                <Box flexDirection="row" columnGap={2} rowGap={0} flexWrap="wrap">
+                    {WELCOME_SHORTCUTS.map(({ key, label }) => (
+                        <Box key={key} flexDirection="row" flexShrink={0}>
+                            <Text color={BRAND.gold} bold>{key}</Text>
+                            <Text color="gray"> {label}</Text>
+                        </Box>
+                    ))}
                 </Box>
-                {ecosystem && (
-                    <Box flexDirection="row">
-                        <Box width={12}><Text color="gray">Ecosystem:</Text></Box>
-                        <Text color={BRAND.butter}>{ecosystem}</Text>
-                    </Box>
-                )}
-                {displayModel && (
-                    <Box flexDirection="row">
-                        <Box width={12}><Text color="gray">Model:</Text></Box>
-                        <Text color={BRAND.gold}>{displayModel}</Text>
-                        {displayProvider && <Text color="gray"> · {displayProvider}</Text>}
-                    </Box>
-                )}
-                <Box height={1} />
-                <Text color="gray" dimColor>QUICK KEYS</Text>
-                {quickKeysRow}
-                {isFreshSession && (
-                    <>
-                        <Box height={1} />
-                        <Text color="gray" dimColor>SUGGESTED PROMPTS</Text>
-                        {suggestedPrompts.map((prompt, idx) => (
-                            <Box key={idx} flexDirection="row">
-                                <Text color={BRAND.gold} bold>› </Text>
-                                <Text color="gray">"{prompt}"</Text>
-                            </Box>
-                        ))}
-                    </>
-                )}
-                <Box height={1} />
-                <Text color="gray" italic>Type a prompt to start baking, or / for commands</Text>
             </Box>
         );
 
         if (!showAsciiArt) {
-            const cardOnlyElement = (
-                <Box flexDirection="column" marginBottom={1}>
+            return (
+                <Box flexDirection="column" alignItems="flex-start" marginBottom={1}>
                     {card}
                 </Box>
             );
-            cachedWelcomeElements.set(cacheKey, cardOnlyElement);
-            return cardOnlyElement;
         }
 
-        const wideElement = (
-            <Box flexDirection="row" gap={2} marginBottom={1} alignItems="center">
+        return (
+            <Box flexDirection="row" columnGap={2} marginBottom={1}>
                 <ShadedAsciiArt content={content} />
                 {card}
             </Box>
         );
-        cachedWelcomeElements.set(cacheKey, wideElement);
-        return wideElement;
     },
     (prevProps, nextProps) =>
         prevProps.content === nextProps.content &&
+        prevProps.model === nextProps.model &&
+        prevProps.provider === nextProps.provider &&
+        prevProps.rootPath === nextProps.rootPath &&
         getEffectiveWidth(prevProps.terminalWidth) === getEffectiveWidth(nextProps.terminalWidth) &&
         getEffectiveHeight(prevProps.terminalHeight) === getEffectiveHeight(nextProps.terminalHeight)
 );

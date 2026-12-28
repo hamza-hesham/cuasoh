@@ -170,9 +170,9 @@ export const CROISSANT_SHIMMER_MAP: Readonly<Record<string, string>> = new Proxy
     },
 );
 
-export const ACTIVE_ASCII_ART_VARIANT = "warmDiagonalSteam" as const;
+export const ACTIVE_ASCII_ART_VARIANT = "warmDiagonalCompact" as const;
 
-/** Active 32x24 pixel-art croissant grid (Variant 2: Warm Diagonal + Steam, rendered at 32x12 using Unicode half-blocks). */
+/** Active 20x12 pixel-art croissant grid (scaled from warmDiagonalSteam, rendered at 20x6 using Unicode half-blocks). */
 export const CROISSANT_PIXELS: readonly string[] = ASCII_ART_VARIANTS[ACTIVE_ASCII_ART_VARIANT].pixels;
 
 export function buildHalfBlockArt(pixels: readonly string[]): string {

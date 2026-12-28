@@ -9,18 +9,19 @@ import {
 } from "../asciiArt.js";
 
 describe("Cuasoh Code ASCII art variants", () => {
-    it("uses Variant 2 (warmDiagonalSteam) as the sole active banner art", () => {
-        expect(ACTIVE_ASCII_ART_VARIANT).toBe("warmDiagonalSteam");
-        expect(CROISSANT_PIXELS).toBe(ASCII_ART_VARIANTS.warmDiagonalSteam.pixels);
-        expect(ASCII_ART).toBe(buildHalfBlockArt(ASCII_ART_VARIANTS.warmDiagonalSteam.pixels));
-        expect(ASCII_ART.split("\n")).toHaveLength(12);
+    it("uses warmDiagonalCompact as the active 6-row banner art", () => {
+        expect(ACTIVE_ASCII_ART_VARIANT).toBe("warmDiagonalCompact");
+        expect(CROISSANT_PIXELS).toBe(ASCII_ART_VARIANTS.warmDiagonalCompact.pixels);
+        expect(ASCII_ART).toBe(buildHalfBlockArt(ASCII_ART_VARIANTS.warmDiagonalCompact.pixels));
+        expect(ASCII_ART.split("\n")).toHaveLength(6);
     });
 
-    it("saves all 7 variants with consistent dimensions and valid palette keys", () => {
+    it("saves all 8 variants with consistent dimensions and valid palette keys", () => {
         expect(Object.keys(ASCII_ART_VARIANTS)).toEqual([
             "original",
             "classicArch",
             "warmDiagonalSteam",
+            "warmDiagonalCompact",
             "brailleStipple",
             "retroShadedBlocks",
             "classicBakeryAscii",
