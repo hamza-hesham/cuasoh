@@ -1,4 +1,4 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useApp, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import React, { useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AppConfig } from '../config.js';
@@ -12,7 +12,7 @@ import { CommandPanel, shouldShowCommandPanel } from './CommandPanel.js';
 import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { EffortSelector } from './EffortSelector.js';
-import { resolveModel, getNextEffort, reconcileEffort } from '../helpers/models.js';
+import { resolveModel, getNextEffort, reconcileEffort, getModelCatalogVersion, subscribeModelCatalog } from '../helpers/models.js';
 import { fetchModelsForProvider } from '../helpers/modelSelection.js';
 import { ProviderSelector } from './ProviderSelector.js';
 import { ProviderManager } from './ProviderManager.js';
@@ -40,13 +40,16 @@ import { addShellApprovalRules } from '../tools/guards/shell-classifier.js';
 import { TasksView } from './TasksView.js';
 import { SubAgentsView } from './SubAgentsView.js';
 import { ShellTasksView } from './ShellTasksView.js';
+import { taskManager } from '../tools/shell/ShellTaskManager.js';
 
 interface AppProps {
     initialConfig: AppConfig;
+    onExit?: (() => void) | undefined;
 }
 
-export function App({ initialConfig }: AppProps) {
+export function App({ initialConfig, onExit }: AppProps) {
     useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot, themeStore.getSnapshot);
+    const { exit: exitInk } = useApp();
     const { columns: terminalWidth, rows: terminalHeight } = useTerminalSize();
     const resolvedSettings = useResolvedSettings();
     useEffect(() => {
@@ -110,7 +113,59 @@ export function App({ initialConfig }: AppProps) {
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
     const [isAskUserExpanded, setIsAskUserExpanded] = useState(false);
 
-    const resolvedModel = useMemo(() => resolveModel(model), [model]);
+    const catalogVersion = useSyncExternalStore(subscribeModelCatalog, getModelCatalogVersion, getModelCatalogVersion);
+    const resolvedModel = useMemo(() => resolveModel(model), [model, catalogVersion]);
+    const activeTargetRef = useRef({ provider, connConfig, model, providerContextKey: '' });
+    activeTargetRef.current.provider = provider;
+    activeTargetRef.current.connConfig = connConfig;
+    activeTargetRef.current.model = model;
+
+    // Reconcile contextLength and reasoningEffort once the deferred models-dev.json cache hydrates.
+    useEffect(() => {
+        if (catalogVersion === 0) return;
+        const current = sessionStore.getSnapshot();
+        if (!current) return;
+        const hasOverride = getResolvedSettings(current.settings).contextWindow !== undefined;
+        const hasProviderCtx = activeTargetRef.current.providerContextKey === `${current.id}:${provider.name}:${model}`;
+        const nextCtx = !hasOverride && !hasProviderCtx && resolvedModel.contextLength && resolvedModel.contextLength !== current.contextLength
+            ? resolvedModel.contextLength
+            : undefined;
+        const storedEffort = current.settings.reasoningEffort;
+        const nextEffort = storedEffort === undefined
+            ? resolvedModel.defaultEffort
+            : reconcileEffort(resolvedModel.supportedEfforts, storedEffort);
+        if (nextCtx === undefined && nextEffort === storedEffort) return;
+        updateSession(prev => !prev || prev.id !== current.id ? prev! : {
+            ...prev,
+            ...(nextCtx !== undefined ? { contextLength: nextCtx } : {}),
+            ...(nextEffort !== storedEffort ? { settings: { ...prev.settings, reasoningEffort: nextEffort } } : {}),
+        });
+    }, [catalogVersion, provider.name, model, resolvedModel, updateSession]);
+
+    // Refine contextLength from the provider in the background without blocking first paint.
+    useEffect(() => {
+        const { provider: activeProvider, model: activeModel, connConfig: activeConn } = activeTargetRef.current;
+        if (!activeProvider.getModelInfo || !activeModel) return;
+        let cancelled = false;
+        void activeProvider.getModelInfo(activeModel, activeConn).then((info) => {
+            if (cancelled || info.contextLength === undefined) return;
+            const current = sessionStore.getSnapshot();
+            if (
+                !current ||
+                current.id !== session.id ||
+                activeTargetRef.current.model !== activeModel ||
+                activeTargetRef.current.provider.name !== activeProvider.name
+            ) return;
+            if (getResolvedSettings(current.settings).contextWindow !== undefined) return;
+            if (info.contextLengthSource !== 'catalog') {
+                activeTargetRef.current.providerContextKey = `${session.id}:${activeProvider.name}:${activeModel}`;
+            }
+            if (current.contextLength !== info.contextLength) {
+                updateSession(prev => prev && prev.id === session.id ? { ...prev, contextLength: info.contextLength! } : prev!);
+            }
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [session.id, updateSession]);
 
     // Called from every path that changes the active model so a stale effort
     // never survives into a request. buildChatParams would coerce it silently.
@@ -295,8 +350,16 @@ export function App({ initialConfig }: AppProps) {
             });
             if (result.type === 'exit') {
                 abortRef.current = true;
-                await flushUsage();
+                abort();
+                if (onExit) {
+                    onExit();
+                    return;
+                }
+                taskManager.cleanup();
+                await flushUsage().catch(() => {});
+                exitInk();
                 process.exit(0);
+                return;
             }
             const commandLabel = trimmed.split(/\s+/)[0];
             handleCommandResult(result.message, 'command', {
@@ -307,7 +370,7 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts, abort, onExit, exitInk]);
 
     const onCommandSelect = useCallback((selected: string) => {
         if (!showCommandRef.current) return;
@@ -578,14 +641,26 @@ export function App({ initialConfig }: AppProps) {
                                 revalidateEffortForModel(newConfig.model);
 
                                 if (nextProvider.getModelInfo && newConfig.model) {
-                                    void nextProvider.getModelInfo(newConfig.model, nextConnConfig)
+                                    const targetSessionId = session.id;
+                                    const targetProviderName = nextProvider.name;
+                                    const targetModel = newConfig.model;
+                                    void nextProvider.getModelInfo(targetModel, nextConnConfig)
                                         .then((info) => {
                                             const current = sessionStore.getSnapshot();
                                             if (
+                                                !current ||
+                                                current.id !== targetSessionId ||
+                                                activeTargetRef.current.model !== targetModel ||
+                                                activeTargetRef.current.provider.name !== targetProviderName
+                                            ) return;
+                                            if (
                                                 info.contextLength !== undefined &&
-                                                getResolvedSettings(current?.settings).contextWindow === undefined
+                                                getResolvedSettings(current.settings).contextWindow === undefined
                                             ) {
-                                                updateSession(prev => prev ? { ...prev, contextLength: info.contextLength! } : prev!);
+                                                if (info.contextLengthSource !== 'catalog') {
+                                                    activeTargetRef.current.providerContextKey = `${targetSessionId}:${targetProviderName}:${targetModel}`;
+                                                }
+                                                updateSession(prev => prev && prev.id === targetSessionId ? { ...prev, contextLength: info.contextLength! } : prev!);
                                             }
                                         })
                                         .catch(() => {});
@@ -641,6 +716,9 @@ export function App({ initialConfig }: AppProps) {
                             }
 
                             const prevEffort = activeEffort;
+                            const targetSessionId = session.id;
+                            const targetProviderName = provider.name;
+                            const targetModel = selected.name;
                             setModel(selected.name);
                             revalidateEffortForModel(selected.name);
                             setShowModelSelector(false);
@@ -649,17 +727,32 @@ export function App({ initialConfig }: AppProps) {
                             config.model = selected.name;
                             await saveConfig(config);
 
-                            let newCtxLength = session.contextLength;
+                            let providerCtxLength: number | undefined;
+                            let providerCtxSource: 'provider' | 'catalog' | undefined;
                             if (provider.getModelInfo) {
                                 try {
                                     const modelInfo = await provider.getModelInfo(selected.name, connConfig);
                                     if (modelInfo.contextLength !== undefined) {
-                                        newCtxLength = modelInfo.contextLength;
+                                        providerCtxLength = modelInfo.contextLength;
+                                        providerCtxSource = modelInfo.contextLengthSource;
                                     }
                                 } catch (e) {}
                             }
 
                             const nextModel = resolveModel(selected.name ?? '');
+                            const resolvedCtxLength = providerCtxLength ?? nextModel.contextLength;
+                            const currentAfterFetch = sessionStore.getSnapshot();
+                            if (
+                                providerCtxLength !== undefined &&
+                                providerCtxSource !== 'catalog' &&
+                                currentAfterFetch?.id === targetSessionId &&
+                                activeTargetRef.current.model === targetModel &&
+                                activeTargetRef.current.provider.name === targetProviderName &&
+                                getResolvedSettings(currentAfterFetch.settings).contextWindow === undefined
+                            ) {
+                                activeTargetRef.current.providerContextKey = `${targetSessionId}:${targetProviderName}:${targetModel}`;
+                            }
+
                             const keptEffort = prevEffort !== undefined && nextModel.supportedEfforts.includes(prevEffort);
                             const effortNote = !nextModel.supportedEfforts.length
                                 ? ''
@@ -669,11 +762,21 @@ export function App({ initialConfig }: AppProps) {
                                         ? ` Reasoning effort reset to "${nextModel.defaultEffort}" (previous level "${prevEffort}" is not supported by this model).`
                                         : ` Reasoning effort set to "${nextModel.defaultEffort}".`;
 
-                            updateSession(prev => ({
-                                ...prev!,
-                                contextLength: newCtxLength,
-                                messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".${effortNote}`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/model' } }]
-                            }));
+                            updateSession(prev => {
+                                const isSameTarget =
+                                    prev?.id === targetSessionId &&
+                                    activeTargetRef.current.model === targetModel &&
+                                    activeTargetRef.current.provider.name === targetProviderName;
+                                const hasOverride = getResolvedSettings(prev?.settings).contextWindow !== undefined;
+                                const nextCtxLength = isSameTarget && !hasOverride && resolvedCtxLength !== undefined
+                                    ? resolvedCtxLength
+                                    : prev!.contextLength;
+                                return {
+                                    ...prev!,
+                                    contextLength: nextCtxLength,
+                                    messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".${effortNote}`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/model' } }]
+                                };
+                            });
                         }}
                         onCancel={() => {
                             setShowModelSelector(false);

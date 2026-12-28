@@ -4,6 +4,7 @@ import { Box, Text } from "ink";
 import { Markdown } from "./Markdown/index.js";
 import os from "os";
 import { DiffViewer } from "./ui/DiffViewer.js";
+import { getDiffCounts, getEditDiffs } from "../tools/utils/getToolPreview.js";
 import { getHighlightedCode } from "./Markdown/highlight.js";
 import { sessionStore } from "../state/SessionProvider.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
@@ -1183,9 +1184,9 @@ export const ToolMessage = React.memo(
                     <Text>
                         {args.filePath}
                     </Text>
-                    {args.startLine && args.endLine && (
+                    {(args.startLine != null || args.endLine != null) && (
                         <Text>
-                            #L{args.startLine}-{args.endLine}
+                            #L{args.startLine ?? 1}-{args.endLine ?? "end"}
                         </Text>
                     )}
                 </Box>
@@ -1204,23 +1205,8 @@ export const ToolMessage = React.memo(
         case 'edit_file': {
             const ext = path.extname(args.filePath || "").replace(/^\./, "");
             
-            let removeDiffCount = 0;
-            let addDiffCount = 0;
-            try {
-                const diffs = typeof args.diff === 'string' ? JSON.parse(args.diff) : args.diff;
-                if (Array.isArray(diffs)) {
-                    for (const d of diffs) {
-                        if (d && typeof d === 'object') {
-                            const oldLines = d.oldContent ? d.oldContent.split("\n").length : 0;
-                            const newLines = d.newContent ? d.newContent.split("\n").length : 0;
-                            removeDiffCount += oldLines;
-                            addDiffCount += newLines;
-                        }
-                    }
-                }
-            } catch (e) {
-                // Ignore any error and default to 0
-            }
+            // Count changed lines (not total lines) so this matches the preview and tool result.
+            const { added: addDiffCount, removed: removeDiffCount } = getDiffCounts(getEditDiffs(args.diff));
 
             return (
                 <Box gap={1} flexDirection="column">

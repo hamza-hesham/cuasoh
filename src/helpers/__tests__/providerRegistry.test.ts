@@ -1,4 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as fsSync from 'fs';
+
+vi.mock('fs', { spy: true });
 import {
     updateDynamicProviderRegistry,
     getRegistryProvider,
@@ -175,5 +178,27 @@ describe('providerRegistry', () => {
         const names = presets.map(p => p.name);
         expect(names).toContain('aimlapi');
         expect(names).toContain('baseten');
+    });
+
+    it('resolves known provider base URLs without synchronously reading models-dev.json', () => {
+        vi.mocked(fsSync.existsSync).mockClear();
+        vi.mocked(fsSync.readFileSync).mockClear();
+
+        expect(resolveProviderBaseUrl('openrouter')).toBe(KNOWN_PROVIDER_BASE_URLS['openrouter']);
+        expect(resolveProviderBaseUrl('grok')).toBe(KNOWN_PROVIDER_BASE_URLS['xai']);
+        expect(fsSync.existsSync).not.toHaveBeenCalled();
+        expect(fsSync.readFileSync).not.toHaveBeenCalled();
+    });
+
+    it('prefers dynamic registry baseUrl over static table once loaded', () => {
+        updateDynamicProviderRegistry({
+            openrouter: {
+                id: 'openrouter',
+                name: 'OpenRouter',
+                api: 'https://custom.openrouter.example/v2',
+            },
+        });
+
+        expect(resolveProviderBaseUrl('openrouter')).toBe('https://custom.openrouter.example/v2');
     });
 });

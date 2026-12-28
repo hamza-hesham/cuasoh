@@ -16,11 +16,16 @@ vi.mock('../../state/sessionStore.js', () => ({
     },
 }));
 
-// fs — suppress debug file writes
+// fs — track debug file writes
+const mockMkdir = vi.fn().mockResolvedValue(undefined);
+const mockWriteFile = vi.fn().mockResolvedValue(undefined);
 vi.mock('fs/promises', () => ({
-    mkdir: vi.fn().mockResolvedValue(undefined),
-    writeFile: vi.fn().mockResolvedValue(undefined),
+    mkdir: (...args: any[]) => mockMkdir(...args),
+    writeFile: (...args: any[]) => mockWriteFile(...args),
 }));
+
+import { mapMessages as mapAnthropicMessages } from '../../providers/anthropic.js';
+import { mapMessages as mapGeminiMessages } from '../../providers/gemini.js';
 
 // Import after mocks
 import {
@@ -570,7 +575,7 @@ describe('buildEffectiveMessages', () => {
         expect(result[1]?.role).toBe('user');
     });
 
-    it('sets summary role to "assistant" when tail starts with user', () => {
+    it('always sets summary role to "user" even when tail starts with user (never leading assistant after system)', () => {
         const messages = [
             msg('system', 'sys'),
             msg('user', 'old'),
@@ -581,7 +586,34 @@ describe('buildEffectiveMessages', () => {
         const flags: SessionFlag[] = [compactionFlag({ messageIndex: 3 })];
         const result = buildEffectiveMessages(messages, flags);
 
-        expect(result[1].role).toBe('assistant');
+        expect(result[0]?.role).toBe('system');
+        expect(result[1]?.role).toBe('user');
+        expect(result[2]?.role).toBe('user');
+        expect(result[3]?.role).toBe('assistant');
+
+        // Verify Anthropic and Gemini mapMessages start with a user turn and merge consecutive user turns
+        const anthropicMapped = mapAnthropicMessages(result);
+        expect(anthropicMapped[0]?.role).toBe('user');
+        expect(anthropicMapped[1]?.role).toBe('assistant');
+
+        const geminiMapped = mapGeminiMessages(result);
+        expect(geminiMapped[0]?.role).toBe('system');
+        expect(geminiMapped[1]?.role).toBe('user');
+        expect(geminiMapped[2]?.role).toBe('model');
+    });
+
+    it('sets summary role to "user" when tail is empty', () => {
+        const messages = [
+            msg('system', 'sys'),
+            msg('user', 'old'),
+            msg('assistant', 'old reply'),
+        ];
+        const flags: SessionFlag[] = [compactionFlag({ messageIndex: 3 })];
+        const result = buildEffectiveMessages(messages, flags);
+
+        expect(result).toHaveLength(2);
+        expect(result[0]?.role).toBe('system');
+        expect(result[1]?.role).toBe('user');
     });
 
     it('strips system messages from the tail', () => {
@@ -1209,6 +1241,40 @@ describe('compactMessages', () => {
         expect(receivedPrompt).toContain('sa-active');
         expect(receivedPrompt).not.toContain('sh-done');
     });
+
+    it('does not write compaction_debug_*.json files unless LITE_CODE_DEBUG_COMPACTION=1', async () => {
+        const prev = process.env.LITE_CODE_DEBUG_COMPACTION;
+        delete process.env.LITE_CODE_DEBUG_COMPACTION;
+        const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            const messages = buildConversation(20);
+            mockGetSnapshot.mockReturnValue(makeSession({ lastPromptTokens: undefined as any }));
+
+            const result = await compactMessages(messages, [], {
+                provider: fakeProvider('Clean production summary'),
+                model: 'test-model',
+                keepRecentCount: 5,
+            });
+
+            expect(result.success).toBe(true);
+            expect(mockWriteFile).not.toHaveBeenCalled();
+            expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Saved compaction debug info'));
+
+            process.env.LITE_CODE_DEBUG_COMPACTION = '1';
+            const debugResult = await compactMessages(messages, [], {
+                provider: fakeProvider('Debug summary'),
+                model: 'test-model',
+                keepRecentCount: 5,
+            });
+            expect(debugResult.success).toBe(true);
+            expect(mockWriteFile).toHaveBeenCalledTimes(1);
+            expect(String(mockWriteFile.mock.calls[0]?.[0])).toMatch(/compaction_debug_\d+\.json$/);
+        } finally {
+            logSpy.mockRestore();
+            if (prev === undefined) delete process.env.LITE_CODE_DEBUG_COMPACTION;
+            else process.env.LITE_CODE_DEBUG_COMPACTION = prev;
+        }
+    });
 });
 
 // ---------------------------------------------------------------------------
@@ -1453,6 +1519,74 @@ describe('compactSession', () => {
         const updated = updater(session);
         const compFlag = updated.flags.find((f: SessionFlag) => f.subtype === 'compaction') as CompactionFlag;
         expect(compFlag.summary).toBe(result.summary);
+    });
+
+    it('locks compaction per-session so different sessions run concurrently while the same session is rejected', async () => {
+        let resolveA!: () => void;
+        let resolveB!: () => void;
+        let startedA!: () => void;
+        let startedB!: () => void;
+        const aStarted = new Promise<void>(r => { startedA = r; });
+        const bStarted = new Promise<void>(r => { startedB = r; });
+
+        const blockingProvider = (onStart: () => void, gate: Promise<void>, label: string): AIProvider => ({
+            name: label,
+            displayName: label,
+            isConfigured: () => true,
+            listModels: async () => [],
+            async *chat() {
+                onStart();
+                await gate;
+                yield { content: summaryResponse(`Summary ${label}`), stopReason: 'end_turn', usage: { prompt_tokens: 0, completion_tokens: 20, total_tokens: 20 } };
+            },
+        });
+
+        const gateA = new Promise<void>(r => { resolveA = r; });
+        const gateB = new Promise<void>(r => { resolveB = r; });
+
+        const sessionA = makeSession({ id: 'session-a', messages: buildConversation(20), lastPromptTokens: undefined as any });
+        const sessionB = makeSession({ id: 'session-b', messages: buildConversation(20), lastPromptTokens: undefined as any });
+
+        const runA = compactSession({
+            session: sessionA,
+            provider: blockingProvider(startedA, gateA, 'A'),
+            model: 'test-model',
+            keepRecentCount: 5,
+        });
+        await aStarted;
+
+        expect(isCompactingSession('session-a')).toBe(true);
+        expect(isCompactingSession('session-b')).toBe(false);
+        expect(isCompactingSession()).toBe(true);
+
+        // Concurrent compaction of the same session A must be rejected
+        const duplicateA = await compactSession({
+            session: sessionA,
+            provider: fakeProvider('dup'),
+            model: 'test-model',
+            keepRecentCount: 5,
+        });
+        expect(duplicateA.success).toBe(false);
+        expect(duplicateA.error).toContain('already in progress');
+
+        // Concurrent compaction of a different session B must succeed without blocking
+        const runB = compactSession({
+            session: sessionB,
+            provider: blockingProvider(startedB, gateB, 'B'),
+            model: 'test-model',
+            keepRecentCount: 5,
+        });
+        await bStarted;
+        expect(isCompactingSession('session-b')).toBe(true);
+
+        resolveA();
+        resolveB();
+        const [resA, resB] = await Promise.all([runA, runB]);
+        expect(resA.success).toBe(true);
+        expect(resB.success).toBe(true);
+        expect(isCompactingSession('session-a')).toBe(false);
+        expect(isCompactingSession('session-b')).toBe(false);
+        expect(isCompactingSession()).toBe(false);
     });
 });
 

@@ -499,6 +499,7 @@ describe('OpenAIProvider', () => {
 
             const info = await provider.getModelInfo('deepseek/deepseek-r1');
             expect(info.contextLength).toBe(64000);
+            expect(info.contextLengthSource).toBe('provider');
             expect(info.supportedReasoningEfforts).toEqual(['low', 'medium', 'high']);
             expect(info.defaultReasoningEffort).toBe('medium');
             expect(info.thinkingSupported).toBe(true);
@@ -517,6 +518,7 @@ describe('OpenAIProvider', () => {
             expect(info.defaultReasoningEffort).toBe('medium');
             expect(info.thinkingSupported).toBe(true);
             expect(info.contextLength).toBe(400000);
+            expect(info.contextLengthSource).toBe('catalog');
         });
 
         it('identifies gpt-5-pro as only supporting high reasoning effort', async () => {
@@ -533,11 +535,11 @@ describe('OpenAIProvider', () => {
             expect(info.thinkingSupported).toBe(true);
         });
 
-        it('passes timeout of 3000ms to client.models.retrieve to prevent hanging', async () => {
+        it('passes timeout of 6000ms and maxRetries: 0 to client.models.retrieve to prevent hanging', async () => {
             mockModelsRetrieve.mockResolvedValueOnce({ id: 'gpt-4o' });
 
             await provider.getModelInfo('gpt-4o');
-            expect(mockModelsRetrieve).toHaveBeenCalledWith('gpt-4o', { timeout: 3000 });
+            expect(mockModelsRetrieve).toHaveBeenCalledWith('gpt-4o', { timeout: 6000, maxRetries: 0 });
         });
 
         it('falls back gracefully to local catalog when models.retrieve times out or throws', async () => {
@@ -546,6 +548,7 @@ describe('OpenAIProvider', () => {
             const info = await provider.getModelInfo('gpt-4o');
             expect(info.name).toBe('gpt-4o');
             expect(info.contextLength).toBe(128000);
+            expect(info.contextLengthSource).toBe('catalog');
         });
     });
 
@@ -901,6 +904,7 @@ describe('OpenAIProvider', () => {
                     expect.objectContaining({
                         apiKey: 'vg-cfg-key',
                         baseURL: 'https://ai-gateway.vercel.sh/v1',
+                        maxRetries: 0,
                     }),
                 );
             } finally {

@@ -548,6 +548,7 @@ export async function runHeadlessCli(
 }
 
 function isDirectExecution(): boolean {
+    if ((globalThis as Record<string, unknown>).__LITE_CODE_VIA_INDEX__ === true) return false;
     const entry = process.argv[1];
     if (!entry) return false;
     try {

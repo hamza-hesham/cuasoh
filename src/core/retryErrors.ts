@@ -101,3 +101,124 @@ function extractStatusCode(error: any): number | undefined {
 
     return undefined;
 }
+
+/** Maximum `Retry-After` duration we will sleep for before failing fast (60 seconds). */
+export const MAX_RETRY_AFTER_MS = 60_000;
+
+function readHeaderCaseInsensitive(headers: unknown, name: string): string | undefined {
+    if (!headers || typeof headers !== 'object') return undefined;
+    const target = name.toLowerCase();
+
+    if (typeof (headers as { get?: unknown }).get === 'function') {
+        const val = (headers as { get: (k: string) => string | null | undefined }).get(name);
+        if (typeof val === 'string' && val.trim() !== '') return val.trim();
+        return undefined;
+    }
+
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+        if (key.toLowerCase() === target) {
+            if (typeof value === 'string' && value.trim() !== '') return value.trim();
+            if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+            if (Array.isArray(value) && typeof value[0] === 'string' && value[0].trim() !== '') {
+                return value[0].trim();
+            }
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Extracts a server-requested retry delay in milliseconds from an API error's
+ * `retry-after-ms` or `retry-after` headers (supports Fetch `Headers`, plain
+ * header maps, `error.response.headers`, numeric seconds, and HTTP-date values).
+ */
+export function extractRetryAfterMs(error: any, nowMs: number = Date.now()): number | undefined {
+    if (!error || typeof error !== 'object') return undefined;
+
+    if (typeof error.retryAfterMs === 'number' && Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0) {
+        return Math.round(error.retryAfterMs);
+    }
+
+    const headerSources = [error.headers, error.response?.headers];
+
+    for (const headers of headerSources) {
+        const msRaw = readHeaderCaseInsensitive(headers, 'retry-after-ms');
+        if (msRaw !== undefined && /^\d+(?:\.\d+)?$/.test(msRaw)) {
+            const parsedMs = parseFloat(msRaw);
+            if (Number.isFinite(parsedMs) && parsedMs >= 0) {
+                return Math.round(parsedMs);
+            }
+        }
+
+        const retryAfterRaw = readHeaderCaseInsensitive(headers, 'retry-after');
+        if (retryAfterRaw !== undefined) {
+            if (/^\d+(?:\.\d+)?$/.test(retryAfterRaw)) {
+                const parsedSec = parseFloat(retryAfterRaw);
+                if (Number.isFinite(parsedSec) && parsedSec >= 0) {
+                    return Math.round(parsedSec * 1000);
+                }
+            }
+            const parsedDate = Date.parse(retryAfterRaw);
+            if (Number.isFinite(parsedDate)) {
+                return Math.max(0, Math.round(parsedDate - nowMs));
+            }
+        }
+    }
+
+    if (typeof error.retryAfter === 'number' && Number.isFinite(error.retryAfter) && error.retryAfter >= 0) {
+        return Math.round(error.retryAfter * 1000);
+    }
+
+    return undefined;
+}
+
+export function formatRetryWaitDuration(ms: number): string {
+    const totalSeconds = Math.max(1, Math.round(ms / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    if (hours > 0) {
+        return minutes > 0
+            ? `${hours}h ${minutes}m (${totalSeconds}s)`
+            : `${hours}h (${totalSeconds}s)`;
+    }
+    if (minutes > 0) {
+        return seconds > 0
+            ? `${minutes}m ${seconds}s (${totalSeconds}s)`
+            : `${minutes}m (${totalSeconds}s)`;
+    }
+    return `${totalSeconds}s`;
+}
+
+export function formatRetryAfterExceededError(
+    error: any,
+    retryAfterMs: number,
+    maxRetryAfterMs: number = MAX_RETRY_AFTER_MS
+): string {
+    const waitText = formatRetryWaitDuration(retryAfterMs);
+    const capSec = Math.round(maxRetryAfterMs / 1000);
+    const rawMsg = error?.message ? String(error.message) : String(error);
+    return `Rate limit / quota exceeded: provider requested retry after ${waitText} (exceeds ${capSec}s retry limit). ${rawMsg}`;
+}
+
+/**
+ * Pauses execution for a specified duration, aborting immediately if the signal triggers.
+ */
+export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+            return;
+        }
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal!.reason ?? new DOMException('Aborted', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
