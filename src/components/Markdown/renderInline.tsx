@@ -1,6 +1,6 @@
 import React from "react";
 import { Text, Newline } from "ink";
-import { BRAND } from "../../constants/theme.js";
+import { COLORS } from "../../constants/theme.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type MdastNode = any;
@@ -37,14 +37,14 @@ export function renderInline(node: MdastNode, key?: string | number): React.Reac
 
         case "inlineCode":
             return (
-                <Text key={k} color={BRAND.butter}>
+                <Text key={k} color={COLORS.focus}>
                     {node.value}
                 </Text>
             );
 
         case "link":
             return (
-                <Text key={k} color={BRAND.gold} underline>
+                <Text key={k} color={COLORS.focus} underline>
                     {node.url}
                 </Text>
             );

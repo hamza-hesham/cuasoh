@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import TextInput from './TextInput.js';
 import { getModeColor } from './ui/modeColors.js';
 import { useSession } from '../state/SessionProvider.js';
-import { BRAND } from '../constants/theme.js';
+import { COLORS } from '../constants/theme.js';
 
 interface InputBarProps {
     value: string;
@@ -26,7 +26,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder, focus = true 
             paddingX={1}
             alignItems='flex-start'
         >
-            <Text color={BRAND.gold} bold>{'› '}</Text>
+            <Text color={COLORS.focus} bold>{'› '}</Text>
             <Box flexGrow={1}>
                 <TextInput
                     value={value}

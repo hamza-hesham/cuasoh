@@ -2,7 +2,7 @@ import React, { useSyncExternalStore } from "react";
 import * as diff from "diff";
 import { Box, Text } from "ink";
 import { getHighlightedCode } from "../Markdown/highlight.js";
-import { BRAND, themeStore } from "../../constants/theme.js";
+import { COLORS, themeStore } from "../../constants/theme.js";
 import { getEditDiffs } from "../../tools/utils/getToolPreview.js";
 
 interface DiffViewerProps {
@@ -113,16 +113,16 @@ export const DiffViewer = React.memo(function DiffViewer({ diffs, ext, isExpande
 
                                     if (typeChar === '+') {
                                         elements.push(
-                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" {...(BRAND.diffAddBg ? { backgroundColor: BRAND.diffAddBg } : {})}>
+                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" {...(COLORS.diffAddBg ? { backgroundColor: COLORS.diffAddBg } : {})}>
                                                 {gutter}
-                                                <Text color={BRAND.baked}><Text color="black" backgroundColor={BRAND.baked}>+</Text>{highlightedText}</Text>
+                                                <Text color={COLORS.plan}><Text color="black" backgroundColor={COLORS.plan}>+</Text>{highlightedText}</Text>
                                             </Box>
                                         );
                                     } else if (typeChar === '-') {
                                         elements.push(
-                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" {...(BRAND.diffDelBg ? { backgroundColor: BRAND.diffDelBg } : {})}>
+                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" {...(COLORS.diffDelBg ? { backgroundColor: COLORS.diffDelBg } : {})}>
                                                 {gutter}
-                                                <Text color={BRAND.danger}><Text color="white" backgroundColor={BRAND.danger}>-</Text>{highlightedText}</Text>
+                                                <Text color={COLORS.danger}><Text color="white" backgroundColor={COLORS.danger}>-</Text>{highlightedText}</Text>
                                             </Box>
                                         );
                                     } else if (typeChar === ' ') {

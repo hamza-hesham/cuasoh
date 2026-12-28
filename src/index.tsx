@@ -20,7 +20,7 @@ import { toolRegistry } from './tools/registry.js';
 import { taskManager } from './tools/shell/ShellTaskManager.js';
 import { flushUsage, flushUsageSync } from './state/usageStore.js';
 import {
-    BRAND,
+    COLORS,
     setThemePreference,
     themeStore,
 } from './constants/theme.js';
@@ -311,7 +311,7 @@ function Root({ onExit }: RootProps) {
     if (loading) {
         return (
             <Box flexDirection="column" paddingX={1}>
-                <Text color={BRAND.gold}>Preheating Cuasoh Code…</Text>
+                <Text color={COLORS.focus}>Preheating Cuasoh Code…</Text>
             </Box>
         );
     }

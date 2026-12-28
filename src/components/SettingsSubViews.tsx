@@ -5,7 +5,7 @@ import type { ShellApprovalRule } from '../tools/guards/shell-classifier/types.j
 import { addAllowedDir, clearAllowedDirs, removeAllowedDir } from '../tools/guards/path-safety.js';
 import { clearShellApprovalRules, removeShellApprovalRule } from '../tools/guards/shell-classifier.js';
 import { formatHomePath } from '../helpers/settings.js';
-import { BRAND } from '../constants/theme.js';
+import { COLORS } from '../constants/theme.js';
 
 export interface VisibleWindow {
     start: number;
@@ -83,17 +83,17 @@ export function AllowedDirsView({ dirs, terminalHeight, onBack }: AllowedDirsVie
     const visibleDirs = dirs.slice(start, end);
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-                <Text bold color={BRAND.gold}>Allowed Directories (Session)</Text>
-                <Text color="gray">{dirs.length} custom {dirs.length === 1 ? 'directory' : 'directories'}</Text>
+                <Text bold>Allowed Directories (Session)</Text>
+                <Text color={COLORS.muted}>{dirs.length} custom {dirs.length === 1 ? 'directory' : 'directories'}</Text>
             </Box>
 
             {adding ? (
                 <Box flexDirection="column" marginBottom={1}>
-                    <Text color={BRAND.gold}>Add directory path (Enter to confirm, Esc to cancel):</Text>
+                    <Text bold>Add directory path (Enter to confirm, Esc to cancel):</Text>
                     <Box flexDirection="row" marginTop={1}>
-                        <Text color={BRAND.gold} bold>{'› '}</Text>
+                        <Text color={COLORS.focus} bold>{'› '}</Text>
                         <TextInput
                             value={newDir}
                             onChange={setNewDir}
@@ -122,7 +122,7 @@ export function AllowedDirsView({ dirs, terminalHeight, onBack }: AllowedDirsVie
                         const idx = start + i;
                         const isSelected = idx === clampedIndex;
                         return (
-                            <Text key={`${idx}-${dir}`} {...(isSelected ? { color: BRAND.gold } : {})} bold={isSelected} wrap="truncate-end">
+                            <Text key={`${idx}-${dir}`} {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
                                 {isSelected ? '› ' : '  '}{idx + 1}. {formatHomePath(dir)}
                             </Text>
                         );
@@ -133,12 +133,12 @@ export function AllowedDirsView({ dirs, terminalHeight, onBack }: AllowedDirsVie
 
             {statusMessage && (
                 <Box marginBottom={1}>
-                    <Text color={BRAND.butter}>{statusMessage}</Text>
+                    <Text color={COLORS.muted}>{statusMessage}</Text>
                 </Box>
             )}
 
-            <Text color="gray" wrap="truncate-end">
-                ↑↓ select · <Text bold color={BRAND.baked}>a</Text> add · <Text bold color={BRAND.gold}>d/Enter</Text> remove · <Text bold color={BRAND.butter}>c</Text> clear all · <Text bold color={BRAND.danger}>Esc</Text> back
+            <Text color={COLORS.muted} wrap="truncate-end">
+                ↑↓ select · <Text bold>a</Text> add · <Text bold>d/Enter</Text> remove · <Text bold>c</Text> clear all · <Text bold>Esc</Text> back
             </Text>
         </Box>
     );
@@ -199,10 +199,10 @@ export function ShellRulesView({ rules, terminalHeight, onBack }: ShellRulesView
     const selectedRule = rules[clampedIndex];
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-                <Text bold color={BRAND.gold}>Shell Approval Rules (Session)</Text>
-                <Text color="gray">{rules.length} {rules.length === 1 ? 'rule' : 'rules'}</Text>
+                <Text bold>Shell Approval Rules (Session)</Text>
+                <Text color={COLORS.muted}>{rules.length} {rules.length === 1 ? 'rule' : 'rules'}</Text>
             </Box>
 
             {rules.length === 0 ? (
@@ -216,7 +216,7 @@ export function ShellRulesView({ rules, terminalHeight, onBack }: ShellRulesView
                         const idx = start + i;
                         const isSelected = idx === clampedIndex;
                         return (
-                            <Text key={`${idx}-${rule.kind}-${formatShellRuleSummary(rule)}`} {...(isSelected ? { color: BRAND.gold } : {})} bold={isSelected} wrap="truncate-end">
+                            <Text key={`${idx}-${rule.kind}-${formatShellRuleSummary(rule)}`} {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
                                 {isSelected ? '› ' : '  '}{idx + 1}. [{rule.kind}] {formatShellRuleSummary(rule)}
                             </Text>
                         );
@@ -235,12 +235,12 @@ export function ShellRulesView({ rules, terminalHeight, onBack }: ShellRulesView
 
             {statusMessage && (
                 <Box marginBottom={1}>
-                    <Text color={BRAND.butter}>{statusMessage}</Text>
+                    <Text color={COLORS.muted}>{statusMessage}</Text>
                 </Box>
             )}
 
-            <Text color="gray" wrap="truncate-end">
-                ↑↓ select · <Text bold color={BRAND.gold}>d/Enter</Text> revoke · <Text bold color={BRAND.butter}>c</Text> clear all · <Text bold color={BRAND.danger}>Esc</Text> back
+            <Text color={COLORS.muted} wrap="truncate-end">
+                ↑↓ select · <Text bold>d/Enter</Text> revoke · <Text bold>c</Text> clear all · <Text bold>Esc</Text> back
             </Text>
         </Box>
     );

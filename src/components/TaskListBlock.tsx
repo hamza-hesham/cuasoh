@@ -1,6 +1,6 @@
 import { Box, Text } from "ink";
 import type { Task, TaskStatus } from "../helpers/types.js";
-import { BRAND } from "../constants/theme.js";
+import { COLORS } from "../constants/theme.js";
 import { collapseWhitespace, sortTasksForDisplay, summarizeTasks, taskStatusColor, taskStatusGlyph } from "./taskFormat.js";
 
 /** Characters consumed by the indent, the glyph and the two gaps. */
@@ -25,8 +25,8 @@ export function TaskListBlock({
         return (
             <Box flexDirection="column" paddingLeft={2} width="100%">
                 <Box>
-                    <Text color={BRAND.gold} bold>{title}</Text>
-                    <Text color="gray"> · none yet</Text>
+                    <Text bold>{title}</Text>
+                    <Text color={COLORS.muted}> · none yet</Text>
                 </Box>
             </Box>
         );
@@ -37,8 +37,8 @@ export function TaskListBlock({
     return (
         <Box flexDirection="column" paddingLeft={2} width="100%">
             <Box>
-                <Text color={BRAND.gold} bold>{title}</Text>
-                <Text color="gray"> · {summarizeTasks(ordered)}</Text>
+                <Text bold>{title}</Text>
+                <Text color={COLORS.muted}> · {summarizeTasks(ordered)}</Text>
             </Box>
             {ordered.map(task => {
                 const status = (task.status ?? "pending") as TaskStatus;

@@ -1,10 +1,10 @@
 import { afterEach, describe, it, expect } from "vitest";
 import {
-    ANSI16_DARK_BRAND,
+    ANSI16_DARK_PALETTE,
     BAKERY_STATUS_PHRASES,
-    BRAND,
-    DARK_BRAND,
-    LIGHT_BRAND,
+    COLORS,
+    DARK_PALETTE,
+    LIGHT_PALETTE,
     formatBrandedStatus,
     getActiveTheme,
     parseColorFgBg,
@@ -97,8 +97,8 @@ describe("formatBrandedStatus", () => {
 });
 
 describe("getPulseSteps", () => {
-    it("uses the golden palette for gold/amber without invalid Bright suffixes", () => {
-        for (const key of ["gold", "amber"]) {
+    it("uses the theme pulse palette for focus/build without invalid Bright suffixes", () => {
+        for (const key of ["focus", "build"]) {
             const steps = getPulseSteps(key);
             expect(steps.length).toBeGreaterThan(0);
             for (const step of steps) {
@@ -108,9 +108,9 @@ describe("getPulseSteps", () => {
         }
     });
 
-    it("handles hex colors using BRAND.cream instead of appending Bright", () => {
-        const steps = getPulseSteps(BRAND.gold);
-        expect(steps.some((s) => s.color === BRAND.cream)).toBe(true);
+    it("handles hex colors using COLORS.highlight instead of appending Bright", () => {
+        const steps = getPulseSteps(COLORS.focus);
+        expect(steps.some((s) => s.color === COLORS.highlight)).toBe(true);
         for (const step of steps) {
             expect(step.color).toMatch(/^#[0-9A-Fa-f]{6}$/);
             expect(step.color).not.toContain("Bright");
@@ -137,41 +137,38 @@ describe("terminal theme detection and adaptive palettes", () => {
         expect(parseThemeOverride("auto")).toBeNull();
     });
 
-    it("meets WCAG AA (>= 4.5:1) on white and off-white for all LIGHT_BRAND foreground tokens", () => {
+    it("meets WCAG AA (>= 4.5:1) on white and off-white for all LIGHT_PALETTE foreground tokens", () => {
         const fgKeys = [
-            "gold",
-            "cream",
-            "gleam",
-            "butter",
-            "buildAmber",
-            "amber",
-            "crust",
-            "warmUser",
-            "baked",
-            "berry",
+            "build",
+            "plan",
+            "focus",
+            "muted",
+            "meta",
             "danger",
+            "highlight",
+            "shimmer",
         ] as const;
 
         for (const key of fgKeys) {
-            const hex = LIGHT_BRAND[key];
+            const hex = LIGHT_PALETTE[key];
             expect(contrastRatio(hex, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
             expect(contrastRatio(hex, "#FAF8F5")).toBeGreaterThanOrEqual(4.5);
         }
     });
 
-    it("switches BRAND and CROISSANT_PALETTE live across dark, light, and 16-color modes", () => {
+    it("switches COLORS and CROISSANT_PALETTE live across dark, light, and 16-color modes", () => {
         delete process.env.CUASOH_THEME;
         delete process.env.COLORFGBG;
         resetThemeState();
 
         expect(getActiveTheme()).toBe("dark");
-        expect(BRAND.gold).toBe(DARK_BRAND.gold);
+        expect(COLORS.focus).toBe(DARK_PALETTE.focus);
         expect(CROISSANT_PALETTE["8"]).toBe(DARK_CROISSANT_PALETTE["8"]);
 
         setThemePreference("light");
         expect(getActiveTheme()).toBe("light");
-        expect(BRAND.gold).toBe(LIGHT_BRAND.gold);
-        expect(BRAND.diffAddBg).toBe("#DCFCE7");
+        expect(COLORS.focus).toBe(LIGHT_PALETTE.focus);
+        expect(COLORS.diffAddBg).toBe("#DCFCE7");
         expect(CROISSANT_PALETTE["8"]).toBe(LIGHT_CROISSANT_PALETTE["8"]);
 
         // Auto mode follows COLORFGBG
@@ -193,9 +190,9 @@ describe("terminal theme detection and adaptive palettes", () => {
         delete process.env.CUASOH_THEME;
         setThemePreference("dark");
         setColorLevelOverride(1);
-        expect(BRAND.amber).toBe(ANSI16_DARK_BRAND.amber);
-        expect(BRAND.amber).not.toBe("red");
-        expect(BRAND.baked).toBe("green");
+        expect(COLORS.border).toBe(ANSI16_DARK_PALETTE.border);
+        expect(COLORS.border).not.toBe("red");
+        expect(COLORS.plan).toBe("green");
         expect(CROISSANT_PALETTE["1"]).not.toBe("black");
     });
     it("sanitizes and resolves the theme setting across session and global scopes", () => {

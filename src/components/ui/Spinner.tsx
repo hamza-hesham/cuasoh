@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Text } from 'ink';
-import { BRAND, getGoldenPulseColors } from '../../constants/theme.js';
+import { COLORS, getPulseColors } from '../../constants/theme.js';
 
 export interface PulseStep {
     color: string;
@@ -9,8 +9,8 @@ export interface PulseStep {
 }
 
 export function getPulseSteps(baseColor: string = 'green'): PulseStep[] {
-    if (baseColor === 'gold' || baseColor === 'amber') {
-        return getGoldenPulseColors().map((color, idx) => ({
+    if (baseColor === 'focus' || baseColor === 'build') {
+        return getPulseColors().map((color, idx) => ({
             color,
             ...(idx === 0 ? { dimColor: true } : {}),
             ...(idx === 4 ? { bold: true } : {}),
@@ -21,7 +21,7 @@ export function getPulseSteps(baseColor: string = 'green'): PulseStep[] {
             { color: baseColor, dimColor: true },
             { color: baseColor },
             { color: baseColor, bold: true },
-            { color: BRAND.cream, bold: true },
+            { color: COLORS.highlight, bold: true },
             { color: baseColor, bold: true },
             { color: baseColor },
         ];

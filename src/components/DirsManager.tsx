@@ -6,7 +6,7 @@ import { useListSearch } from '../hooks/useListSearch.js';
 import { SearchField } from './ui/SearchField.js';
 import { DirBrowser } from './DirBrowser.js';
 import { formatPath } from '../hooks/useDirectoryBrowser.js';
-import { BRAND } from '../constants/theme.js';
+import { COLORS } from '../constants/theme.js';
 
 interface DirsManagerProps {
     onClose: () => void;
@@ -155,12 +155,12 @@ export function DirsManager({ onClose, terminalHeight, terminalWidth }: DirsMana
     }
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color={BRAND.gold}>Allowed Directories ({dirs.length} added)</Text>
+                <Text bold>Allowed Directories ({dirs.length} added)</Text>
                 <Box>
-                    {canScrollUp && <Text color={BRAND.butter}>↑ </Text>}
-                    {canScrollDown && <Text color={BRAND.butter}>↓ </Text>}
+                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
+                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
                 </Box>
             </Box>
 
@@ -188,23 +188,23 @@ export function DirsManager({ onClose, terminalHeight, terminalWidth }: DirsMana
                     {dirs.length === 0 ? (
                         <Text color="gray">No additional directories. Press n to browse and add one.</Text>
                     ) : filteredDirs.length === 0 ? (
-                        <Text color={BRAND.butter}>No directories match "{dirSearch.query}".</Text>
+                        <Text color={COLORS.muted}>No directories match "{dirSearch.query}".</Text>
                     ) : (
                         filteredDirs.map((d, idx) => {
                             const isSelected = idx === selectedIndex;
                             return (
                                 <Box key={d.path} flexDirection="column">
                                     <Box flexDirection="row">
-                                        <Text color={isSelected ? BRAND.gold : 'gray'}>{isSelected ? '› ' : '  '}</Text>
-                                        <Text bold={isSelected} {...(isSelected ? { color: BRAND.gold } : {})}>
+                                        <Text color={isSelected ? COLORS.focus : 'gray'}>{isSelected ? '› ' : '  '}</Text>
+                                        <Text bold={isSelected} {...(isSelected ? { color: COLORS.focus } : {})}>
                                             {clip(`${idx + 1}. ${formatPath(d.path)}`)}
                                         </Text>
-                                        {!d.exists && <Text color={BRAND.butter}>  (missing on disk)</Text>}
+                                        {!d.exists && <Text color={COLORS.muted}>  (missing on disk)</Text>}
                                     </Box>
                                     {isSelected && (
                                         <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
-                                            <Text color="gray">{clip(d.path)}</Text>
-                                            <Text color={d.exists ? 'gray' : BRAND.butter}>
+                                            <Text color={COLORS.muted}>{clip(d.path)}</Text>
+                                            <Text color={COLORS.muted}>
                                                 {d.exists ? 'accessible' : 'missing on disk — guard will still resolve it'}
                                             </Text>
                                         </Box>
@@ -218,34 +218,34 @@ export function DirsManager({ onClose, terminalHeight, terminalWidth }: DirsMana
 
             {/* Remove confirmation */}
             {deleteConfirm !== null && (
-                <Box flexDirection="column" borderStyle="round" borderColor={BRAND.danger} paddingX={1}>
-                    <Text bold color={BRAND.danger}>Remove allowed directory "{clip(formatPath(deleteConfirm))}"?</Text>
+                <Box flexDirection="column" borderStyle="round" borderColor={COLORS.danger} paddingX={1}>
+                    <Text bold color={COLORS.danger}>Remove allowed directory "{clip(formatPath(deleteConfirm))}"?</Text>
                     <Text color="gray">Access outside allowed directories will require approval again.</Text>
                     <Box flexDirection="row">
-                        <Text color={BRAND.baked}>[y] Yes</Text>
-                        <Text color={BRAND.danger}>  [n] No</Text>
+                        <Text bold>[y] Yes</Text>
+                        <Text color={COLORS.muted}>  [n] No</Text>
                     </Box>
                 </Box>
             )}
 
             {/* Clear confirmation */}
             {clearConfirm && (
-                <Box flexDirection="column" borderStyle="round" borderColor={BRAND.danger} paddingX={1}>
-                    <Text bold color={BRAND.danger}>Remove all {dirs.length} additional allowed directories?</Text>
+                <Box flexDirection="column" borderStyle="round" borderColor={COLORS.danger} paddingX={1}>
+                    <Text bold color={COLORS.danger}>Remove all {dirs.length} additional allowed directories?</Text>
                     <Text color="gray">The project root and session directory stay allowed.</Text>
                     <Box flexDirection="row">
-                        <Text color={BRAND.baked}>[y] Yes</Text>
-                        <Text color={BRAND.danger}>  [n] No</Text>
+                        <Text bold>[y] Yes</Text>
+                        <Text color={COLORS.muted}>  [n] No</Text>
                     </Box>
                 </Box>
             )}
 
             <Box flexDirection="column">
-                {status && <Text color={status.startsWith('Removed') || status.startsWith('Cleared') || status.startsWith('Added') || status.startsWith('Allowed') ? BRAND.baked : BRAND.butter}>{status}</Text>}
+                {status && <Text color={status.startsWith('Removed') || status.startsWith('Cleared') || status.startsWith('Added') || status.startsWith('Allowed') ? COLORS.plan : COLORS.focus}>{status}</Text>}
             </Box>
 
             <Box flexDirection="row">
-                <Text color="gray" wrap="truncate-end">↑↓ navigate · <Text bold color={BRAND.gold}>n</Text> add (browse) · <Text bold color={BRAND.danger}>d</Text> remove · <Text bold color={BRAND.danger}>c</Text> clear all · <Text bold color={BRAND.gold}>/</Text> search · <Text bold color={BRAND.danger}>Esc</Text> close</Text>
+                <Text color={COLORS.muted} wrap="truncate-end">↑↓ navigate · <Text bold>n</Text> add (browse) · <Text bold>d</Text> remove · <Text bold>c</Text> clear all · <Text bold>/</Text> search · <Text bold>Esc</Text> close</Text>
             </Box>
         </Box>
     );

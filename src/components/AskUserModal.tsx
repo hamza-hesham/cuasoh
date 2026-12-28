@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
 import TextInput from "./TextInput.js";
-import { BRAND } from "../constants/theme.js";
+import { COLORS } from "../constants/theme.js";
 import type {
     AskUserAnswer,
     AskUserQuestion,
@@ -535,7 +535,7 @@ export function AskUserModal({
                 borderStyle="single"
                 borderLeft={false}
                 borderRight={false}
-                borderColor={BRAND.amber}
+                borderColor={COLORS.border}
                 flexDirection="column"
                 paddingX={1}
                 width="100%"
@@ -549,14 +549,14 @@ export function AskUserModal({
                                 <Text
                                     key={q.id}
                                     bold={focused}
-                                    color={focused ? BRAND.gold : answered ? BRAND.baked : "gray"}
+                                    color={focused ? COLORS.focus : answered ? COLORS.plan : "gray"}
                                 >
                                     [{focused ? "› " : ""}
                                     {idx + 1}. {q.header} {answered ? "✓" : "○"}]
                                 </Text>
                             );
                         })}
-                        <Text bold={isOnReviewTab} color={isOnReviewTab ? BRAND.gold : "gray"}>
+                        <Text bold={isOnReviewTab} color={isOnReviewTab ? COLORS.focus : "gray"}>
                             [{isOnReviewTab ? "› " : ""}Submit]
                         </Text>
                     </Box>
@@ -584,9 +584,9 @@ export function AskUserModal({
                                                 <Text dimColor>{idx + 1}. </Text>
                                                 <Text bold>{q.header}: </Text>
                                                 {summary ? (
-                                                    <Text color={BRAND.baked}>{summary}</Text>
+                                                    <Text color={COLORS.plan}>{summary}</Text>
                                                 ) : (
-                                                    <Text color={BRAND.butter}>(unanswered)</Text>
+                                                    <Text color={COLORS.muted}>(unanswered)</Text>
                                                 )}
                                             </Text>
                                         </Box>
@@ -595,7 +595,7 @@ export function AskUserModal({
                             </Box>
                         ) : isFreeText && currentQuestion ? (
                             <Box flexDirection="row" width="100%">
-                                <Text color={BRAND.gold} bold>
+                                <Text color={COLORS.focus} bold>
                                     {"› "}
                                 </Text>
                                 <Box flexGrow={1}>
@@ -635,9 +635,9 @@ export function AskUserModal({
                                             <Text
                                                 bold={focused}
                                                 {...(focused
-                                                    ? { color: BRAND.gold }
+                                                    ? { color: COLORS.focus }
                                                     : isSelected
-                                                      ? { color: BRAND.baked }
+                                                      ? { color: COLORS.plan }
                                                       : {})}
                                                 wrap="wrap"
                                             >
@@ -680,9 +680,9 @@ export function AskUserModal({
                                             <Text
                                                 bold={focused}
                                                 {...(focused
-                                                    ? { color: BRAND.gold }
+                                                    ? { color: COLORS.focus }
                                                     : currentDraft.useOther
-                                                      ? { color: BRAND.baked }
+                                                      ? { color: COLORS.plan }
                                                       : {})}
                                                 wrap="wrap"
                                             >
@@ -691,7 +691,7 @@ export function AskUserModal({
                                             </Text>
                                             {isEditingOther && (
                                                 <Box flexDirection="row" paddingLeft={4} width="100%">
-                                                    <Text color={BRAND.gold} bold>
+                                                    <Text color={COLORS.focus} bold>
                                                         {"› "}
                                                     </Text>
                                                     <Box flexGrow={1}>
@@ -729,7 +729,7 @@ export function AskUserModal({
                 </Box>
 
                 {validationError && (
-                    <Text color={BRAND.butter} wrap="wrap">
+                    <Text color={COLORS.focus} wrap="wrap">
                         {validationError}
                     </Text>
                 )}
@@ -738,13 +738,13 @@ export function AskUserModal({
                     <Box marginTop={1} flexDirection="row" columnGap={2}>
                         <Text
                             bold={reviewButton === "submit"}
-                            {...(reviewButton === "submit" ? { color: BRAND.gold } : {})}
+                            {...(reviewButton === "submit" ? { color: COLORS.focus } : {})}
                         >
                             {reviewButton === "submit" ? "›" : " "} [ Submit ]
                         </Text>
                         <Text
                             bold={reviewButton === "cancel"}
-                            {...(reviewButton === "cancel" ? { color: BRAND.gold } : {})}
+                            {...(reviewButton === "cancel" ? { color: COLORS.focus } : {})}
                         >
                             {reviewButton === "cancel" ? "›" : " "} [ Cancel ]
                         </Text>

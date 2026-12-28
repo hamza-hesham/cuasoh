@@ -5,7 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { CroissantStatus, resolveCroissantMode } from "./ui/CroissantStatus.js";
 import { useSubAgents } from "../hooks/useSubAgents.js";
 import { useShellTasks } from "../hooks/useShellTasks.js";
-import { BRAND, formatBrandedStatus } from "../constants/theme.js";
+import { COLORS, formatBrandedStatus } from "../constants/theme.js";
 
 export function formatDuration(totalSeconds: number): string {
     if (totalSeconds < 0 || isNaN(totalSeconds)) return '0s';
@@ -92,14 +92,14 @@ export default function StatusBar() {
     const { mode: croissantMode, animated: isCroissantAnimated } = resolveCroissantMode(branded.kind, isStreaming);
 
     const statusTextColor = exitHint
-        ? BRAND.butter
+        ? COLORS.focus
         : branded.kind === 'aborted'
-            ? BRAND.danger
+            ? COLORS.danger
             : branded.kind === 'retry'
-                ? BRAND.butter
+                ? COLORS.focus
                 : isStreaming
                     ? undefined
-                    : 'gray';
+                    : COLORS.muted;
     const isProminentStatus = !exitHint && (branded.kind === 'aborted' || branded.kind === 'retry');
 
     return (
@@ -109,17 +109,17 @@ export default function StatusBar() {
                 <Text {...(statusTextColor ? { color: statusTextColor } : {})} bold={isProminentStatus}>{displayStatus}</Text>
                 {isStreaming && (
                     <>
-                        <Text color={BRAND.gold}>
+                        <Text color={COLORS.muted}>
                             {formatDuration(displayDuration)}
                         </Text>
-                        <Text color="gray">
+                        <Text color={COLORS.muted}>
                             Press Esc to Interrupt.
                         </Text>
                     </>
                 )}
             </Box>
             <Box paddingX={1}>
-                <Text color="gray">
+                <Text color={COLORS.muted}>
                     Tasks: {activeTasksCount} | Shell: {activeShellTasksCount} | Sub-Agents: {activeSubAgentsCount}
                 </Text>
             </Box>

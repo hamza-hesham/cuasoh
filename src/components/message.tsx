@@ -7,7 +7,7 @@ import { DiffViewer } from "./ui/DiffViewer.js";
 import { getDiffCounts, getEditDiffs } from "../tools/utils/getToolPreview.js";
 import { getHighlightedCode } from "./Markdown/highlight.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
-import { BRAND, themeStore } from "../constants/theme.js";
+import { COLORS, themeStore } from "../constants/theme.js";
 import { ASCII_ART, CROISSANT_PALETTE, CROISSANT_PIXELS, CROISSANT_SHIMMER_MAP } from "../constants/asciiArt.js";
 import { getStartupEnv } from "../helpers/startupEnv.js";
 import { ToolStatusDot, type ToolStatus } from "./ui/ToolStatusDot.js";
@@ -17,13 +17,13 @@ import { isDeleteTaskToolName, isUpdateTaskToolName, parseStringArrayArg, parseT
 function getShadedCharStyle(char: string, gleam = false): { color?: string; bold?: boolean; dimColor?: boolean } {
     switch (char) {
         case '█':
-            return { color: gleam ? BRAND.gleam : BRAND.cream, bold: true };
+            return { color: gleam ? COLORS.shimmer : COLORS.highlight, bold: true };
         case '▓':
-            return { color: gleam ? BRAND.butter : BRAND.gold, bold: true };
+            return { color: gleam ? COLORS.focus : COLORS.focus, bold: true };
         case '▒':
-            return { color: gleam ? BRAND.gold : BRAND.amber };
+            return { color: gleam ? COLORS.focus : COLORS.border };
         case '░':
-            return { color: gleam ? BRAND.amber : BRAND.crust };
+            return { color: gleam ? COLORS.border : COLORS.border };
         default:
             return {};
     }
@@ -256,20 +256,20 @@ export const WelcomeMessage = React.memo(
                 paddingY={0}
             >
                 <Box flexDirection="row" columnGap={1} alignItems="center">
-                    <Text bold color={BRAND.gold}>{APP_NAME}</Text>
-                    <Text color="gray">v{APP_VERSION}</Text>
+                    <Text bold color={COLORS.build}>{APP_NAME}</Text>
+                    <Text color={COLORS.muted}>v{APP_VERSION}</Text>
                 </Box>
                 <Box height={1} />
                 {model && (
                     <Text wrap="truncate-end">
-                        <Text color={BRAND.cream}>{model}</Text>
-                        {provider && <Text color="gray"> · {provider}</Text>}
+                        <Text>{model}</Text>
+                        {provider && <Text color={COLORS.muted}> · {provider}</Text>}
                     </Text>
                 )}
                 <Text wrap="truncate-end">
-                    <Text color="gray">{displayPath}</Text>
+                    <Text color={COLORS.muted}>{displayPath}</Text>
                     {gitBranch && (
-                        <Text color={BRAND.berry}>
+                        <Text color={COLORS.meta}>
                             {branchLabel}
                         </Text>
                     )}
@@ -278,8 +278,8 @@ export const WelcomeMessage = React.memo(
                 <Box flexDirection="row" columnGap={2} rowGap={0} flexWrap="wrap">
                     {WELCOME_SHORTCUTS.map(({ key, label }) => (
                         <Box key={key} flexDirection="row" flexShrink={0}>
-                            <Text color={BRAND.gold} bold>{key}</Text>
-                            <Text color="gray"> {label}</Text>
+                            <Text bold>{key}</Text>
+                            <Text color={COLORS.muted}> {label}</Text>
                         </Box>
                     ))}
                 </Box>
@@ -333,14 +333,14 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
     return (
         <Box flexDirection="column" marginBottom={1}>
             <Box flexDirection="row" gap={1} justifyContent="center">
-                <Text color="gray">{"─".repeat(3)}</Text>
-                <Text color={BRAND.berry} bold>⟐ Conversation Compacted</Text>
-                <Text color="gray">{"─".repeat(3)}</Text>
+                <Text color={COLORS.border}>{"─".repeat(3)}</Text>
+                <Text color={COLORS.meta} bold>⟐ Conversation Compacted</Text>
+                <Text color={COLORS.border}>{"─".repeat(3)}</Text>
             </Box>
             <Box flexDirection="row" gap={1} justifyContent="center">
-                <Text color="blackBright">{compactedCount} messages summarized</Text>
-                {model && <Text color="blackBright">· {model}</Text>}
-                {timeString && <Text color="blackBright">· {timeString}</Text>}
+                <Text color={COLORS.muted}>{compactedCount} messages summarized</Text>
+                {model && <Text color={COLORS.muted}>· {model}</Text>}
+                {timeString && <Text color={COLORS.muted}>· {timeString}</Text>}
             </Box>
             <Box
                 flexDirection="column"
@@ -350,7 +350,7 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
                 borderTop={false}
                 borderBottom={false}
                 borderRight={false}
-                borderColor={BRAND.berry}
+                borderColor={COLORS.meta}
                 borderStyle="bold"
             >
                 <Text color="gray" wrap="wrap">{displayedSummary}</Text>
@@ -372,8 +372,8 @@ export const UserMessage = React.memo(
         return (
             <Box flexDirection="column" marginBottom={1}>
                 <Box flexDirection="row" gap={1}>
-                    <Text color={BRAND.warmUser} bold>You:</Text>
-                    {timeString && <Text color="blackBright">{timeString}</Text>}
+                    <Text color={COLORS.build} bold>You:</Text>
+                    {timeString && <Text color={COLORS.muted}>{timeString}</Text>}
                 </Box>
                 <Text wrap="wrap">{displayContent}</Text>
             </Box>
@@ -449,7 +449,7 @@ export const AssistantMessage = React.memo(
                                 <Text color="grey">{trimmedThinking}</Text>
                                 <Box marginTop={1}>
                                     <Text color="blackBright" italic>
-                                        Press <Text color={BRAND.gold} bold>Ctrl+O</Text> to collapse thinking.
+                                        Press <Text bold>Ctrl+O</Text> to collapse thinking.
                                     </Text>
                                 </Box>
                             </>
@@ -471,7 +471,7 @@ export const AssistantMessage = React.memo(
                                 )}
                                 <Text color="blackBright">·</Text>
                                 <Text color="blackBright">
-                                    Press <Text color={BRAND.gold} bold>Ctrl+O</Text> to expand
+                                    Press <Text bold>Ctrl+O</Text> to expand
                                 </Text>
                             </Box>
                         )}
@@ -483,8 +483,8 @@ export const AssistantMessage = React.memo(
                 </Box>
 
                 <Box flexDirection="row" gap={1}>
-                    <Text color="blackBright">{label}</Text>
-                    <Text color="blackBright">{timeString}</Text>
+                    <Text color={COLORS.muted}>{label}</Text>
+                    <Text color={COLORS.muted}>{timeString}</Text>
                 </Box>
             </Box>
         );
@@ -530,13 +530,13 @@ export function resolveCommandVariant(content: string, explicit?: CommandMessage
 function getCommandVariantStyle(variant: CommandMessageVariant): { color: string; icon: string; title: string } {
     switch (variant) {
         case "info":
-            return { color: BRAND.gold, icon: "\u25c6", title: "System" };
+            return { color: COLORS.focus, icon: "\u25c6", title: "System" };
         case "success":
-            return { color: BRAND.baked, icon: "\u2713", title: "System" };
+            return { color: COLORS.plan, icon: "\u2713", title: "System" };
         case "warning":
-            return { color: BRAND.butter, icon: "!", title: "System \u00b7 Notice" };
+            return { color: COLORS.focus, icon: "!", title: "System \u00b7 Notice" };
         case "error":
-            return { color: BRAND.danger, icon: "\u2717", title: "System \u00b7 Error" };
+            return { color: COLORS.danger, icon: "\u2717", title: "System \u00b7 Error" };
     }
 }
 
@@ -553,7 +553,7 @@ export const CommandMessage = React.memo(
         while (lines.length > 1 && lines[lines.length - 1]!.trim().length === 0) {
             lines.pop();
         }
-        const bodyColor = variant === "error" ? BRAND.danger : undefined;
+        const bodyColor = variant === "error" ? COLORS.danger : undefined;
 
         return (
             <Box flexDirection="column" marginBottom={1}>
@@ -567,7 +567,7 @@ export const CommandMessage = React.memo(
                     ) : (
                         <Text color={theme.color} bold>{theme.title}</Text>
                     )}
-                    <Text color="blackBright">{"\u00b7"} {timeString}</Text>
+                    <Text color={COLORS.muted}>{"\u00b7"} {timeString}</Text>
                 </Box>
                 <Box flexDirection="column">
                     {lines.map((line, idx) => {
@@ -643,7 +643,7 @@ function TaskToolMessage({
     if (toolName === 'get_tasks') {
         return (
             <Box gap={1} flexDirection="row">
-                <Text color={BRAND.gold} bold>
+                <Text color={COLORS.focus} bold>
                     {toolName}
                 </Text>
             </Box>
@@ -664,11 +664,11 @@ function TaskToolMessage({
         return (
             <Box gap={1} flexDirection="column">
                 <Box gap={1} flexDirection="row" flexWrap="wrap">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     {isMultiDelete ? (
-                        <Text color={BRAND.butter}>{ids.length} tasks</Text>
+                        <Text color={COLORS.muted}>{ids.length} tasks</Text>
                     ) : (
                         <Text wrap="truncate-end">{singleName}</Text>
                     )}
@@ -739,11 +739,11 @@ function TaskToolMessage({
     return (
         <Box gap={1} flexDirection="column">
             <Box gap={1} flexDirection="row" flexWrap="wrap">
-                <Text color={BRAND.gold} bold>
+                <Text color={COLORS.focus} bold>
                     {toolName}
                 </Text>
                 {isMulti ? (
-                    <Text color={BRAND.butter}>{items.length} tasks</Text>
+                    <Text color={COLORS.muted}>{items.length} tasks</Text>
                 ) : (
                     <Text wrap="truncate-end">{name}</Text>
                 )}
@@ -780,7 +780,7 @@ export const ToolMessage = React.memo(
         case 'dispatch_subagent':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -797,7 +797,7 @@ export const ToolMessage = React.memo(
             }
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -809,7 +809,7 @@ export const ToolMessage = React.memo(
         case 'abort_subagent':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -864,7 +864,7 @@ export const ToolMessage = React.memo(
         case 'grep':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -875,7 +875,7 @@ export const ToolMessage = React.memo(
         case 'switch_agent_mode':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -899,7 +899,7 @@ export const ToolMessage = React.memo(
             return (
                 <Box flexDirection="column">
                     <Box gap={1} flexDirection="row" flexWrap="wrap">
-                        <Text color={BRAND.gold} bold>
+                        <Text color={COLORS.focus} bold>
                             {toolName}
                         </Text>
                         <Text>
@@ -944,7 +944,7 @@ export const ToolMessage = React.memo(
             const seconds = args?.seconds != null ? `${args.seconds}s` : '';
             return (
                 <Box gap={1} flexDirection="row" flexWrap="wrap">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -956,7 +956,7 @@ export const ToolMessage = React.memo(
         case 'write_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -967,7 +967,7 @@ export const ToolMessage = React.memo(
         case 'append_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -978,7 +978,7 @@ export const ToolMessage = React.memo(
         case 'create_directory':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -989,7 +989,7 @@ export const ToolMessage = React.memo(
         case 'delete_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1012,7 +1012,7 @@ export const ToolMessage = React.memo(
             return (
                 <Box gap={1} flexDirection="column">
                     <Box gap={1} flexDirection="row" flexWrap="wrap">
-                        <Text color={BRAND.gold} bold>
+                        <Text color={COLORS.focus} bold>
                             {toolName}
                         </Text>
                         <Text>
@@ -1024,7 +1024,7 @@ export const ToolMessage = React.memo(
                             )}
                         </Text>
                         {cwdInfo ? <Text color="gray">{cwdInfo}</Text> : null}
-                        {bgInfo ? <Text color={BRAND.butter}>{bgInfo}</Text> : null}
+                        {bgInfo ? <Text color={COLORS.muted}>{bgInfo}</Text> : null}
                     </Box>
                     {isExpanded && isLong && (
                         <Box paddingLeft={2}>
@@ -1037,7 +1037,7 @@ export const ToolMessage = React.memo(
         case 'manage_shell':
             return (
                 <Box gap={1} flexDirection="row" flexWrap="wrap">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1049,7 +1049,7 @@ export const ToolMessage = React.memo(
         case 'list_shell':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                 </Box>
@@ -1057,7 +1057,7 @@ export const ToolMessage = React.memo(
         case 'read_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1073,7 +1073,7 @@ export const ToolMessage = React.memo(
         case 'list_directory':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1090,7 +1090,7 @@ export const ToolMessage = React.memo(
             return (
                 <Box gap={1} flexDirection="column">
                     <Box gap={1} flexDirection="row">
-                        <Text color={BRAND.gold} bold>
+                        <Text color={COLORS.focus} bold>
                             {toolName}
                         </Text>
                         <Text>
@@ -1098,10 +1098,10 @@ export const ToolMessage = React.memo(
                         </Text>
                         {!isExpanded && (
                             <>
-                                <Text color={BRAND.baked}>
+                                <Text color={COLORS.plan}>
                                     + {addDiffCount}
                                 </Text>
-                                <Text color={BRAND.danger}>
+                                <Text color={COLORS.danger}>
                                     - {removeDiffCount}
                                 </Text>
                             </>
@@ -1118,7 +1118,7 @@ export const ToolMessage = React.memo(
         default:
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={BRAND.gold} bold>
+                    <Text color={COLORS.focus} bold>
                         {toolName}
                     </Text>
                     <Text>
