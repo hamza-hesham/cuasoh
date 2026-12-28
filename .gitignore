@@ -3,11 +3,15 @@
 .env
 
 # --- Packaged Executables & Runtimes ---
+/litecode
 /lite-code-linux
 /lite-code-linux-sea
 /lite-code-linux-test
 /lite-code.exe
 /node.exe
+
+# --- Local Recordings ---
+*.mp4
 
 plan.md
 package.js

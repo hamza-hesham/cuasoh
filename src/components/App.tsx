@@ -1,6 +1,6 @@
 import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AppConfig } from '../config.js';
 import { getProvider } from '../providers/registry.js';
 import type { AIProvider, ChatMessage, ProviderConnectionConfig } from '../providers/types.js';
@@ -20,6 +20,8 @@ import { SessionsManager } from './SessionsManager.js';
 import { StatsView } from './StatsView.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { getResolvedSettings } from '../helpers/settings.js';
+import { useResolvedSettings } from '../hooks/useSettings.js';
+import { setThemePreference, themeStore } from '../constants/theme.js';
 import { withSystemOneProviderAndModel } from '../helpers/systemOne.js';
 import { DirsManager } from './DirsManager.js';
 import { loadConfig, saveConfig } from '../config.js';
@@ -44,7 +46,12 @@ interface AppProps {
 }
 
 export function App({ initialConfig }: AppProps) {
+    useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot, themeStore.getSnapshot);
     const { columns: terminalWidth, rows: terminalHeight } = useTerminalSize();
+    const resolvedSettings = useResolvedSettings();
+    useEffect(() => {
+        setThemePreference(resolvedSettings.theme);
+    }, [resolvedSettings.theme]);
     const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const abortRef = useRef(false);
@@ -722,7 +729,7 @@ export function App({ initialConfig }: AppProps) {
                                     onSubmit={handleSubmit}
                                     onChange={onInputChange}
                                     focus={terminalFocused}
-                                    placeholder="Type a message or / for commands..."
+                                    placeholder="Ask Cuasoh Code or type / for commands..."
                                 />
                                 <CommandPanel
                                     visible={showCommand}

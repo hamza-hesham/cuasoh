@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import * as diff from "diff";
 import { Box, Text } from "ink";
 import { getHighlightedCode } from "../Markdown/highlight.js";
+import { BRAND, themeStore } from "../../constants/theme.js";
 
 interface DiffViewerProps {
     diffs: any; // Can be a JSON string or an array of diff objects
@@ -10,6 +11,7 @@ interface DiffViewerProps {
 }
 
 export const DiffViewer = React.memo(function DiffViewer({ diffs, ext, isExpanded = false }: DiffViewerProps) {
+    useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot, themeStore.getSnapshot);
     let parsedDiffs: any[] = [];
     try {
         parsedDiffs = typeof diffs === 'string' ? JSON.parse(diffs) : diffs;
@@ -117,16 +119,16 @@ export const DiffViewer = React.memo(function DiffViewer({ diffs, ext, isExpande
 
                                     if (typeChar === '+') {
                                         elements.push(
-                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" backgroundColor="#0d2818">
+                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" {...(BRAND.diffAddBg ? { backgroundColor: BRAND.diffAddBg } : {})}>
                                                 {gutter}
-                                                <Text color="green"><Text color="black" backgroundColor="green">+</Text>{highlightedText}</Text>
+                                                <Text color={BRAND.baked}><Text color="black" backgroundColor={BRAND.baked}>+</Text>{highlightedText}</Text>
                                             </Box>
                                         );
                                     } else if (typeChar === '-') {
                                         elements.push(
-                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" backgroundColor="#2d0f0f">
+                                            <Box key={`l-${hIdx}-${lIdx}`} flexDirection="row" width="100%" {...(BRAND.diffDelBg ? { backgroundColor: BRAND.diffDelBg } : {})}>
                                                 {gutter}
-                                                <Text color="red"><Text color="white" backgroundColor="red">-</Text>{highlightedText}</Text>
+                                                <Text color={BRAND.danger}><Text color="white" backgroundColor={BRAND.danger}>-</Text>{highlightedText}</Text>
                                             </Box>
                                         );
                                     } else if (typeChar === ' ') {

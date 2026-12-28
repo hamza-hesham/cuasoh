@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Text } from "ink";
+import { BRAND } from "../../constants/theme.js";
 
 export type ToolStatus = "success" | "error" | "denied" | "pending";
 
@@ -21,9 +22,9 @@ export const ToolStatusDot = React.memo(function ToolStatusDot({ status }: ToolS
     }, [status]);
 
     if (status === "pending") {
-        return <Text color="cyan">{PENDING_FRAMES[frameIndex]}</Text>;
+        return <Text color={BRAND.gold}>{PENDING_FRAMES[frameIndex]}</Text>;
     }
 
-    const color = status === "success" ? "green" : status === "error" ? "red" : "yellow";
+    const color = status === "success" ? BRAND.baked : status === "error" ? BRAND.danger : BRAND.butter;
     return <Text color={color}>●</Text>;
 });

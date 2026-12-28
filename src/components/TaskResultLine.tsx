@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import type { Task, TaskStatus } from "../helpers/types.js";
 import { ToolStatusDot, type ToolStatus } from "./ui/ToolStatusDot.js";
 import { collapseWhitespace, isDeleteTaskToolName, isUpdateTaskToolName, summarizeTasks, taskStatusColor } from "./taskFormat.js";
+import { BRAND } from "../constants/theme.js";
 
 interface TaskResultLineProps {
     toolName: string;
@@ -48,7 +49,7 @@ export const TaskResultLine = React.memo(function TaskResultLine({
         if (batch && batch.length > 1) {
             summary = (
                 <>
-                    <Text color="yellow">{batch.length}</Text>
+                    <Text color={BRAND.butter}>{batch.length}</Text>
                     <Text color="gray">tasks removed</Text>
                 </>
             );
@@ -58,7 +59,7 @@ export const TaskResultLine = React.memo(function TaskResultLine({
     } else if (batch && batch.length > 1) {
         summary = (
             <>
-                <Text color="green">{batch.length}</Text>
+                <Text color={BRAND.baked}>{batch.length}</Text>
                 <Text color="gray">tasks</Text>
             </>
         );

@@ -8,6 +8,7 @@ import { useProviderManager, type ManagedProvider } from '../hooks/useProviderMa
 import { useListSearch } from '../hooks/useListSearch.js';
 import { SearchField } from './ui/SearchField.js';
 import type { ModelInfo } from '../providers/types.js';
+import { BRAND } from '../constants/theme.js';
 
 interface ProviderManagerProps {
     activeProvider: string;
@@ -271,9 +272,9 @@ export function ProviderManager({
     // Render activation fetch state — manager sub-view style, but fluid height
     if (activationLoading) {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={2} paddingY={1}>
-                <Text bold color="cyan">Activate: {activationLoading}</Text>
-                <Text color="yellow">Fetching models...</Text>
+            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={2} paddingY={1}>
+                <Text bold color={BRAND.gold}>Activate: {activationLoading}</Text>
+                <Text color={BRAND.butter}>Fetching models…</Text>
             </Box>
         );
     }
@@ -281,11 +282,11 @@ export function ProviderManager({
     // Render activation fetch failure — explicit, with opt-in activation
     if (activationError) {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="red" paddingX={2} paddingY={1}>
-                <Text bold color="red">Failed to fetch models from "{activationError.provider.displayName}"</Text>
+            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.danger} paddingX={2} paddingY={1}>
+                <Text bold color={BRAND.danger}>Failed to fetch models from "{activationError.provider.displayName}"</Text>
                 <Text color="gray">{activationError.message}</Text>
                 <Text> </Text>
-                <Text color="gray"><Text bold color="green">Enter</Text> activate anyway (model unchanged) · <Text bold color="red">Esc</Text> cancel</Text>
+                <Text color="gray"><Text bold color={BRAND.baked}>Enter</Text> activate anyway (model unchanged) · <Text bold color={BRAND.danger}>Esc</Text> cancel</Text>
             </Box>
         );
     }
@@ -298,15 +299,15 @@ export function ProviderManager({
                 terminalHeight={termHeight}
                 terminalWidth={termWidth}
                 title={`Select a model for ${activation.provider.displayName}:`}
-                titleColor="cyan"
+                titleColor={BRAND.gold}
                 actionVerb="activate"
                 subtitle={activation.fetchFailed ? (
-                    <Text color="yellow">Endpoint unreachable — showing configured models.</Text>
+                    <Text color={BRAND.butter}>Endpoint unreachable — showing configured models.</Text>
                 ) : undefined}
                 borderStyle="single"
                 borderLeft={false}
                 borderRight={false}
-                borderColor="cyan"
+                borderColor={BRAND.amber}
                 paddingX={2}
                 paddingY={1}
                 onSelect={(m) => {
@@ -322,8 +323,8 @@ export function ProviderManager({
     // Render test result modal
     if (testResult) {
         return (
-            <Box flexDirection="column" width={termWidth - 4} height={termHeight - 4} paddingX={2} paddingY={2} borderStyle="single" borderLeft={false} borderRight={false} borderColor={testResult.success ? 'green' : 'red'}>
-                <Text bold color={testResult.success ? 'green' : 'red'}>
+            <Box flexDirection="column" width={termWidth - 4} height={termHeight - 4} paddingX={2} paddingY={2} borderStyle="single" borderLeft={false} borderRight={false} borderColor={testResult.success ? BRAND.baked : BRAND.danger}>
+                <Text bold color={testResult.success ? BRAND.baked : BRAND.danger}>
                     {testResult.success ? 'Connection Successful' : 'Connection Failed'}
                 </Text>
                 <Text>{testResult.message}</Text>
@@ -349,12 +350,12 @@ export function ProviderManager({
     }
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color="cyan">Provider Manager ({providers.length})</Text>
+                <Text bold color={BRAND.gold}>Provider Manager ({providers.length})</Text>
                 <Box>
-                    {canScrollUp && <Text color="yellow">↑ </Text>}
-                    {canScrollDown && <Text color="yellow">↓ </Text>}
+                    {canScrollUp && <Text color={BRAND.butter}>↑ </Text>}
+                    {canScrollDown && <Text color={BRAND.butter}>↓ </Text>}
                 </Box>
             </Box>
 
@@ -374,9 +375,9 @@ export function ProviderManager({
                     onViewportSizeChange={(s) => setViewportHeight(s.height)}
                 >
                     {providers.length === 0 ? (
-                        <Text color="yellow">No providers found.</Text>
+                        <Text color={BRAND.butter}>No providers found.</Text>
                     ) : filteredProviders.length === 0 ? (
-                        <Text color="yellow">No providers match "{providerSearch.query}".</Text>
+                        <Text color={BRAND.butter}>No providers match "{providerSearch.query}".</Text>
                     ) : (
                         filteredProviders.map((p, idx) => {
                             const isSelected = idx === selectedIndex;
@@ -390,16 +391,16 @@ export function ProviderManager({
                             return (
                                 <Box key={p.name} flexDirection="column">
                                     <Box flexDirection="row">
-                                        <Text color={isSelected ? 'green' : 'gray'}>{isSelected ? '> ' : '  '}</Text>
+                                        <Text color={isSelected ? BRAND.gold : 'gray'}>{isSelected ? '› ' : '  '}</Text>
                                         <Box width={nameColWidth}>
-                                            <Text bold={isSelected || p.isActive} color={isSelected || p.isActive ? 'green' : 'white'}>
+                                            <Text bold={isSelected || p.isActive} {...(isSelected ? { color: BRAND.gold } : p.isActive ? { color: BRAND.baked } : {})}>
                                                 {p.displayName.length > nameColWidth ? p.displayName.slice(0, nameColWidth - 1) + '…' : p.displayName}
                                             </Text>
                                         </Box>
-                                        <Text bold={p.isActive} color={testing ? 'cyan' : editing ? 'yellow' : p.isActive ? 'green' : 'gray'}>
+                                        <Text bold={p.isActive} color={testing ? BRAND.gold : editing ? BRAND.butter : p.isActive ? BRAND.baked : 'gray'}>
                                             {testing ? 'testing…' : editing ? 'editing' : p.isActive ? '● active' : p.isConfigured ? 'configured' : 'not configured'}
                                         </Text>
-                                        {testing && <Text color="cyan"> ⋯</Text>}
+                                        {testing && <Text color={BRAND.gold}> ⋯</Text>}
                                     </Box>
                                     {isSelected && (
                                         <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
@@ -422,18 +423,18 @@ export function ProviderManager({
 
             {/* Delete confirmation */}
             {deleteConfirm && (
-                <Box flexDirection="column" borderStyle="round" borderColor="red" paddingX={1}>
-                    <Text bold color="red">Delete provider "{deleteConfirm}"?</Text>
+                <Box flexDirection="column" borderStyle="round" borderColor={BRAND.danger} paddingX={1}>
+                    <Text bold color={BRAND.danger}>Delete provider "{deleteConfirm}"?</Text>
                     <Text color="gray">This will remove it from config and registry. Built-in providers cannot be deleted.</Text>
                     <Box flexDirection="row">
-                        <Text color="green">[y] Yes</Text>
-                        <Text color="red">  [n] No</Text>
+                        <Text color={BRAND.baked}>[y] Yes</Text>
+                        <Text color={BRAND.danger}>  [n] No</Text>
                     </Box>
                 </Box>
             )}
 
             <Box flexDirection="row">
-                <Text color="gray" wrap="truncate-end">↑↓ navigate · <Text bold color="green">Enter</Text> edit · <Text bold color="cyan">t</Text> test · <Text bold color="green">a</Text> activate · <Text bold color="cyan">n</Text> add · <Text bold color="red">d</Text> delete · <Text bold color="green">/</Text> search · <Text bold color="red">Esc</Text> close</Text>
+                <Text color="gray" wrap="truncate-end">↑↓ navigate · <Text bold color={BRAND.baked}>Enter</Text> edit · <Text bold color={BRAND.gold}>t</Text> test · <Text bold color={BRAND.baked}>a</Text> activate · <Text bold color={BRAND.gold}>n</Text> add · <Text bold color={BRAND.danger}>d</Text> delete · <Text bold color={BRAND.gold}>/</Text> search · <Text bold color={BRAND.danger}>Esc</Text> close</Text>
             </Box>
         </Box>
     );
@@ -498,15 +499,15 @@ export function ProviderConfigView({ provider, onDone, onClose, terminalHeight }
     });
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="yellow" width="100%" height={Math.max(10, terminalHeight - 4)} paddingX={1} paddingY={1}>
-            <Text bold color="yellow">Edit: {provider.displayName} ({provider.name})</Text>
-            <Text color={saveError ? 'red' : 'gray'} wrap="truncate-end">
-                {saveError || (saving ? 'Saving...' : 'Tab/↑↓ switch fields · Enter save · Esc cancel')}
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} width="100%" height={Math.max(10, terminalHeight - 4)} paddingX={1} paddingY={1}>
+            <Text bold color={BRAND.gold}>Edit: {provider.displayName} ({provider.name})</Text>
+            <Text color={saveError ? BRAND.danger : 'gray'} wrap="truncate-end">
+                {saveError || (saving ? 'Saving…' : 'Tab/↑↓ switch fields · Enter save · Esc cancel')}
             </Text>
             {fields.map((f, i) => (
                 <Box key={f} flexDirection="column" marginTop={i === 0 ? 1 : 0}>
-                    <Text color={i === field ? 'green' : 'gray'} bold={i === field}>
-                        {i === field ? '> ' : '  '}{labels[i]}:
+                    <Text color={i === field ? BRAND.gold : 'gray'} bold={i === field}>
+                        {i === field ? '› ' : '  '}{labels[i]}:
                     </Text>
                     <Box paddingLeft={2} flexDirection="row">
                         <TextInput

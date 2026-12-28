@@ -7,6 +7,7 @@ import type {
     ShellApprovalChoice,
     ShellApprovalRule,
 } from "../tools/guards/shell-classifier/types.js";
+import { BRAND } from "../constants/theme.js";
 
 type ConfirmationChoice = "approve" | "reject" | "allow_dir" | "allow_always";
 
@@ -151,7 +152,7 @@ export function ConfirmationModal({
     const showPreview = preview.hasContent !== false;
 
     const button = (label: string, focused: boolean, id: string) => (
-        <Text key={id} bold={focused} color={focused ? "cyan" : "white"}>
+        <Text key={id} bold={focused} {...(focused ? { color: BRAND.gold } : {})}>
             {focused ? "›" : " "} [ {label} ]
         </Text>
     );
@@ -159,14 +160,14 @@ export function ConfirmationModal({
     return (
         <Box flexDirection="column" width="100%" flexShrink={0}>
             <Box borderStyle="single" borderLeft={false} borderRight={false}
-                borderColor={destructive ? "red" : "yellow"} flexDirection="column" paddingX={1} width="100%">
+                borderColor={destructive ? BRAND.danger : BRAND.amber} flexDirection="column" paddingX={1} width="100%">
                 <Text dimColor>Approval required</Text>
                 <Text bold>{action}</Text>
                 {target && <Text dimColor wrap="wrap">{targetLabel}{target}</Text>}
                 {preview.summary && <Text dimColor wrap="wrap">{preview.summary}</Text>}
-                {approvalReason && <Text color="yellow" wrap="wrap">Approval needed: {approvalReason}</Text>}
-                {directoryScope && <Text color="cyan" wrap="wrap">{directoryScope}</Text>}
-                {warning && <Text color={destructive ? "red" : "yellow"} wrap="wrap">{warning}</Text>}
+                {approvalReason && <Text color={BRAND.butter} wrap="wrap">Approval needed: {approvalReason}</Text>}
+                {directoryScope && <Text color={BRAND.gold} wrap="wrap">{directoryScope}</Text>}
+                {warning && <Text color={destructive ? BRAND.danger : BRAND.butter} wrap="wrap">{warning}</Text>}
                 {showPreview && (
                     <Box marginTop={1} flexDirection="column" width="100%">
                         <ScrollView ref={scrollRef} height={previewHeight}>

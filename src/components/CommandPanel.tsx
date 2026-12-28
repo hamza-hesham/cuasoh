@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
+import { BRAND } from '../constants/theme.js';
 
 export interface CommandItem {
     name: string;
@@ -107,42 +108,42 @@ export function CommandPanel({
             borderStyle="single"
             borderLeft={false}
             borderRight={false}
-            borderColor="cyan"
+            borderColor={BRAND.amber}
             paddingX={1}
             flexShrink={0}
             width="100%"
         >
             <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color="cyan">
+                <Text bold color={BRAND.gold}>
                     Commands ({filteredCommands.length})
                 </Text>
                 <Box>
-                    {canScrollUp && <Text color="yellow">↑ </Text>}
-                    {canScrollDown && <Text color="yellow">↓ </Text>}
+                    {canScrollUp && <Text color={BRAND.butter}>↑ </Text>}
+                    {canScrollDown && <Text color={BRAND.butter}>↓ </Text>}
                 </Box>
             </Box>
 
             <Box flexDirection="column" overflow="hidden" height={listHeight}>
                 <ScrollView ref={scrollRef} onScroll={setScrollOffset}>
                     {filteredCommands.length === 0 ? (
-                        <Text color="yellow">No matching commands.</Text>
+                        <Text color={BRAND.butter}>No matching commands.</Text>
                     ) : (
                         filteredCommands.map((cmd, index) => {
                             const isSelected = index === safeIndex;
                             return (
                                 <Box key={cmd.name} flexDirection="row" width="100%">
                                     <Box width={2} flexShrink={0}>
-                                        <Text color={isSelected ? 'green' : 'gray'}>
-                                            {isSelected ? '> ' : '  '}
+                                        <Text color={isSelected ? BRAND.gold : 'gray'}>
+                                            {isSelected ? '› ' : '  '}
                                         </Text>
                                     </Box>
                                     <Box width={nameColWidth} flexShrink={0} marginRight={2}>
-                                        <Text bold={isSelected} color={isSelected ? 'green' : 'white'}>
+                                        <Text bold={isSelected} {...(isSelected ? { color: BRAND.gold } : {})}>
                                             {cmd.name}
                                         </Text>
                                     </Box>
                                     <Box flexShrink={1} flexGrow={1}>
-                                        <Text color={isSelected ? 'white' : 'gray'} wrap="truncate-end">
+                                        <Text {...(isSelected ? {} : { color: 'gray' })} wrap="truncate-end">
                                             {cmd.description}
                                         </Text>
                                     </Box>
@@ -155,7 +156,7 @@ export function CommandPanel({
 
             <Box flexDirection="row">
                 <Text color="gray" wrap="truncate-end">
-                    ↑↓ navigate · <Text bold color="green">Enter/Tab</Text> select · <Text bold color="red">Esc</Text> dismiss
+                    ↑↓ navigate · <Text bold color={BRAND.baked}>Enter/Tab</Text> select · <Text bold color={BRAND.danger}>Esc</Text> dismiss
                 </Text>
             </Box>
         </Box>

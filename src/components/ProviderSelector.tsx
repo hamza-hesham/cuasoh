@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useListSearch } from '../hooks/useListSearch.js';
 import { SearchField } from './ui/SearchField.js';
+import { BRAND } from '../constants/theme.js';
 
 export interface ProviderItem {
     name: string;
@@ -63,8 +64,8 @@ export function ProviderSelector({ providers, terminalHeight, onSelect, onCancel
     const visibleProviders = filteredProviders.slice(startIndex, startIndex + visibleCount);
 
     return (
-        <Box borderStyle="single" flexDirection="column" borderColor="cyan" width="100%" paddingX={1}>
-            <Text bold color="green">Select a provider:</Text>
+        <Box borderStyle="single" flexDirection="column" borderColor={BRAND.amber} width="100%" paddingX={1}>
+            <Text bold color={BRAND.gold}>Select a provider:</Text>
             <SearchField
                 query={search.query}
                 isSearching={search.isSearching}
@@ -74,15 +75,15 @@ export function ProviderSelector({ providers, terminalHeight, onSelect, onCancel
             />
             <Box flexDirection="column" paddingY={1}>
                 {providers.length === 0 ? (
-                    <Text color="yellow">No providers found.</Text>
+                    <Text color={BRAND.butter}>No providers found.</Text>
                 ) : filteredProviders.length === 0 ? (
-                    <Text color="yellow">No providers match "{search.query}".</Text>
+                    <Text color={BRAND.butter}>No providers match "{search.query}".</Text>
                 ) : (
                     visibleProviders.map((p, idx) => {
                         const actualIndex = startIndex + idx;
                         return (
-                            <Text key={p.name} color={actualIndex === providerIndex ? 'green' : 'gray'} bold={actualIndex === providerIndex}>
-                                {actualIndex === providerIndex ? '> ' : '  '}{p.displayName || p.name}
+                            <Text key={p.name} color={actualIndex === providerIndex ? BRAND.gold : 'gray'} bold={actualIndex === providerIndex}>
+                                {actualIndex === providerIndex ? '› ' : '  '}{p.displayName || p.name}
                             </Text>
                         );
                     })

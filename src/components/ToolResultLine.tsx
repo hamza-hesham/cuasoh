@@ -2,6 +2,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import { ToolStatusDot } from "./ui/ToolStatusDot.js";
 import type { ToolStatus } from "./ui/ToolStatusDot.js";
+import { BRAND } from "../constants/theme.js";
 
 interface ToolResultLineProps {
     toolName: string;
@@ -41,7 +42,7 @@ export const ToolResultLine = React.memo(function ToolResultLine({
             <ToolStatusDot status={status} />
             <Text color="gray" dimColor>{toolName}</Text>
             {truncated && originalLength != null && (
-                <Text color="yellow">
+                <Text color={BRAND.butter}>
                     [truncated {formatChars(originalLength)} → {formatChars(content.length)}]
                 </Text>
             )}

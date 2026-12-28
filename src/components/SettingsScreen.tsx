@@ -19,6 +19,7 @@ import {
     SYSTEM_ONE_HIGH_THRESHOLD_PRESETS,
     SYSTEM_ONE_LOW_THRESHOLD_PRESETS,
     SYSTEM_ONE_THRESHOLD_PRESETS,
+    THEME_PRESETS,
     formatHomePath,
     formatThreshold,
     formatTokenCount,
@@ -34,6 +35,7 @@ import {
     DEFAULT_LOW_RISK_THRESHOLD,
     DEFAULT_RISK_THRESHOLD,
 } from '../helpers/systemOne.js';
+import { BRAND } from '../constants/theme.js';
 
 interface SettingsScreenProps {
     scope: SettingsScope;
@@ -227,6 +229,14 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
             editKind: 'threshold',
             editBounds: { min: 0, max: 1 },
         },
+        {
+            id: 'theme',
+            settingKey: 'theme',
+            label: 'Terminal theme',
+            description: 'Color palette optimized for dark or light terminal backgrounds (auto detects terminal bg).',
+            type: 'cycle',
+            presets: THEME_PRESETS,
+        },
     ],
 };
 
@@ -261,6 +271,7 @@ function formatOptionValue(option: OptionDef, value: unknown): string {
         case 'activeProvider':
         case 'activeModel':
         case 'reasoningEffort':
+        case 'theme':
             return typeof value === 'string' && value ? value : '—';
         case 'systemOne.model': {
             const modelVal = typeof value === 'string' ? value.trim() : '';
@@ -686,19 +697,19 @@ export function SettingsScreen({
     if (picker?.stage === 'loading') {
         const isSystemOne = picker.target === 'systemOneModel';
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={2} paddingY={1}>
-                <Text bold color="cyan">
+            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={2} paddingY={1}>
+                <Text bold color={BRAND.gold}>
                     {isSystemOne ? 'System One decision model' : 'Active model'}: {picker.providerName}
                 </Text>
-                <Text color="yellow">{isSystemOne ? 'Fetching decision models...' : 'Fetching models...'}</Text>
+                <Text color={BRAND.butter}>{isSystemOne ? 'Fetching decision models…' : 'Fetching models…'}</Text>
             </Box>
         );
     }
 
     if (picker?.stage === 'error') {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="red" paddingX={2} paddingY={1}>
-                <Text bold color="red">Could not load models</Text>
+            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.danger} paddingX={2} paddingY={1}>
+                <Text bold color={BRAND.danger}>Could not load models</Text>
                 <Text color="gray">{picker.message}</Text>
                 <Text color="gray">Enter or Esc to go back.</Text>
             </Box>
@@ -717,7 +728,7 @@ export function SettingsScreen({
                         ? `System One decision model (${picker.providerName}):`
                         : `Active model (${picker.providerName}):`
                 }
-                titleColor="cyan"
+                titleColor={BRAND.gold}
                 actionVerb="select"
                 onSelect={(selected) => {
                     const providerName = picker.providerName;
@@ -742,15 +753,15 @@ export function SettingsScreen({
         : `session ${session.id}`;
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between">
                 <Box flexDirection="row">
-                    <Text bold color="cyan">Settings · </Text>
-                    <Text bold={activeScope === 'global'} color={activeScope === 'global' ? 'green' : 'gray'}>
+                    <Text bold color={BRAND.gold}>Settings · </Text>
+                    <Text bold={activeScope === 'global'} color={activeScope === 'global' ? BRAND.gold : 'gray'}>
                         {activeScope === 'global' ? '[Global]' : 'Global'}
                     </Text>
                     <Text color="gray"> / </Text>
-                    <Text bold={activeScope === 'session'} color={activeScope === 'session' ? 'green' : 'gray'}>
+                    <Text bold={activeScope === 'session'} color={activeScope === 'session' ? BRAND.gold : 'gray'}>
                         {activeScope === 'session' ? '[Session]' : 'Session'}
                     </Text>
                     <Text color="gray"> (Tab)</Text>
@@ -763,7 +774,7 @@ export function SettingsScreen({
                     const active = idx === categoryIndex;
                     return (
                         <Box key={cat.id} marginRight={2}>
-                            <Text bold={active} color={active ? 'green' : 'gray'}>
+                            <Text bold={active} color={active ? BRAND.gold : 'gray'}>
                                 {active ? `[ ${cat.label} ]` : `  ${cat.label}  `}
                             </Text>
                         </Box>
@@ -786,13 +797,13 @@ export function SettingsScreen({
                     return (
                         <Box key={option.id} flexDirection="column">
                             <Box flexDirection="row">
-                                <Text color={isSelected ? 'green' : 'gray'}>{isSelected ? '> ' : '  '}</Text>
+                                <Text color={isSelected ? BRAND.gold : 'gray'}>{isSelected ? '› ' : '  '}</Text>
                                 <Box width={labelWidth}>
-                                    <Text bold={isSelected} color={isSelected ? 'green' : 'white'}>
+                                    <Text bold={isSelected} {...(isSelected ? { color: BRAND.gold } : {})}>
                                         {option.label}
                                     </Text>
                                 </Box>
-                                <Text color={source === 'session' ? 'green' : 'white'} bold={isSelected}>
+                                <Text {...(source === 'session' ? { color: BRAND.baked } : {})} bold={isSelected}>
                                     {display}
                                 </Text>
                                 {source && (
@@ -807,14 +818,14 @@ export function SettingsScreen({
                                     {isEditingThis ? (
                                         <Box flexDirection="column">
                                             <Box flexDirection="row">
-                                                <Text color="cyan">Edit value: </Text>
+                                                <Text color={BRAND.gold}>Edit value: </Text>
                                                 <TextInput
                                                     value={inlineEdit.value}
                                                     onChange={(v) => setInlineEdit(prev => prev ? { ...prev, value: v, error: null } : null)}
                                                     onSubmit={commitInlineEdit}
                                                 />
                                             </Box>
-                                            {inlineEdit.error && <Text color="red">{inlineEdit.error}</Text>}
+                                            {inlineEdit.error && <Text color={BRAND.danger}>{inlineEdit.error}</Text>}
                                             <Text color="gray">Enter saves · Esc cancels</Text>
                                         </Box>
                                     ) : (
@@ -862,13 +873,13 @@ export function SettingsScreen({
             </Box>
 
             <Box flexDirection="column" paddingTop={1}>
-                {error && <Text color="red">{error}</Text>}
-                {saving && <Text color="yellow">Saving...</Text>}
+                {error && <Text color={BRAND.danger}>{error}</Text>}
+                {saving && <Text color={BRAND.butter}>Saving…</Text>}
             </Box>
 
             <Box flexDirection="row">
                 <Text color="gray" wrap="truncate-end">
-                    ↑↓ option · ←→ category · Tab scope · <Text bold color="green">Enter</Text> change · <Text bold color="yellow">e</Text> edit · <Text bold color="cyan">d</Text> reset · <Text bold color="red">Esc</Text> close
+                    ↑↓ option · ←→ category · Tab scope · <Text bold color={BRAND.baked}>Enter</Text> change · <Text bold color={BRAND.butter}>e</Text> edit · <Text bold color={BRAND.gold}>d</Text> reset · <Text bold color={BRAND.danger}>Esc</Text> close
                 </Text>
             </Box>
         </Box>

@@ -7,22 +7,23 @@ import { DiffViewer } from "./ui/DiffViewer.js";
 import { getHighlightedCode } from "./Markdown/highlight.js";
 import { sessionStore } from "../state/SessionProvider.js";
 import { APP_VERSION, APP_NAME } from "../constants/defaults.js";
-import { ASCII_ART } from "../constants/asciiArt.js";
+import { BRAND, themeStore } from "../constants/theme.js";
+import { ASCII_ART, CROISSANT_PALETTE, CROISSANT_PIXELS, CROISSANT_SHIMMER_MAP } from "../constants/asciiArt.js";
 import { getStartupEnv } from "../helpers/startupEnv.js";
 import { ToolStatusDot, type ToolStatus } from "./ui/ToolStatusDot.js";
 import type { Task } from "../helpers/types.js";
 import { isDeleteTaskToolName, isUpdateTaskToolName, parseStringArrayArg, parseTaskArrayArg } from "./taskFormat.js";
 
-function getShadedCharStyle(char: string): { color?: string; bold?: boolean; dimColor?: boolean } {
+function getShadedCharStyle(char: string, gleam = false): { color?: string; bold?: boolean; dimColor?: boolean } {
     switch (char) {
         case '█':
-            return { color: 'white', bold: true };
+            return { color: gleam ? BRAND.gleam : BRAND.cream, bold: true };
         case '▓':
-            return { color: 'cyan', bold: true };
+            return { color: gleam ? BRAND.butter : BRAND.gold, bold: true };
         case '▒':
-            return { color: 'cyan' };
+            return { color: gleam ? BRAND.gold : BRAND.amber };
         case '░':
-            return { color: 'cyan', dimColor: true };
+            return { color: gleam ? BRAND.amber : BRAND.crust };
         default:
             return {};
     }
@@ -42,25 +43,146 @@ function truncateMiddle(str: string, maxLength: number): string {
     return str.slice(0, half) + '...' + str.slice(str.length - half);
 }
 
-export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({ content }: { content: string }) {
+function resolveCroissantPixelHex(key: string, gleam: boolean): string | undefined {
+    if (key === '.') return undefined;
+    if (gleam) {
+        const shimmer = CROISSANT_SHIMMER_MAP[key];
+        if (shimmer) {
+            return shimmer.startsWith('#') ? shimmer : CROISSANT_PALETTE[shimmer];
+        }
+    }
+    return CROISSANT_PALETTE[key];
+}
+
+export const SHIMMER_DURATION_MS = 15_000;
+
+function useThemeCacheKey(): string {
+    return React.useSyncExternalStore(
+        themeStore.subscribe,
+        themeStore.getSnapshot,
+        themeStore.getSnapshot,
+    ).cacheKey;
+}
+
+export const ShadedAsciiArt = React.memo(function ShadedAsciiArt({
+    content,
+    shimmerDurationMs = SHIMMER_DURATION_MS,
+}: {
+    content: string;
+    shimmerDurationMs?: number | undefined;
+}) {
+    useThemeCacheKey();
+    const isCroissant = content === ASCII_ART;
     const lines = React.useMemo(() => content.split('\n'), [content]);
+    const [phase, setPhase] = React.useState(0);
+    const [shimmerActive, setShimmerActive] = React.useState(shimmerDurationMs > 0);
+
+    React.useEffect(() => {
+        if (shimmerDurationMs <= 0) {
+            setShimmerActive(false);
+            return;
+        }
+        setShimmerActive(true);
+        const intervalId = setInterval(() => {
+            setPhase((prev) => prev + 0.35);
+        }, 180);
+        const timeoutId = setTimeout(() => {
+            clearInterval(intervalId);
+            setShimmerActive(false);
+        }, shimmerDurationMs);
+        return () => {
+            clearInterval(intervalId);
+            clearTimeout(timeoutId);
+        };
+    }, [shimmerDurationMs]);
+
+    if (isCroissant) {
+        const rowPairs = Math.ceil(CROISSANT_PIXELS.length / 2);
+        return (
+            <Box flexDirection="column" flexShrink={0}>
+                {Array.from({ length: rowPairs }, (_, pairIdx) => {
+                    const y = pairIdx * 2;
+                    const topRow = CROISSANT_PIXELS[y] ?? '';
+                    const botRow = CROISSANT_PIXELS[y + 1] ?? '';
+                    const width = Math.max(topRow.length, botRow.length);
+                    const chunks: Array<{ text: string; fg?: string; bg?: string }> = [];
+
+                    for (let x = 0; x < width; x++) {
+                        const top = topRow[x] ?? '.';
+                        const bot = botRow[x] ?? '.';
+                        const gleam = shimmerActive && Math.sin(y * 0.28 + x * 0.20 - phase) > 0.84;
+                        const topHex = resolveCroissantPixelHex(top, gleam);
+                        const botHex = resolveCroissantPixelHex(bot, gleam);
+
+                        let ch = ' ';
+                        let fg: string | undefined;
+                        let bg: string | undefined;
+
+                        if (top !== '.' && bot === '.') {
+                            ch = '▀';
+                            fg = topHex;
+                        } else if (top === '.' && bot !== '.') {
+                            ch = '▄';
+                            fg = botHex;
+                        } else if (top !== '.' && bot !== '.') {
+                            if (top === bot) {
+                                ch = '█';
+                                fg = topHex;
+                            } else {
+                                ch = '▀';
+                                fg = topHex;
+                                bg = botHex;
+                            }
+                        }
+
+                        const last = chunks[chunks.length - 1];
+                        if (last && last.fg === fg && last.bg === bg) {
+                            last.text += ch;
+                        } else {
+                            chunks.push({
+                                text: ch,
+                                ...(fg ? { fg } : {}),
+                                ...(bg ? { bg } : {}),
+                            });
+                        }
+                    }
+
+                    return (
+                        <Text key={pairIdx}>
+                            {chunks.map((chunk, i) => (
+                                <Text
+                                    key={i}
+                                    {...(chunk.fg ? { color: chunk.fg } : {})}
+                                    {...(chunk.bg ? { backgroundColor: chunk.bg } : {})}
+                                >
+                                    {chunk.text}
+                                </Text>
+                            ))}
+                        </Text>
+                    );
+                })}
+            </Box>
+        );
+    }
 
     return (
         <Box flexDirection="column" flexShrink={0}>
             {lines.map((line, lineIdx) => {
-                const chunks: Array<{ text: string; char: string }> = [];
-                for (const ch of line) {
+                const chunks: Array<{ text: string; char: string; gleam: boolean }> = [];
+                for (let colIdx = 0; colIdx < line.length; colIdx++) {
+                    const ch = line[colIdx]!;
+                    const gleam = shimmerActive && ch !== ' ' && Math.sin(lineIdx * 0.45 + colIdx * 0.22 - phase) > 0.78;
                     const last = chunks[chunks.length - 1];
-                    if (last && last.char === ch) {
+                    if (last && last.char === ch && last.gleam === gleam) {
                         last.text += ch;
                     } else {
-                        chunks.push({ text: ch, char: ch });
+                        chunks.push({ text: ch, char: ch, gleam });
                     }
                 }
                 return (
                     <Text key={lineIdx}>
                         {chunks.map((chunk, i) => (
-                            <Text key={i} {...getShadedCharStyle(chunk.char)}>
+                            <Text key={i} {...getShadedCharStyle(chunk.char, chunk.gleam)}>
                                 {chunk.text}
                             </Text>
                         ))}
@@ -117,9 +239,10 @@ export const WelcomeMessage = React.memo(
         const displayModel = initialModel ?? model;
         const displayProvider = initialProvider ?? provider;
 
+        const themeKey = useThemeCacheKey();
         const terminalWidth = getEffectiveWidth(propWidth);
         const terminalHeight = getEffectiveHeight(propHeight);
-        const cacheKey = `${terminalWidth}x${terminalHeight}:${content}`;
+        const cacheKey = `${terminalWidth}x${terminalHeight}:${themeKey}:${content}`;
 
         if (cachedWelcomeElements.has(cacheKey)) {
             return cachedWelcomeElements.get(cacheKey)!;
@@ -134,8 +257,10 @@ export const WelcomeMessage = React.memo(
         const ecosystem = env?.ecosystem ?? null;
 
         const rootDir = process.cwd();
+        const branchLabel = gitBranch ? ` (${gitBranch}${unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})` : '';
+        const cardInnerWidth = terminalWidth - (showAsciiArt ? 42 : 8);
         const maxPathLen = !isCompact
-            ? Math.min(36, Math.max(20, terminalWidth - (showAsciiArt ? 52 : 30)))
+            ? Math.min(36, Math.max(16, cardInnerWidth - 12 - branchLabel.length))
             : Math.max(16, terminalWidth - 20);
         const displayPath = truncateMiddle(formatPath(rootDir), maxPathLen);
 
@@ -152,21 +277,21 @@ export const WelcomeMessage = React.memo(
 
         const quickKeysRow = (
             <Box flexDirection="row" gap={1} flexWrap="wrap">
-                <Box flexDirection="row"><Text color="cyan" bold>Tab</Text><Text color="gray"> Mode</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Tab</Text><Text color="gray"> Mode</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Shift+Tab</Text><Text color="gray"> Effort</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Shift+Tab</Text><Text color="gray"> Effort</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+Y</Text><Text color="gray"> Auto-Accept</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+Y</Text><Text color="gray"> Auto-Accept</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+T</Text><Text color="gray"> Tasks</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+T</Text><Text color="gray"> Tasks</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+A</Text><Text color="gray"> Agents</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+A</Text><Text color="gray"> Agents</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+S</Text><Text color="gray"> Shell</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+S</Text><Text color="gray"> Shell</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>Ctrl+O</Text><Text color="gray"> Logs</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>Ctrl+O</Text><Text color="gray"> Logs</Text></Box>
                 <Text color="gray">·</Text>
-                <Box flexDirection="row"><Text color="cyan" bold>/</Text><Text color="gray"> Commands</Text></Box>
+                <Box flexDirection="row"><Text color={BRAND.gold} bold>/</Text><Text color="gray"> Commands</Text></Box>
             </Box>
         );
 
@@ -175,23 +300,23 @@ export const WelcomeMessage = React.memo(
                 <Box flexDirection="column" gap={1} marginBottom={1}>
                     <Box flexDirection="column">
                         <Box flexDirection="row" gap={1} alignItems="center">
-                            <Text bold color="cyan">{APP_NAME}</Text>
+                            <Text bold color={BRAND.gold}>{APP_NAME}</Text>
                             <Text color="gray">v{APP_VERSION}</Text>
                         </Box>
-                        <Text color="white">
+                        <Text>
                             {displayPath}
                             {gitBranch ? (
-                                <Text color="magenta"> ({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})</Text>
+                                <Text color={BRAND.berry}> ({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})</Text>
                             ) : null}
                         </Text>
                         {ecosystem && (
                             <Text color="gray">
-                                Ecosystem: <Text color="yellow">{ecosystem}</Text>
+                                Ecosystem: <Text color={BRAND.butter}>{ecosystem}</Text>
                             </Text>
                         )}
                         {displayModel && (
                             <Text color="gray">
-                                <Text color="cyan">{displayModel}</Text>
+                                <Text color={BRAND.gold}>{displayModel}</Text>
                                 {displayProvider ? ` · ${displayProvider}` : ''}
                             </Text>
                         )}
@@ -199,7 +324,7 @@ export const WelcomeMessage = React.memo(
                     <Box
                         flexDirection="column"
                         borderStyle="round"
-                        borderColor="gray"
+                        borderColor={BRAND.amber}
                         paddingX={1}
                         paddingY={0}
                     >
@@ -211,7 +336,7 @@ export const WelcomeMessage = React.memo(
                                 <Text color="gray" dimColor>SUGGESTED PROMPTS</Text>
                                 {suggestedPrompts.slice(0, 2).map((prompt, idx) => (
                                     <Box key={idx} flexDirection="row">
-                                        <Text color="cyan" bold>› </Text>
+                                        <Text color={BRAND.gold} bold>› </Text>
                                         <Text color="gray">"{prompt}"</Text>
                                     </Box>
                                 ))}
@@ -229,20 +354,20 @@ export const WelcomeMessage = React.memo(
                 flexDirection="column"
                 flexShrink={1}
                 borderStyle="round"
-                borderColor="gray"
+                borderColor={BRAND.amber}
                 paddingX={1}
                 paddingY={0}
             >
                 <Box flexDirection="row" gap={1} alignItems="center">
-                    <Text bold color="cyan">{APP_NAME}</Text>
-                    <Text color="gray">v{APP_VERSION} · AI Pair Programmer</Text>
+                    <Text bold color={BRAND.gold}>{APP_NAME}</Text>
+                    <Text color="gray">v{APP_VERSION}</Text>
                 </Box>
                 <Box height={1} />
                 <Box flexDirection="row">
                     <Box width={12}><Text color="gray">Workspace:</Text></Box>
-                    <Text color="white">{displayPath}</Text>
+                    <Text>{displayPath}</Text>
                     {gitBranch && (
-                        <Text color="magenta">
+                        <Text color={BRAND.berry}>
                             {' '}({gitBranch}{unstagedCount > 0 ? ` · ${unstagedCount} modified` : ''})
                         </Text>
                     )}
@@ -250,13 +375,13 @@ export const WelcomeMessage = React.memo(
                 {ecosystem && (
                     <Box flexDirection="row">
                         <Box width={12}><Text color="gray">Ecosystem:</Text></Box>
-                        <Text color="yellow">{ecosystem}</Text>
+                        <Text color={BRAND.butter}>{ecosystem}</Text>
                     </Box>
                 )}
                 {displayModel && (
                     <Box flexDirection="row">
                         <Box width={12}><Text color="gray">Model:</Text></Box>
-                        <Text color="cyan">{displayModel}</Text>
+                        <Text color={BRAND.gold}>{displayModel}</Text>
                         {displayProvider && <Text color="gray"> · {displayProvider}</Text>}
                     </Box>
                 )}
@@ -269,14 +394,14 @@ export const WelcomeMessage = React.memo(
                         <Text color="gray" dimColor>SUGGESTED PROMPTS</Text>
                         {suggestedPrompts.map((prompt, idx) => (
                             <Box key={idx} flexDirection="row">
-                                <Text color="cyan" bold>› </Text>
+                                <Text color={BRAND.gold} bold>› </Text>
                                 <Text color="gray">"{prompt}"</Text>
                             </Box>
                         ))}
                     </>
                 )}
                 <Box height={1} />
-                <Text color="gray" italic>Type your message or / for commands</Text>
+                <Text color="gray" italic>Type a prompt to start baking, or / for commands</Text>
             </Box>
         );
 
@@ -291,7 +416,7 @@ export const WelcomeMessage = React.memo(
         }
 
         const wideElement = (
-            <Box flexDirection="row" gap={2} marginBottom={1} alignItems="flex-start">
+            <Box flexDirection="row" gap={2} marginBottom={1} alignItems="center">
                 <ShadedAsciiArt content={content} />
                 {card}
             </Box>
@@ -314,6 +439,7 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
     model?: string;
     compactedCount: number;
 }) {
+    useThemeCacheKey();
     const timeString = timestamp
         ? new Date(timestamp).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" })
         : "";
@@ -328,7 +454,7 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
         <Box flexDirection="column" marginBottom={1}>
             <Box flexDirection="row" gap={1} justifyContent="center">
                 <Text color="gray">{"─".repeat(3)}</Text>
-                <Text color="magenta" bold>⟐ Conversation Compacted</Text>
+                <Text color={BRAND.berry} bold>⟐ Conversation Compacted</Text>
                 <Text color="gray">{"─".repeat(3)}</Text>
             </Box>
             <Box flexDirection="row" gap={1} justifyContent="center">
@@ -344,7 +470,7 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
                 borderTop={false}
                 borderBottom={false}
                 borderRight={false}
-                borderColor="magenta"
+                borderColor={BRAND.berry}
                 borderStyle="bold"
             >
                 <Text color="gray" wrap="wrap">{displayedSummary}</Text>
@@ -360,12 +486,13 @@ export const CompactionMessage = React.memo(function CompactionMessage({ summary
 
 export const UserMessage = React.memo(
     function UserMessage({ content, metadata }: { content: string; metadata?: { time?: string; model?: string; duration?: number } | undefined }) {
+        useThemeCacheKey();
         const timeString = metadata?.time ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
         const displayContent = React.useMemo(() => (content || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n'), [content]);
         return (
             <Box flexDirection="column" marginBottom={1}>
                 <Box flexDirection="row" gap={1}>
-                    <Text color="blue" bold>You:</Text>
+                    <Text color={BRAND.warmUser} bold>You:</Text>
                     {timeString && <Text color="blackBright">{timeString}</Text>}
                 </Box>
                 <Text wrap="wrap">{displayContent}</Text>
@@ -392,6 +519,7 @@ export interface AssistantMessageProps {
 
 export const AssistantMessage = React.memo(
     function AssistantMessage({ content, metadata, provider, thinking, isExpanded = false }: AssistantMessageProps) {
+        useThemeCacheKey();
         const labelItems = [provider, metadata?.model].filter(Boolean);
         if (metadata?.duration) {
             labelItems.push(`${(metadata.duration / 1000).toFixed(1)}s`);
@@ -441,7 +569,7 @@ export const AssistantMessage = React.memo(
                                 <Text color="grey">{trimmedThinking}</Text>
                                 <Box marginTop={1}>
                                     <Text color="blackBright" italic>
-                                        Press <Text color="cyan" bold>Ctrl+O</Text> to collapse thinking.
+                                        Press <Text color={BRAND.gold} bold>Ctrl+O</Text> to collapse thinking.
                                     </Text>
                                 </Box>
                             </>
@@ -449,7 +577,7 @@ export const AssistantMessage = React.memo(
                             <Box flexDirection="row" gap={1} flexWrap="wrap">
                                 <Text color="gray">▸</Text>
                                 <Text color="blackBright" bold>
-                                    {isStreaming ? "Thinking..." : "Thought"}
+                                    {isStreaming ? "Folding layers…" : "Thought"}
                                 </Text>
                                 {lineCount > 0 && (
                                     <Text color="blackBright">
@@ -463,7 +591,7 @@ export const AssistantMessage = React.memo(
                                 )}
                                 <Text color="blackBright">·</Text>
                                 <Text color="blackBright">
-                                    Press <Text color="cyan" bold>Ctrl+O</Text> to expand
+                                    Press <Text color={BRAND.gold} bold>Ctrl+O</Text> to expand
                                 </Text>
                             </Box>
                         )}
@@ -519,26 +647,33 @@ export function resolveCommandVariant(content: string, explicit?: CommandMessage
     return "info";
 }
 
-const COMMAND_VARIANT_STYLES: Record<CommandMessageVariant, { color: string; icon: string; title: string }> = {
-    info: { color: "cyan", icon: "\u25c6", title: "System" },
-    success: { color: "green", icon: "\u2713", title: "System" },
-    warning: { color: "yellow", icon: "!", title: "System \u00b7 Notice" },
-    error: { color: "red", icon: "\u2717", title: "System \u00b7 Error" },
-};
+function getCommandVariantStyle(variant: CommandMessageVariant): { color: string; icon: string; title: string } {
+    switch (variant) {
+        case "info":
+            return { color: BRAND.gold, icon: "\u25c6", title: "System" };
+        case "success":
+            return { color: BRAND.baked, icon: "\u2713", title: "System" };
+        case "warning":
+            return { color: BRAND.butter, icon: "!", title: "System \u00b7 Notice" };
+        case "error":
+            return { color: BRAND.danger, icon: "\u2717", title: "System \u00b7 Error" };
+    }
+}
 
 export const CommandMessage = React.memo(
     function CommandMessage({ content, metadata }: { content: string; metadata?: CommandMessageMetadata | undefined }) {
+        useThemeCacheKey();
         const timeString = metadata?.time
             ? new Date(metadata.time).toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" })
             : new Date().toLocaleString("en-US", { hour: "2-digit", minute: "2-digit" });
         const variant = resolveCommandVariant(content, metadata?.commandType);
-        const theme = COMMAND_VARIANT_STYLES[variant];
+        const theme = getCommandVariantStyle(variant);
         const normalized = (content || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
         const lines = normalized.split("\n");
         while (lines.length > 1 && lines[lines.length - 1]!.trim().length === 0) {
             lines.pop();
         }
-        const bodyColor = variant === "error" ? "red" : undefined;
+        const bodyColor = variant === "error" ? BRAND.danger : undefined;
 
         return (
             <Box flexDirection="column" marginBottom={1}>
@@ -628,7 +763,7 @@ function TaskToolMessage({
     if (toolName === 'get_tasks') {
         return (
             <Box gap={1} flexDirection="row">
-                <Text color={"cyan"} bold>
+                <Text color={BRAND.gold} bold>
                     {toolName}
                 </Text>
             </Box>
@@ -649,11 +784,11 @@ function TaskToolMessage({
         return (
             <Box gap={1} flexDirection="column">
                 <Box gap={1} flexDirection="row" flexWrap="wrap">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     {isMultiDelete ? (
-                        <Text color="yellow">{ids.length} tasks</Text>
+                        <Text color={BRAND.butter}>{ids.length} tasks</Text>
                     ) : (
                         <Text wrap="truncate-end">{singleName}</Text>
                     )}
@@ -724,11 +859,11 @@ function TaskToolMessage({
     return (
         <Box gap={1} flexDirection="column">
             <Box gap={1} flexDirection="row" flexWrap="wrap">
-                <Text color={"cyan"} bold>
+                <Text color={BRAND.gold} bold>
                     {toolName}
                 </Text>
                 {isMulti ? (
-                    <Text color="yellow">{items.length} tasks</Text>
+                    <Text color={BRAND.butter}>{items.length} tasks</Text>
                 ) : (
                     <Text wrap="truncate-end">{name}</Text>
                 )}
@@ -757,6 +892,7 @@ function TaskToolMessage({
 
 export const ToolMessage = React.memo(
     function ToolMessage({ toolName, args, isExpanded = false, status, durationMs, task, tasks, batch }: { toolName: string; args: Record<string, any>; isExpanded?: boolean; status?: ToolStatus | undefined; durationMs?: number | undefined; task?: Task | undefined; tasks?: Task[] | undefined; batch?: Task[] | undefined }) {
+    useThemeCacheKey();
 
     const inner = (() => {
     switch (toolName) {
@@ -764,7 +900,7 @@ export const ToolMessage = React.memo(
         case 'dispatch_subagent':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -781,7 +917,7 @@ export const ToolMessage = React.memo(
             }
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -793,7 +929,7 @@ export const ToolMessage = React.memo(
         case 'abort_subagent':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -848,7 +984,7 @@ export const ToolMessage = React.memo(
         case 'grep':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -859,7 +995,7 @@ export const ToolMessage = React.memo(
         case 'switch_agent_mode':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -883,7 +1019,7 @@ export const ToolMessage = React.memo(
             return (
                 <Box flexDirection="column">
                     <Box gap={1} flexDirection="row" flexWrap="wrap">
-                        <Text color="cyan" bold>
+                        <Text color={BRAND.gold} bold>
                             {toolName}
                         </Text>
                         <Text>
@@ -928,7 +1064,7 @@ export const ToolMessage = React.memo(
             const seconds = args?.seconds != null ? `${args.seconds}s` : '';
             return (
                 <Box gap={1} flexDirection="row" flexWrap="wrap">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -940,7 +1076,7 @@ export const ToolMessage = React.memo(
         case 'write_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -951,7 +1087,7 @@ export const ToolMessage = React.memo(
         case 'append_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -962,7 +1098,7 @@ export const ToolMessage = React.memo(
         case 'create_directory':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -973,7 +1109,7 @@ export const ToolMessage = React.memo(
         case 'delete_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -996,7 +1132,7 @@ export const ToolMessage = React.memo(
             return (
                 <Box gap={1} flexDirection="column">
                     <Box gap={1} flexDirection="row" flexWrap="wrap">
-                        <Text color={"cyan"} bold>
+                        <Text color={BRAND.gold} bold>
                             {toolName}
                         </Text>
                         <Text>
@@ -1008,7 +1144,7 @@ export const ToolMessage = React.memo(
                             )}
                         </Text>
                         {cwdInfo ? <Text color="gray">{cwdInfo}</Text> : null}
-                        {bgInfo ? <Text color="yellow">{bgInfo}</Text> : null}
+                        {bgInfo ? <Text color={BRAND.butter}>{bgInfo}</Text> : null}
                     </Box>
                     {isExpanded && isLong && (
                         <Box paddingLeft={2}>
@@ -1021,7 +1157,7 @@ export const ToolMessage = React.memo(
         case 'manage_shell':
             return (
                 <Box gap={1} flexDirection="row" flexWrap="wrap">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1033,7 +1169,7 @@ export const ToolMessage = React.memo(
         case 'list_shell':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                 </Box>
@@ -1041,7 +1177,7 @@ export const ToolMessage = React.memo(
         case 'read_file':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1057,7 +1193,7 @@ export const ToolMessage = React.memo(
         case 'list_directory':
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>
@@ -1089,7 +1225,7 @@ export const ToolMessage = React.memo(
             return (
                 <Box gap={1} flexDirection="column">
                     <Box gap={1} flexDirection="row">
-                        <Text color={"cyan"} bold>
+                        <Text color={BRAND.gold} bold>
                             {toolName}
                         </Text>
                         <Text>
@@ -1097,10 +1233,10 @@ export const ToolMessage = React.memo(
                         </Text>
                         {!isExpanded && (
                             <>
-                                <Text color="green">
+                                <Text color={BRAND.baked}>
                                     + {addDiffCount}
                                 </Text>
-                                <Text color="red">
+                                <Text color={BRAND.danger}>
                                     - {removeDiffCount}
                                 </Text>
                             </>
@@ -1117,7 +1253,7 @@ export const ToolMessage = React.memo(
         default:
             return (
                 <Box gap={1} flexDirection="row">
-                    <Text color={"cyan"} bold>
+                    <Text color={BRAND.gold} bold>
                         {toolName}
                     </Text>
                     <Text>

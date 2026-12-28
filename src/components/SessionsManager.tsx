@@ -4,6 +4,7 @@ import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { useSessionsManager } from '../hooks/useSessionsManager.js';
 import { formatCost } from '../helpers/pricing.js';
 import type { Session, SessionSummary } from '../state/sessions.js';
+import { BRAND } from '../constants/theme.js';
 
 interface SessionsManagerProps {
     activeSessionId: string;
@@ -145,12 +146,12 @@ export function SessionsManager({
     const canScrollDown = contentHeight - scrollOffset > viewportHeight;
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={1}>
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color="cyan">Sessions ({sessions.length})</Text>
+                <Text bold color={BRAND.gold}>Sessions ({sessions.length})</Text>
                 <Box>
-                    {canScrollUp && <Text color="yellow">↑ </Text>}
-                    {canScrollDown && <Text color="yellow">↓ </Text>}
+                    {canScrollUp && <Text color={BRAND.butter}>↑ </Text>}
+                    {canScrollDown && <Text color={BRAND.butter}>↓ </Text>}
                 </Box>
             </Box>
 
@@ -162,9 +163,9 @@ export function SessionsManager({
                     onViewportSizeChange={(s) => setViewportHeight(s.height)}
                 >
                     {loading ? (
-                        <Text color="yellow">Loading sessions...</Text>
+                        <Text color={BRAND.butter}>Loading sessions…</Text>
                     ) : sessions.length === 0 ? (
-                        <Text color="yellow">No sessions found.</Text>
+                        <Text color={BRAND.butter}>No sessions found.</Text>
                     ) : (
                         sessions.map((s, idx) => (
                             <SessionRow
@@ -182,25 +183,25 @@ export function SessionsManager({
 
             {/* Delete confirmation */}
             {deleteConfirm && (
-                <Box flexDirection="column" borderStyle="round" borderColor="red" paddingX={1}>
-                    <Text bold color="red">
+                <Box flexDirection="column" borderStyle="round" borderColor={BRAND.danger} paddingX={1}>
+                    <Text bold color={BRAND.danger}>
                         Delete session "{sessions.find(s => s.id === deleteConfirm)?.title || deleteConfirm}"?
                     </Text>
                     <Text color="gray">This removes its history from the list. Session files in ~/.lite-code are kept.</Text>
                     <Box flexDirection="row">
-                        <Text color="green">[y] Yes</Text>
-                        <Text color="red">  [n] No</Text>
+                        <Text color={BRAND.baked}>[y] Yes</Text>
+                        <Text color={BRAND.danger}>  [n] No</Text>
                     </Box>
                 </Box>
             )}
 
             <Box flexDirection="column">
-                {error && <Text color="red">{error}</Text>}
-                {busyMessage && <Text color="yellow">{busyMessage}</Text>}
+                {error && <Text color={BRAND.danger}>{error}</Text>}
+                {busyMessage && <Text color={BRAND.butter}>{busyMessage}</Text>}
             </Box>
 
             <Box flexDirection="row">
-                <Text color="gray" wrap="truncate-end">↑↓ navigate · <Text bold color="green">Enter</Text> resume · <Text bold color="cyan">n</Text> new · <Text bold color="cyan">r</Text> refresh · <Text bold color="red">d</Text> delete · <Text bold color="red">Esc</Text> close</Text>
+                <Text color="gray" wrap="truncate-end">↑↓ navigate · <Text bold color={BRAND.baked}>Enter</Text> resume · <Text bold color={BRAND.gold}>n</Text> new · <Text bold color={BRAND.gold}>r</Text> refresh · <Text bold color={BRAND.danger}>d</Text> delete · <Text bold color={BRAND.danger}>Esc</Text> close</Text>
             </Box>
         </Box>
     );
@@ -232,20 +233,20 @@ function SessionRow({
     return (
         <Box flexDirection="column">
             <Box flexDirection="row">
-                <Text color={isSelected ? 'green' : 'gray'}>{isSelected ? '> ' : '  '}</Text>
+                <Text color={isSelected ? BRAND.gold : 'gray'}>{isSelected ? '› ' : '  '}</Text>
                 <Box width={labelColWidth}>
-                    <Text bold={isSelected || isActive} color={isSelected || isActive ? 'green' : 'white'}>
+                    <Text bold={isSelected || isActive} {...(isSelected ? { color: BRAND.gold } : isActive ? { color: BRAND.baked } : {})}>
                         {displayLabel.length > labelColWidth ? displayLabel.slice(0, labelColWidth - 1) + '…' : displayLabel}
                     </Text>
                 </Box>
-                <Text color={isActive ? 'green' : 'gray'}>
+                <Text color={isActive ? BRAND.baked : 'gray'}>
                     {isActive ? '● active' : `${session.messageCount} msgs`}
                 </Text>
                 <Text color="gray"> · {formatRelativeTime(session.updatedAt)}</Text>
             </Box>
             {isSelected && (
                 <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
-                    {session.title && <Text color="cyan">{session.title}</Text>}
+                    {session.title && <Text color={BRAND.gold}>{session.title}</Text>}
                     <Text color="gray">ID: {session.id}{projectName ? ` · ${clip(projectName)}` : ''}</Text>
                     {session.rootPath && <Text color="gray">{clip(session.rootPath)}</Text>}
                     <Text color="gray">

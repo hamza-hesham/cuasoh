@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { render, Box, Text, useInput } from 'ink';
 import * as fs from 'fs';
 import { loadConfig, saveConfig, validateToolOutputLimit } from './config.js';
@@ -15,6 +15,11 @@ import { captureStartupEnv } from './helpers/startupEnv.js';
 import { setupTools } from './tools/setup.js';
 import { toolRegistry } from './tools/registry.js';
 import { flushUsage } from './state/usageStore.js';
+import {
+    BRAND,
+    setThemePreference,
+    themeStore,
+} from './constants/theme.js';
 
 const CONFIG_FILE = getConfigFile();
 
@@ -28,6 +33,7 @@ function isConfiguredSync(): boolean {
 }
 
 function Root() {
+    useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot, themeStore.getSnapshot);
     const [config, setConfig] = React.useState<Awaited<ReturnType<typeof loadConfig>> | null>(null);
     const [loading, setLoading] = React.useState(true);
 
@@ -75,6 +81,9 @@ function Root() {
                     toolRegistry.setGlobalPolicy({ maxChars: validated });
                 }
             }
+            if (c?.settings?.theme) {
+                setThemePreference(c.settings.theme);
+            }
             setConfig(c);
             setLoading(false);
         });
@@ -95,7 +104,7 @@ function Root() {
     if (loading) {
         return (
             <Box flexDirection="column" paddingX={1}>
-                <Text color="cyan">Loading...</Text>
+                <Text color={BRAND.gold}>Preheating Cuasoh Code…</Text>
             </Box>
         );
     }

@@ -6,6 +6,7 @@ import { useShellTasks } from "../hooks/useShellTasks.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { formatCwd } from "./Footer.js";
 import type { ShellTask } from "../tools/shell/ShellTaskManager.js";
+import { BRAND } from "../constants/theme.js";
 
 function formatDuration(ms: number): string {
     const seconds = Math.floor(ms / 1000);
@@ -23,15 +24,15 @@ function clipLine(text: string, maxWidth: number): string {
 function StatusIcon({ status }: { status: ShellTask['status'] }) {
     switch (status) {
         case 'running':
-            return <Text color="cyan"><Spinner type="dots" /></Text>;
+            return <Text color={BRAND.gold}><Spinner type="dots" /></Text>;
         case 'completed':
-            return <Text color="green">✓</Text>;
+            return <Text color={BRAND.baked}>✓</Text>;
         case 'failed':
-            return <Text color="red">✗</Text>;
+            return <Text color={BRAND.danger}>✗</Text>;
         case 'killed':
-            return <Text color="yellow">⊘</Text>;
+            return <Text color={BRAND.butter}>⊘</Text>;
         case 'timed_out':
-            return <Text color="magenta">⏱</Text>;
+            return <Text color={BRAND.berry}>⏱</Text>;
     }
 }
 
@@ -63,15 +64,15 @@ function ShellTaskRow({ task, terminalWidth }: { task: ShellTask; terminalWidth:
                     <Box flexShrink={0}>
                         <StatusIcon status={task.status} />
                     </Box>
-                    <Text bold color="white">{task.id}</Text>
-                    <Text color={isMainOwner ? "blue" : "magenta"}>[{task.owner || 'main'}]</Text>
-                    {!isNarrow && <Text color="cyan">[{task.shell}]</Text>}
+                    <Text bold>{task.id}</Text>
+                    <Text color={isMainOwner ? BRAND.warmUser : BRAND.berry}>[{task.owner || 'main'}]</Text>
+                    {!isNarrow && <Text color={BRAND.gold}>[{task.shell}]</Text>}
                 </Box>
                 <Box flexDirection="row" gap={1} flexShrink={0} marginLeft={1}>
                     {terminalWidth >= 75 && <Text color="gray">({task.status})</Text>}
                     <Text color="gray">{formatDuration(elapsed)}</Text>
                     {task.exitCode !== undefined && task.exitCode !== null && (
-                        <Text color={task.exitCode === 0 ? "green" : "red"}>exit:{task.exitCode}</Text>
+                        <Text color={task.exitCode === 0 ? BRAND.baked : BRAND.danger}>exit:{task.exitCode}</Text>
                     )}
                 </Box>
             </Box>
@@ -80,7 +81,7 @@ function ShellTaskRow({ task, terminalWidth }: { task: ShellTask; terminalWidth:
                     <Box flexShrink={0}><Text color="gray">└ </Text></Box>
                     <Box flexShrink={1}>
                         <Text wrap="truncate-end">
-                            <Text color="yellow">"{cmdText}"</Text>
+                            <Text color={BRAND.butter}>"{cmdText}"</Text>
                             {cwdLabel && !isNarrow && (
                                 <Text color="gray"> in {clipLine(cwdLabel, Math.max(10, Math.floor(maxDetailWidth * 0.4)))}</Text>
                             )}
@@ -131,16 +132,16 @@ export function ShellTasksView({
     const total = tasks.length;
 
     return (
-        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
+        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderColor={BRAND.amber} borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
             <Box flexDirection="row" justifyContent="space-between" width="100%">
                 <Box flexDirection="row" gap={2} flexShrink={1}>
-                    <Text bold color="cyan" wrap="truncate-end">
+                    <Text bold color={BRAND.gold} wrap="truncate-end">
                         {isNarrow ? `Shell (${running}/${total})` : `Shell Tasks (${running} running / ${total} total)`}
                     </Text>
                 </Box>
                 <Box flexShrink={0} marginLeft={1}>
-                    {canScrollUp && <Text color="yellow">↑ </Text>}
-                    {canScrollDown && <Text color="yellow">↓ </Text>}
+                    {canScrollUp && <Text color={BRAND.butter}>↑ </Text>}
+                    {canScrollDown && <Text color={BRAND.butter}>↓ </Text>}
                     <Text color="gray">
                         {isNarrow ? "(Esc)" : "(Esc to exit, ↑↓ scroll)"}
                     </Text>

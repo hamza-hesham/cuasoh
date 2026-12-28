@@ -5,6 +5,7 @@ import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
 import { getModeColor } from './ui/modeColors.js';
 import { formatCost } from '../helpers/pricing.js';
+import { BRAND } from '../constants/theme.js';
 import path from 'path';
 import os from 'os';
 
@@ -46,34 +47,34 @@ export function getEffortColor(effort: string): string {
             return 'gray';
         case 'minimal':
         case 'min':
-            return 'blue';
+            return BRAND.butter;
         case 'low':
-            return 'cyan';
+            return BRAND.gold;
         case 'medium':
         case 'med':
-            return 'green';
+            return BRAND.baked;
         case 'high':
-            return 'yellow';
+            return BRAND.buildAmber;
         case 'xhigh':
         case 'extra-high':
         case 'extra_high':
         case 'very-high':
         case 'very_high':
-            return 'red';
+            return BRAND.danger;
         case 'max':
         case 'maximum':
-            return 'magenta';
+            return BRAND.berry;
         default: {
             const num = Number(normalized);
             if (!isNaN(num)) {
                 if (num === 0) return 'gray';
-                if (num <= 2000) return 'cyan';
-                if (num <= 8000) return 'green';
-                if (num <= 32000) return 'yellow';
-                if (num <= 64000) return 'red';
-                return 'magenta';
+                if (num <= 2000) return BRAND.gold;
+                if (num <= 8000) return BRAND.baked;
+                if (num <= 32000) return BRAND.buildAmber;
+                if (num <= 64000) return BRAND.danger;
+                return BRAND.berry;
             }
-            return 'magenta';
+            return BRAND.berry;
         }
     }
 }
@@ -136,16 +137,16 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     const leftModeLine = (
         <Text wrap="truncate-end">
             <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
-            {!isSkip && isAuto && <Text color="green" bold> · auto</Text>}
-            {isSkip && <Text color="yellow" bold> · skip-permissions</Text>}
+            {!isSkip && isAuto && <Text color={BRAND.baked} bold> · auto</Text>}
+            {isSkip && <Text color={BRAND.buildAmber} bold> · skip-permissions</Text>}
         </Text>
     );
 
     const leftSingleLineContent = (
         <Text wrap="truncate-end">
             <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
-            {!isSkip && isAuto && <Text color="green" bold> · auto</Text>}
-            {isSkip && <Text color="yellow" bold> · skip-permissions</Text>}
+            {!isSkip && isAuto && <Text color={BRAND.baked} bold> · auto</Text>}
+            {isSkip && <Text color={BRAND.buildAmber} bold> · skip-permissions</Text>}
             <Text color="gray"> · {cwdDisplay}</Text>
         </Text>
     );
@@ -162,15 +163,15 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     const renderTokenMetricsContent = (includeCost: boolean) => (
         <>
             <Text color="gray">{ctxPercent}% ctx · </Text>
-            <Text color="yellow" bold>↑ {tokensIn}</Text>
+            <Text color={BRAND.butter} bold>↑ {tokensIn}</Text>
             {cacheSegment && (
-                <Text color="cyan" bold>{cacheSegment}</Text>
+                <Text color={BRAND.gold} bold>{cacheSegment}</Text>
             )}
-            <Text color="green" bold> ↓ {tokensOut}</Text>
+            <Text color={BRAND.baked} bold> ↓ {tokensOut}</Text>
             {includeCost && costDisplay && (
                 <>
                     <Text color="gray"> · </Text>
-                    <Text color="magenta" bold>{costDisplay}</Text>
+                    <Text color={BRAND.berry} bold>{costDisplay}</Text>
                 </>
             )}
         </>
@@ -178,7 +179,8 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
 
     const modelMetricsContent = (
         <>
-            <Text color="gray">{provider} · {model}</Text>
+            <Text color="gray">{provider} · </Text>
+            <Text>{model}</Text>
             {effort && (
                 <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
             )}

@@ -1,10 +1,7 @@
 import { DEFAULT_AGENT_MODE, type AgentMode } from "../../core/modes.js";
-
-const MODE_COLORS: Record<AgentMode, string> = {
-    plan: "yellow",
-    build: "cyan",
-};
+import { BRAND } from "../../constants/theme.js";
 
 export function getModeColor(mode: AgentMode | undefined): string {
-    return MODE_COLORS[mode ?? DEFAULT_AGENT_MODE];
+    const resolved: AgentMode = mode ?? DEFAULT_AGENT_MODE;
+    return resolved === "plan" ? BRAND.butter : BRAND.buildAmber;
 }

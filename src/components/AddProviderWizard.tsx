@@ -16,6 +16,7 @@ import { getRegistryProvider, getRegistryProviderModels } from '../helpers/provi
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { useListSearch } from '../hooks/useListSearch.js';
 import { SearchField } from './ui/SearchField.js';
+import { BRAND } from '../constants/theme.js';
 
 export interface AddProviderResult {
     providerName: string;
@@ -281,12 +282,12 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                 terminalHeight={terminalHeight}
                 terminalWidth={terminalWidth}
                 title={`Select a default model for ${resolvedDisplayName || resolvedName}:`}
-                titleColor="cyan"
+                titleColor={BRAND.gold}
                 actionVerb="select"
                 borderStyle="single"
                 borderLeft={false}
                 borderRight={false}
-                borderColor="cyan"
+                borderColor={BRAND.amber}
                 paddingX={1}
                 paddingY={1}
                 onSelect={(m) => finalize(m.name)}
@@ -301,12 +302,12 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
             borderStyle="single"
             borderLeft={false}
             borderRight={false}
-            borderColor="cyan"
+            borderColor={BRAND.amber}
             paddingX={1}
             width="100%"
         >
             <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color="cyan">Add Provider</Text>
+                <Text bold color={BRAND.gold}>Add Provider</Text>
             </Box>
             <Text color="gray">Register an OpenAI-compatible endpoint (Groq, OpenRouter, LM Studio, ...)</Text>
 
@@ -334,7 +335,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
                         <Box flexDirection="column" paddingY={0}>
                             {filteredProviders.length === 0 ? (
-                                <Text color="yellow">No providers match "{providerSearch.query}".</Text>
+                                <Text color={BRAND.butter}>No providers match "{providerSearch.query}".</Text>
                             ) : (
                                 visibleProviders.map((p, i) => {
                                     const realIndex = startIndex + i;
@@ -348,11 +349,11 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
                                     return (
                                         <Box key={p.name} flexDirection="row">
-                                            <Text color={isSelected ? 'green' : 'white'} bold={isSelected}>
-                                                {isSelected ? '> ' : '  '}
+                                            <Text color={isSelected ? BRAND.gold : 'gray'} bold={isSelected}>
+                                                {isSelected ? '› ' : '  '}
                                             </Text>
                                             <Box width={nameColWidth}>
-                                                <Text color={isSelected ? 'green' : 'white'} bold={isSelected}>
+                                                <Text {...(isSelected ? { color: BRAND.gold } : {})} bold={isSelected}>
                                                     {p.displayName}
                                                 </Text>
                                             </Box>
@@ -360,7 +361,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                                                 <Text color="gray" dimColor>{desc}</Text>
                                             ) : null}
                                             {env?.envKeyValue && (
-                                                <Text color="magenta"> (key in {env.envKeyName})</Text>
+                                                <Text color={BRAND.berry}> (key in {env.envKeyName})</Text>
                                             )}
                                         </Box>
                                     );
@@ -370,7 +371,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
                         <Box marginTop={0}>
                             <Text color="gray">
-                                ↑↓ navigate · <Text bold color="green">Enter</Text> select · <Text bold color="green">/</Text> search · <Text bold color="red">Esc</Text> cancel ({providerIndex + 1}/{filteredProviders.length})
+                                ↑↓ navigate · <Text bold color={BRAND.baked}>Enter</Text> select · <Text bold color={BRAND.gold}>/</Text> search · <Text bold color={BRAND.danger}>Esc</Text> cancel ({providerIndex + 1}/{filteredProviders.length})
                             </Text>
                         </Box>
                     </Box>
@@ -379,10 +380,10 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
             {step === 'name' && (
                 <Box flexDirection="column" marginTop={1}>
-                    <Text bold color="green">Provider name:</Text>
+                    <Text bold color={BRAND.gold}>Provider name:</Text>
                     <Text color="gray">A unique identifier (e.g. lmstudio, localai, vllm)</Text>
                     <Box marginY={1}>
-                        <Text color="green" bold>{'> '}</Text>
+                        <Text color={BRAND.gold} bold>{'› '}</Text>
                         <TextInput
                             key="name"
                             placeholder="lmstudio"
@@ -396,10 +397,10 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
             {step === 'baseUrl' && (
                 <Box flexDirection="column" marginTop={1}>
-                    <Text bold color="green">Base URL ({resolvedDisplayName || resolvedName}):</Text>
+                    <Text bold color={BRAND.gold}>Base URL ({resolvedDisplayName || resolvedName}):</Text>
                     <Text color="gray">OpenAI-compatible endpoint. Leave blank for default ({resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}).</Text>
                     <Box marginY={1}>
-                        <Text color="green" bold>{'> '}</Text>
+                        <Text color={BRAND.gold} bold>{'› '}</Text>
                         <TextInput
                             key="baseUrl"
                             placeholder={resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}
@@ -415,16 +416,16 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                 const detected = detectEnvForProvider(resolvedName);
                 return (
                     <Box flexDirection="column" marginTop={1}>
-                        <Text bold color="green">API key ({resolvedDisplayName || resolvedName}):</Text>
+                        <Text bold color={BRAND.gold}>API key ({resolvedDisplayName || resolvedName}):</Text>
                         {detected?.envKeyValue ? (
-                            <Text color="cyan">
+                            <Text color={BRAND.gold}>
                                 Detected in {detected.envKeyName} ({maskKey(detected.envKeyValue)}). Press Enter to use, or enter a new key:
                             </Text>
                         ) : (
                             <Text color="gray">Stored in config.json. Leave blank if not required by your local endpoint.</Text>
                         )}
                         <Box marginY={1}>
-                            <Text color="green" bold>{'> '}</Text>
+                            <Text color={BRAND.gold} bold>{'› '}</Text>
                             <TextInput
                                 key="apiKey"
                                 placeholder={detected?.envKeyValue ? `[Use ${detected.envKeyName}]` : "sk-... (optional)"}
@@ -439,17 +440,17 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
             {step === 'test' && loading && (
                 <Box flexDirection="column" marginY={1}>
-                    <Text color="yellow">Testing connection to {resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}...</Text>
+                    <Text color={BRAND.butter}>Testing connection to {resolvedBaseUrl || defaultBaseUrlFor(resolvedName)}…</Text>
                     <Text color="gray">Fetching models from endpoint. Esc to cancel.</Text>
                 </Box>
             )}
 
             {step === 'customModels' && (
                 <Box flexDirection="column" marginTop={1}>
-                    <Text bold color="yellow">Failed to auto-detect models. Enter models manually:</Text>
+                    <Text bold color={BRAND.butter}>Failed to auto-detect models. Enter models manually:</Text>
                     <Text color="gray">Comma-separated list (e.g. llama-3.1-70b, mixtral-8x7b)</Text>
                     <Box marginY={1}>
-                        <Text color="green" bold>{'> '}</Text>
+                        <Text color={BRAND.gold} bold>{'› '}</Text>
                         <TextInput
                             key="customModels"
                             placeholder="model-a, model-b"
@@ -463,7 +464,7 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
 
             {error && (
                 <Box flexDirection="column" marginTop={1}>
-                    <Text color="red">{error}</Text>
+                    <Text color={BRAND.danger}>{error}</Text>
                 </Box>
             )}
         </Box>

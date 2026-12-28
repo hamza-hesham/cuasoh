@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
+import { BRAND } from '../../constants/theme.js';
 
 interface SearchFieldProps {
     query: string;
@@ -33,15 +34,15 @@ export function SearchField({
         <Box flexDirection="row" justifyContent="space-between">
             {isSearching ? (
                 <Box flexDirection="row">
-                    <Text color="green" bold>{'/'}</Text>
-                    <Text color="white">{query}</Text>
-                    <Text color="green">█</Text>
+                    <Text color={BRAND.gold} bold>{'/'}</Text>
+                    <Text>{query}</Text>
+                    <Text color={BRAND.gold}>█</Text>
                 </Box>
             ) : query ? (
                 // A filter is applied but the field is not being edited.
                 <Box flexDirection="row">
-                    <Text color="green" bold>{'/'}</Text>
-                    <Text color="white">{query}</Text>
+                    <Text color={BRAND.gold} bold>{'/'}</Text>
+                    <Text>{query}</Text>
                 </Box>
             ) : (
                 <Box flexDirection="row">
