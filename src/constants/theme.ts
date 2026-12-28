@@ -37,12 +37,12 @@ export interface ThemePalette {
 
 export const DARK_PALETTE: ThemePalette = {
     build: '#E07A5F',
-    plan: '#81B29A',
-    focus: '#E8B87D',
+    plan: '#4ADE80',
+    focus: '#F5B041',
     border: '#5C4638',
     muted: '#A68A74',
     meta: '#D47490',
-    danger: '#E05A5A',
+    danger: '#F87171',
     highlight: '#FFF1CC',
     shimmer: '#FFFBEB',
     diffAddBg: '#0d2818',
@@ -56,12 +56,12 @@ export const DARK_PALETTE: ThemePalette = {
  */
 export const LIGHT_PALETTE: ThemePalette = {
     build: '#A84A2A',
-    plan: '#2E6F56',
-    focus: '#9A5B1A',
+    plan: '#15803D',
+    focus: '#B45309',
     border: '#D6C7B8',
     muted: '#7C6657',
     meta: '#9E3A5E',
-    danger: '#C43B3B',
+    danger: '#DC2626',
     highlight: '#451A03',
     shimmer: '#78350F',
     diffAddBg: '#DCFCE7',
