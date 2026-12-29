@@ -176,7 +176,8 @@ export function extractRunningShellTasks(tasks?: ShellTask[]): string {
         const cmdPreview = t.command ? t.command.replace(/\s+/g, ' ').trim() : '';
         const cwdInfo = t.cwd ? ` | Cwd: ${t.cwd}` : '';
         const ownerInfo = t.owner && t.owner !== 'main' ? ` | Owner: ${t.owner}` : '';
-        text += `- ID: ${t.id} | Command: '${cmdPreview}'${ownerInfo}${cwdInfo} | Status: running\n`;
+        const persistInfo = t.persist ? ' | Persistent' : '';
+        text += `- ID: ${t.id} | Command: '${cmdPreview}'${ownerInfo}${cwdInfo}${persistInfo} | Status: running\n`;
     }
     return text;
 }

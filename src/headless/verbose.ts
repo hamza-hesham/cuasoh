@@ -29,6 +29,7 @@ const SECONDARY_ARG_KEYS = new Set([
     "endLine",
     "cwd",
     "background",
+    "persist",
     "timeout",
     "recursive",
     "caseInsensitive",

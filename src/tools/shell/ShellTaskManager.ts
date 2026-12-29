@@ -1,8 +1,8 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_process';
 import { randomUUID } from 'crypto';
-import { platform } from 'os';
+import { platform, tmpdir } from 'os';
 import path from 'path';
-import { existsSync, statSync } from 'fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync } from 'fs';
 
 /** Maximum output stored per task (1 MB). Older output is truncated. */
 export const MAX_OUTPUT_BYTES = 1024 * 1024;
@@ -12,9 +12,6 @@ export const FOREGROUND_TIMEOUT_MS = 5 * 60 * 1000;
 
 /** Brief wait before detaching an explicit background command to capture immediate output or startup errors. */
 export const BACKGROUND_DETACH_DELAY_MS = 500;
-
-/** Hard timeout for background commands (1 hour). */
-export const ONE_HOUR_MS = 60 * 60 * 1000;
 
 /** Completed tasks are evicted after 30 minutes. */
 export const TASK_TTL_MS = 30 * 60 * 1000;
@@ -42,6 +39,9 @@ export interface ShellTask {
     exitCode?: number | null | undefined;
     startTime?: number | undefined;
     completedAt?: number | undefined;
+    persist?: boolean | undefined;
+    pid?: number | undefined;
+    logFile?: string | undefined;
 }
 
 interface InternalTask extends ShellTask {
@@ -54,9 +54,90 @@ interface InternalTask extends ShellTask {
 interface ActiveExecution {
     process: ChildProcess;
     owner?: string | undefined;
+    persist?: boolean | undefined;
     timeoutTimer?: NodeJS.Timeout | undefined;
     backgroundTimer?: NodeJS.Timeout | undefined;
     flushTimer?: NodeJS.Timeout | undefined;
+    detachNow?: (() => void) | undefined;
+}
+
+function trimTrailingIncompleteUtf8(buf: Buffer): Buffer {
+    let end = buf.byteLength;
+    let i = end;
+    while (i > 0) {
+        const b = buf[i - 1];
+        if (b === undefined || (b & 0xC0) !== 0x80) break;
+        i--;
+    }
+    if (i > 0) {
+        const lead = buf[i - 1];
+        if (lead !== undefined) {
+            let needed = 1;
+            if ((lead & 0xE0) === 0xC0) needed = 2;
+            else if ((lead & 0xF0) === 0xE0) needed = 3;
+            else if ((lead & 0xF8) === 0xF0) needed = 4;
+
+            if ((end - (i - 1)) < needed) {
+                end = i - 1;
+            }
+        }
+    }
+    return buf.subarray(0, end);
+}
+
+function trimLeadingContinuationUtf8(buf: Buffer): Buffer {
+    let start = 0;
+    while (start < buf.byteLength) {
+        const b = buf[start];
+        if (b === undefined || (b & 0xC0) !== 0x80) break;
+        start++;
+    }
+    return buf.subarray(start);
+}
+
+/**
+ * Reads a daemon log file up to `maxBytes`, keeping head + tail (matching HeadTailBuffer)
+ * without loading unbounded log files into memory.
+ */
+export function readLogFileBounded(logFile: string, maxBytes: number = MAX_OUTPUT_BYTES): string {
+    try {
+        const size = statSync(logFile).size;
+        if (size <= 0) return '';
+        if (size <= maxBytes) {
+            return readFileSync(logFile, 'utf8');
+        }
+        const safeMax = Math.max(0, maxBytes);
+        const headBudget = Math.floor(safeMax * 0.25);
+        const tailBudget = safeMax - headBudget;
+        const fd = openSync(logFile, 'r');
+        try {
+            let headBuf: Buffer = Buffer.alloc(0);
+            if (headBudget > 0) {
+                const rawHead = Buffer.alloc(headBudget);
+                const bytesRead = readSync(fd, rawHead, 0, headBudget, 0);
+                headBuf = trimTrailingIncompleteUtf8(rawHead.subarray(0, bytesRead));
+            }
+            let tailBuf: Buffer = Buffer.alloc(0);
+            if (tailBudget > 0) {
+                const tailOffset = Math.max(headBuf.byteLength, size - tailBudget);
+                const tailLen = size - tailOffset;
+                const rawTail = Buffer.alloc(tailLen);
+                const bytesRead = readSync(fd, rawTail, 0, tailLen, tailOffset);
+                tailBuf = trimTrailingIncompleteUtf8(trimLeadingContinuationUtf8(rawTail.subarray(0, bytesRead)));
+            }
+            const omitted = Math.max(0, size - headBuf.byteLength - tailBuf.byteLength);
+            if (omitted === 0) {
+                return headBuf.toString('utf8') + tailBuf.toString('utf8');
+            }
+            return headBuf.toString('utf8')
+                + `\n[… ${omitted.toLocaleString()} bytes omitted from middle …]\n`
+                + tailBuf.toString('utf8');
+        } finally {
+            closeSync(fd);
+        }
+    } catch {
+        return '';
+    }
 }
 
 function takePrefixBytes(str: string, maxBytes: number): { head: string; rest: string; bytes: number } {
@@ -334,6 +415,27 @@ export class ShellTaskManager {
         }
     }
 
+    /** Refresh live output for a running task from its buffer (and daemon log file when `includeDisk` is true). */
+    private refreshTaskOutput(task: InternalTask, includeDisk: boolean = true): void {
+        if (task.status !== 'running') return;
+        if (task.outputBuffer) {
+            task.output = task.outputBuffer.toString();
+        } else if (includeDisk && task.logFile) {
+            task.output = readLogFileBounded(task.logFile);
+        }
+    }
+
+    /** Check whether a detached Unix process group still has any live processes. */
+    private isProcessGroupAlive(pid: number | undefined): boolean {
+        if (!pid || platform() === 'win32') return false;
+        try {
+            process.kill(-pid, 0);
+            return true;
+        } catch (err: any) {
+            return err?.code === 'EPERM';
+        }
+    }
+
     /** Remove completed/failed/killed/timed_out tasks older than TASK_TTL_MS. */
     private evictStale(): void {
         const now = Date.now();
@@ -385,14 +487,25 @@ export class ShellTaskManager {
         }
     }
 
-    /** Terminate all running tasks and executions immediately. */
-    public cleanup(): void {
+    /**
+     * Terminate running tasks and executions immediately.
+     * Persistent tasks (`persist: true`) are detached and left running unless `includePersistent` is true.
+     */
+    public cleanup(includePersistent: boolean = false): void {
         for (const task of this.tasks.values()) {
             if (task.status === 'running') {
-                if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
+                if (task.timeoutTimer) {
+                    clearTimeout(task.timeoutTimer);
+                    task.timeoutTimer = undefined;
+                }
                 if (task.flushTimer) {
                     clearTimeout(task.flushTimer);
                     task.flushTimer = undefined;
+                }
+                if (task.persist && !includePersistent) {
+                    this.refreshTaskOutput(task);
+                    task.process.unref?.();
+                    continue;
                 }
                 this.killProcess(task.process, true);
                 task.status = 'killed';
@@ -400,19 +513,33 @@ export class ShellTaskManager {
                 task.completedAt = Date.now();
                 if (task.outputBuffer) {
                     task.output = task.outputBuffer.toString();
+                } else if (task.logFile) {
+                    task.output = readLogFileBounded(task.logFile);
                 }
             }
         }
-        for (const exec of this.activeExecutions) {
-            if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
-            if (exec.backgroundTimer) clearTimeout(exec.backgroundTimer);
+        for (const exec of Array.from(this.activeExecutions)) {
+            if (exec.timeoutTimer) {
+                clearTimeout(exec.timeoutTimer);
+                exec.timeoutTimer = undefined;
+            }
+            if (exec.backgroundTimer) {
+                clearTimeout(exec.backgroundTimer);
+                exec.backgroundTimer = undefined;
+            }
             if (exec.flushTimer) {
                 clearTimeout(exec.flushTimer);
                 exec.flushTimer = undefined;
             }
+            if (exec.persist && !includePersistent) {
+                exec.process.unref?.();
+                this.activeExecutions.delete(exec);
+                exec.detachNow?.();
+                continue;
+            }
             this.killProcess(exec.process, true);
+            this.activeExecutions.delete(exec);
         }
-        this.activeExecutions.clear();
     }
 
     public execute(
@@ -420,13 +547,15 @@ export class ShellTaskManager {
         maxTimeoutMs?: number,
         background: boolean = false,
         cwd?: string,
-        owner: string = 'main'
+        owner: string = 'main',
+        persist: boolean = false
     ): Promise<string> {
         this.evictStale();
 
-        const isBackground = background === true;
-        const effectiveMaxTimeoutMs = maxTimeoutMs ?? (isBackground ? ONE_HOUR_MS : FOREGROUND_TIMEOUT_MS);
-        if (!Number.isFinite(effectiveMaxTimeoutMs) || effectiveMaxTimeoutMs <= 0) {
+        const isPersist = persist === true;
+        const isBackground = background === true || isPersist;
+        const effectiveMaxTimeoutMs = maxTimeoutMs ?? (isBackground ? undefined : FOREGROUND_TIMEOUT_MS);
+        if (effectiveMaxTimeoutMs !== undefined && (!Number.isFinite(effectiveMaxTimeoutMs) || effectiveMaxTimeoutMs <= 0)) {
             return Promise.resolve('Error: Timeout must be a positive number (in milliseconds).');
         }
 
@@ -449,11 +578,31 @@ export class ShellTaskManager {
         const shell = this.resolveShell();
 
         return new Promise((resolve) => {
+            let preallocatedId: string | undefined;
+            let logFile: string | undefined;
+            let logFd: number | undefined;
             let proc: ChildProcess;
             try {
+                if (isPersist) {
+                    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+                    const logDir = path.join(tmpdir(), uid !== undefined ? `lite-code-daemons-${uid}` : 'lite-code-daemons');
+                    mkdirSync(logDir, { recursive: true, mode: 0o700 });
+                    for (;;) {
+                        preallocatedId = this.generateId();
+                        logFile = path.join(logDir, `${preallocatedId}.log`);
+                        try {
+                            logFd = openSync(logFile, 'ax', 0o600);
+                            break;
+                        } catch (err: any) {
+                            if (err?.code === 'EEXIST') continue;
+                            throw err;
+                        }
+                    }
+                }
                 const spawnOptions: SpawnOptions = {
-                    detached: platform() !== 'win32',
-                    stdio: ['pipe', 'pipe', 'pipe'],
+                    detached: isPersist || platform() !== 'win32',
+                    ...(isPersist ? { windowsHide: true } : {}),
+                    stdio: isPersist && logFd !== undefined ? ['ignore', logFd, logFd] : ['pipe', 'pipe', 'pipe'],
                     env: {
                         ...process.env,
                         NO_COLOR: '1',
@@ -471,14 +620,25 @@ export class ShellTaskManager {
                     spawnOptions.cwd = resolvedCwd;
                 }
                 proc = spawn(shell.command, shell.buildArgs(command), spawnOptions);
-                proc.stdin?.on('error', () => {});
+                if (isPersist) {
+                    proc.unref?.();
+                } else {
+                    proc.stdin?.on('error', () => {});
+                }
             } catch (err: any) {
+                if (logFile && logFd !== undefined) {
+                    try { unlinkSync(logFile); } catch { /* ignore */ }
+                }
                 resolve(`Error: Failed to start ${shell.name} process: ${err.message}`);
                 return;
+            } finally {
+                if (logFd !== undefined) {
+                    try { closeSync(logFd); } catch { /* ignore */ }
+                }
             }
 
             const startTime = Date.now();
-            const outputBuffer = new HeadTailBuffer(MAX_OUTPUT_BYTES);
+            const outputBuffer = isPersist ? undefined : new HeadTailBuffer(MAX_OUTPUT_BYTES);
             let output = '';
             let isResolved = false;
             let backgroundTask: InternalTask | null = null;
@@ -486,9 +646,15 @@ export class ShellTaskManager {
             let lastNotifyTime = 0;
             let flushTimer: NodeJS.Timeout | undefined;
 
+            const readCurrentOutput = (): string => {
+                if (logFile) return readLogFileBounded(logFile);
+                return outputBuffer ? outputBuffer.toString() : '';
+            };
+
             const execution: ActiveExecution = {
                 process: proc,
                 owner,
+                ...(isPersist ? { persist: true } : {}),
                 timeoutTimer: undefined,
                 backgroundTimer: undefined,
                 flushTimer: undefined,
@@ -503,95 +669,63 @@ export class ShellTaskManager {
                     if (backgroundTask) backgroundTask.flushTimer = undefined;
                 }
                 if (backgroundTask) {
-                    output = outputBuffer.toString();
+                    output = readCurrentOutput();
                     backgroundTask.output = output;
                     this.notify();
                     lastNotifyTime = Date.now();
                 }
             };
 
-            const appendChunk = (chunk: string) => {
-                outputBuffer.append(chunk);
-                if (backgroundTask) {
-                    const now = Date.now();
-                    const elapsed = now - lastNotifyTime;
-                    if (elapsed >= NOTIFY_THROTTLE_MS) {
-                        flushBackgroundOutput();
-                    } else if (!flushTimer) {
-                        flushTimer = setTimeout(flushBackgroundOutput, NOTIFY_THROTTLE_MS - elapsed);
-                        flushTimer.unref?.();
-                        execution.flushTimer = flushTimer;
-                        backgroundTask.flushTimer = flushTimer;
+            if (!isPersist && outputBuffer) {
+                const appendChunk = (chunk: string) => {
+                    outputBuffer.append(chunk);
+                    if (backgroundTask) {
+                        const now = Date.now();
+                        const elapsed = now - lastNotifyTime;
+                        if (elapsed >= NOTIFY_THROTTLE_MS) {
+                            flushBackgroundOutput();
+                        } else if (!flushTimer) {
+                            flushTimer = setTimeout(flushBackgroundOutput, NOTIFY_THROTTLE_MS - elapsed);
+                            flushTimer.unref?.();
+                            execution.flushTimer = flushTimer;
+                            backgroundTask.flushTimer = flushTimer;
+                        }
                     }
-                }
-            };
+                };
 
-            proc.stdout?.setEncoding('utf8');
-            proc.stderr?.setEncoding('utf8');
-            proc.stdout?.on('data', (data: string) => appendChunk(data));
-            proc.stderr?.on('data', (data: string) => appendChunk(data));
+                proc.stdout?.setEncoding('utf8');
+                proc.stderr?.setEncoding('utf8');
+                proc.stdout?.on('data', (data: string) => appendChunk(data));
+                proc.stderr?.on('data', (data: string) => appendChunk(data));
+            }
 
             let backgroundTimer: NodeJS.Timeout | undefined;
 
-            // Hard timeout
-            const timeoutTimer = setTimeout(() => {
-                if (backgroundTimer) {
-                    clearTimeout(backgroundTimer);
-                    backgroundTimer = undefined;
-                    execution.backgroundTimer = undefined;
-                }
-                if (flushTimer) {
-                    clearTimeout(flushTimer);
-                    flushTimer = undefined;
-                }
-                output = outputBuffer.toString();
-                if (!isResolved) {
-                    isResolved = true;
-                    this.activeExecutions.delete(execution);
-
-                    const id = this.generateId();
-                    outputBuffer.append(`\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`);
-                    output = outputBuffer.toString();
-                    const task: InternalTask = {
-                        id,
-                        command,
-                        shell: shell.name,
-                        cwd: resolvedCwd,
-                        owner,
-                        process: proc,
-                        output,
-                        status: 'timed_out',
-                        exitCode: null,
-                        startTime,
-                        completedAt: Date.now(),
-                        outputBuffer,
-                    };
-                    this.tasks.set(id, task);
-                    this.killProcess(proc, true);
-                    this.notify();
-                    resolve(`Command timed out after ${effectiveMaxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${output}`);
-                } else if (backgroundTask && backgroundTask.status === 'running') {
-                    backgroundTask.status = 'timed_out';
-                    backgroundTask.exitCode = null;
-                    backgroundTask.completedAt = Date.now();
-                    backgroundTask.output = output;
-                    this.appendOutput(backgroundTask, `\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`);
-                    this.killProcess(proc, true);
-                    this.notify();
-                }
-            }, effectiveMaxTimeoutMs);
-
-            execution.timeoutTimer = timeoutTimer;
-
-            // Only detach into a background task when background: true is explicitly requested.
-            if (isBackground) {
-                backgroundTimer = setTimeout(() => {
+            // Hard timeout (omitted by default for background/persistent tasks)
+            let timeoutTimer: NodeJS.Timeout | undefined;
+            if (effectiveMaxTimeoutMs !== undefined) {
+                timeoutTimer = setTimeout(() => {
+                    if (backgroundTimer) {
+                        clearTimeout(backgroundTimer);
+                        backgroundTimer = undefined;
+                        execution.backgroundTimer = undefined;
+                    }
+                    if (flushTimer) {
+                        clearTimeout(flushTimer);
+                        flushTimer = undefined;
+                    }
                     if (!isResolved) {
                         isResolved = true;
-                        const id = this.generateId();
-                        output = outputBuffer.toString();
-                        lastNotifyTime = Date.now();
-                        backgroundTask = {
+                        this.activeExecutions.delete(execution);
+
+                        const id = preallocatedId ?? this.generateId();
+                        if (outputBuffer) {
+                            outputBuffer.append(`\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`);
+                            output = outputBuffer.toString();
+                        } else {
+                            output = `${readCurrentOutput()}\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`;
+                        }
+                        const task: InternalTask = {
                             id,
                             command,
                             shell: shell.name,
@@ -599,40 +733,104 @@ export class ShellTaskManager {
                             owner,
                             process: proc,
                             output,
-                            status: 'running',
+                            status: 'timed_out',
+                            exitCode: null,
                             startTime,
-                            timeoutTimer,
-                            flushTimer,
-                            outputBuffer,
+                            completedAt: Date.now(),
+                            ...(isPersist ? { persist: true, pid: proc.pid, logFile } : { outputBuffer }),
                         };
-                        this.tasks.set(id, backgroundTask);
+                        this.tasks.set(id, task);
+                        this.killProcess(proc, true);
                         this.notify();
-                        resolve(`Command running in background.\nTask ID: ${id}\nOutput so far:\n${output}`);
+                        resolve(`Command timed out after ${effectiveMaxTimeoutMs}ms.\nTask ID: ${id}\nOutput so far:\n${output}`);
+                    } else if (backgroundTask && backgroundTask.status === 'running') {
+                        output = readCurrentOutput();
+                        backgroundTask.status = 'timed_out';
+                        backgroundTask.exitCode = null;
+                        backgroundTask.completedAt = Date.now();
+                        backgroundTask.output = output;
+                        this.appendOutput(backgroundTask, `\nCommand timed out after ${effectiveMaxTimeoutMs}ms.`);
+                        this.killProcess(proc, true);
+                        this.notify();
                     }
-                }, BACKGROUND_DETACH_DELAY_MS);
+                }, effectiveMaxTimeoutMs);
 
+                execution.timeoutTimer = timeoutTimer;
+            }
+
+            // Only detach into a background task when background: true or persist: true is requested.
+            if (isBackground) {
+                const detachBackgroundTask = () => {
+                    if (isResolved) return;
+                    isResolved = true;
+                    if (backgroundTimer) {
+                        clearTimeout(backgroundTimer);
+                        backgroundTimer = undefined;
+                        execution.backgroundTimer = undefined;
+                    }
+                    const id = preallocatedId ?? this.generateId();
+                    output = readCurrentOutput();
+                    lastNotifyTime = Date.now();
+                    backgroundTask = {
+                        id,
+                        command,
+                        shell: shell.name,
+                        cwd: resolvedCwd,
+                        owner,
+                        process: proc,
+                        output,
+                        status: 'running',
+                        startTime,
+                        timeoutTimer: execution.timeoutTimer,
+                        flushTimer: execution.flushTimer,
+                        ...(isPersist ? { persist: true, pid: proc.pid, logFile } : { outputBuffer }),
+                    };
+                    this.tasks.set(id, backgroundTask);
+                    this.notify();
+                    if (isPersist) {
+                        resolve(
+                            `Command running in background.\nTask ID: ${id}\nPID: ${proc.pid ?? 'unknown'} | Persistent: yes (stays running after session exit)\nLog file: ${logFile}\nOutput so far:\n${output}`
+                        );
+                    } else {
+                        resolve(
+                            `Command running in background.\nTask ID: ${id}\n(Note: stopped when this session exits; pass persist: true if it must outlive the session.)\nOutput so far:\n${output}`
+                        );
+                    }
+                };
+
+                execution.detachNow = detachBackgroundTask;
+                backgroundTimer = setTimeout(detachBackgroundTask, BACKGROUND_DETACH_DELAY_MS);
                 execution.backgroundTimer = backgroundTimer;
             }
 
             proc.on('close', (code) => {
                 if (backgroundTimer) clearTimeout(backgroundTimer);
-                clearTimeout(timeoutTimer);
+                if (timeoutTimer) clearTimeout(timeoutTimer);
                 if (flushTimer) {
                     clearTimeout(flushTimer);
                     flushTimer = undefined;
                 }
                 this.activeExecutions.delete(execution);
 
-                output = outputBuffer.toString();
+                output = readCurrentOutput();
                 if (!isResolved) {
                     isResolved = true;
-                    resolve(`Exit Code: ${code}\nOutput:\n${output || '(No output)'}`);
+                    if (logFile && code === 0 && this.isProcessGroupAlive(proc.pid)) {
+                        resolve(`Exit Code: ${code}\n(Note: process group ${proc.pid} is still running; keeping log file: ${logFile})\nOutput:\n${output || '(No output)'}`);
+                    } else {
+                        if (logFile) {
+                            try { unlinkSync(logFile); } catch { /* ignore */ }
+                        }
+                        resolve(`Exit Code: ${code}\nOutput:\n${output || '(No output)'}`);
+                    }
                 } else if (backgroundTask) {
-                    backgroundTask.output = output;
                     if (backgroundTask.status !== 'killed' && backgroundTask.status !== 'timed_out') {
+                        backgroundTask.output = output;
                         backgroundTask.status = code === 0 ? 'completed' : 'failed';
                         backgroundTask.exitCode = code;
                         backgroundTask.completedAt = Date.now();
+                    } else if (!isPersist || backgroundTask.status === 'killed') {
+                        backgroundTask.output = output;
                     }
                     this.notify();
                 }
@@ -640,22 +838,27 @@ export class ShellTaskManager {
 
             proc.on('error', (err) => {
                 if (backgroundTimer) clearTimeout(backgroundTimer);
-                clearTimeout(timeoutTimer);
+                if (timeoutTimer) clearTimeout(timeoutTimer);
                 if (flushTimer) {
                     clearTimeout(flushTimer);
                     flushTimer = undefined;
                 }
                 this.activeExecutions.delete(execution);
 
-                output = outputBuffer.toString();
+                output = readCurrentOutput();
                 if (!isResolved) {
                     isResolved = true;
+                    if (logFile) {
+                        try { unlinkSync(logFile); } catch { /* ignore */ }
+                    }
                     resolve(`Error: ${err.message}\nOutput:\n${output}`);
                 } else if (backgroundTask) {
-                    backgroundTask.output = output;
                     if (backgroundTask.status !== 'killed' && backgroundTask.status !== 'timed_out') {
+                        backgroundTask.output = output;
                         backgroundTask.status = 'failed';
                         backgroundTask.completedAt = Date.now();
+                    } else if (!isPersist) {
+                        backgroundTask.output = output;
                     }
                     this.appendOutput(backgroundTask, `\nProcess error: ${err.message}`);
                     this.notify();
@@ -673,15 +876,22 @@ export class ShellTaskManager {
         if (callerOwner && callerOwner !== 'main' && task.owner && task.owner !== callerOwner) {
             return `Error: Permission denied: Task '${id}' belongs to '${task.owner}', not '${callerOwner}'.`;
         }
-        if (task.status === 'running' && task.outputBuffer) {
-            task.output = task.outputBuffer.toString();
-        }
+        this.refreshTaskOutput(task);
         let result = `Status: ${task.status}\nShell: ${task.shell}\n`;
+        if (task.persist) {
+            result += `Persistent: yes\n`;
+        }
+        if (task.pid !== undefined) {
+            result += `PID: ${task.pid}\n`;
+        }
         if (task.owner) {
             result += `Owner: ${task.owner}\n`;
         }
         if (task.cwd) {
             result += `Cwd: ${task.cwd}\n`;
+        }
+        if (task.logFile) {
+            result += `Log file: ${task.logFile}\n`;
         }
         result += `Exit Code: ${task.exitCode ?? 'N/A'}\nOutput:\n${task.output || '(No output)'}`;
         return result;
@@ -700,7 +910,10 @@ export class ShellTaskManager {
             return `Task '${id}' is already ${task.status}.`;
         }
 
-        if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
+        if (task.timeoutTimer) {
+            clearTimeout(task.timeoutTimer);
+            task.timeoutTimer = undefined;
+        }
         if (task.flushTimer) {
             clearTimeout(task.flushTimer);
             task.flushTimer = undefined;
@@ -711,6 +924,8 @@ export class ShellTaskManager {
         task.completedAt = Date.now();
         if (task.outputBuffer) {
             task.output = task.outputBuffer.toString();
+        } else if (task.logFile) {
+            task.output = readLogFileBounded(task.logFile);
         }
         this.notify();
         return `Successfully killed task '${id}'.`;
@@ -727,6 +942,9 @@ export class ShellTaskManager {
         }
         if (task.status !== 'running') {
             return `Task '${id}' is not running (current status: ${task.status}). Cannot send input.`;
+        }
+        if (task.persist) {
+            return `Error: Stdin is not available for persistent task '${id}' (persistent tasks run detached with stdin closed).`;
         }
         if (!task.process.stdin || !task.process.stdin.writable) {
             return `Error: Stdin is not available or not writable for task '${id}'.`;
@@ -759,7 +977,8 @@ export class ShellTaskManager {
         for (const task of tasksToList) {
             const ownerInfo = ` | Owner: ${task.owner || 'main'}`;
             const cwdInfo = task.cwd ? ` | Cwd: ${task.cwd}` : '';
-            result += `- ID: ${task.id} | Command: '${task.command}' | Shell: ${task.shell}${ownerInfo}${cwdInfo} | Status: ${task.status}\n`;
+            const persistInfo = task.persist ? ` | Persistent${task.pid !== undefined ? ` (PID ${task.pid})` : ''}` : '';
+            result += `- ID: ${task.id} | Command: '${task.command}' | Shell: ${task.shell}${ownerInfo}${cwdInfo}${persistInfo} | Status: ${task.status}\n`;
         }
         return result;
     }
@@ -768,6 +987,7 @@ export class ShellTaskManager {
         this.evictStale();
         const task = this.tasks.get(id);
         if (!task) return undefined;
+        this.refreshTaskOutput(task, false);
         return {
             id: task.id,
             command: task.command,
@@ -779,6 +999,9 @@ export class ShellTaskManager {
             ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
             ...(task.startTime !== undefined ? { startTime: task.startTime } : {}),
             ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
+            ...(task.persist !== undefined ? { persist: task.persist } : {}),
+            ...(task.pid !== undefined ? { pid: task.pid } : {}),
+            ...(task.logFile !== undefined ? { logFile: task.logFile } : {}),
         };
     }
 
@@ -789,9 +1012,7 @@ export class ShellTaskManager {
             : Array.from(this.tasks.values());
 
         return tasks.map(task => {
-            if (task.status === 'running' && task.outputBuffer) {
-                task.output = task.outputBuffer.toString();
-            }
+            this.refreshTaskOutput(task, false);
             const stripped: ShellTask = {
                 id: task.id,
                 command: task.command,
@@ -812,16 +1033,31 @@ export class ShellTaskManager {
             if (task.completedAt !== undefined) {
                 stripped.completedAt = task.completedAt;
             }
+            if (task.persist !== undefined) {
+                stripped.persist = task.persist;
+            }
+            if (task.pid !== undefined) {
+                stripped.pid = task.pid;
+            }
+            if (task.logFile !== undefined) {
+                stripped.logFile = task.logFile;
+            }
             return stripped;
         });
     }
 
-    public killTasksByOwner(owner: string): number {
+    public killTasksByOwner(owner: string, includePersistent: boolean = false): number {
         this.evictStale();
         let killedCount = 0;
         for (const task of this.tasks.values()) {
             if ((task.owner || 'main') === owner && task.status === 'running') {
-                if (task.timeoutTimer) clearTimeout(task.timeoutTimer);
+                if (task.persist && !includePersistent) {
+                    continue;
+                }
+                if (task.timeoutTimer) {
+                    clearTimeout(task.timeoutTimer);
+                    task.timeoutTimer = undefined;
+                }
                 if (task.flushTimer) {
                     clearTimeout(task.flushTimer);
                     task.flushTimer = undefined;
@@ -832,14 +1068,25 @@ export class ShellTaskManager {
                 task.completedAt = Date.now();
                 if (task.outputBuffer) {
                     task.output = task.outputBuffer.toString();
+                } else if (task.logFile) {
+                    task.output = readLogFileBounded(task.logFile);
                 }
                 killedCount++;
             }
         }
         for (const exec of this.activeExecutions) {
             if ((exec.owner || 'main') === owner) {
-                if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
-                if (exec.backgroundTimer) clearTimeout(exec.backgroundTimer);
+                if (exec.persist && !includePersistent) {
+                    continue;
+                }
+                if (exec.timeoutTimer) {
+                    clearTimeout(exec.timeoutTimer);
+                    exec.timeoutTimer = undefined;
+                }
+                if (exec.backgroundTimer) {
+                    clearTimeout(exec.backgroundTimer);
+                    exec.backgroundTimer = undefined;
+                }
                 if (exec.flushTimer) {
                     clearTimeout(exec.flushTimer);
                     exec.flushTimer = undefined;

@@ -66,6 +66,7 @@ function ShellTaskRow({ task, terminalWidth }: { task: ShellTask; terminalWidth:
                     </Box>
                     <Text bold>{task.id}</Text>
                     <Text color={isMainOwner ? COLORS.muted : COLORS.meta}>[{task.owner || 'main'}]</Text>
+                    {task.persist && <Text color={COLORS.plan}>[persist]</Text>}
                     {!isNarrow && <Text color={COLORS.muted}>[{task.shell}]</Text>}
                 </Box>
                 <Box flexDirection="row" gap={1} flexShrink={0} marginLeft={1}>

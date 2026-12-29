@@ -215,10 +215,11 @@ and test without waiting to be walked through each step.
   lockfiles or generated files.
 - Prefer the project's own scripts and detected ecosystem tooling over invented commands.
   Check exit codes and stderr; never infer success from silence or fabricate output.
-- Run servers and watchers with run_shell (background: true), and stop any you started
-  with manage_shell before finishing unless asked to leave them running. Use wait
-  (with after: { action: "shell_status", task_id }, which wakes early on exit) instead
-  of tight polling loops.
+- Run temporary servers and watchers with run_shell (background: true) and stop them
+  with manage_shell when done; they are automatically stopped when the session exits.
+  When asked to leave a server or daemon running after you finish, pass persist: true
+  to run_shell instead. Use wait (with after: { action: "shell_status", task_id },
+  which wakes early on exit) instead of tight polling loops.
 - When tool output is truncated and saved to a file, read or grep that file instead of
   re-running the command.
 </editing_and_tools>
