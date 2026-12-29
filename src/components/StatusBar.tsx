@@ -57,6 +57,11 @@ export default function StatusBar() {
     const activeSubAgentsCount = agents.filter(a => a.status === 'running').length;
     const activeShellTasksCount = shellTasks.filter(t => t.status === 'running').length;
 
+    const activeCounters: string[] = [];
+    if (activeTasksCount > 0) activeCounters.push(`Tasks: ${activeTasksCount} (Ctrl+T)`);
+    if (activeShellTasksCount > 0) activeCounters.push(`Shell: ${activeShellTasksCount} (Ctrl+S)`);
+    if (activeSubAgentsCount > 0) activeCounters.push(`Sub-Agents: ${activeSubAgentsCount} (Ctrl+A)`);
+
     useEffect(() => {
         if (!isStreaming || !effectiveStartTime) {
             setDuration(0);
@@ -118,11 +123,13 @@ export default function StatusBar() {
                     </>
                 )}
             </Box>
-            <Box paddingX={1}>
-                <Text color={COLORS.muted}>
-                    Tasks: {activeTasksCount} | Shell: {activeShellTasksCount} | Sub-Agents: {activeSubAgentsCount}
-                </Text>
-            </Box>
+            {activeCounters.length > 0 && (
+                <Box paddingX={1}>
+                    <Text color={COLORS.muted}>
+                        {activeCounters.join(' | ')}
+                    </Text>
+                </Box>
+            )}
         </Box>
     );
 }
