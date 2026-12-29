@@ -304,12 +304,6 @@ export function ProviderManager({
                 subtitle={activation.fetchFailed ? (
                     <Text color={COLORS.focus}>Endpoint unreachable — showing configured models.</Text>
                 ) : undefined}
-                borderStyle="single"
-                borderLeft={false}
-                borderRight={false}
-                borderColor={COLORS.border}
-                paddingX={2}
-                paddingY={1}
                 onSelect={(m) => {
                     const name = activation.provider.name;
                     setActivation(null);
