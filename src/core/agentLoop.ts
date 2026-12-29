@@ -3,7 +3,13 @@ import type { SessionFlag, CompactionFlag } from '../state/sessions.js';
 import { coalesceTokenUsage } from '../state/usageStore.js';
 import { toolRegistry, type ToolContext, type ConfirmationCallback, type AskUserCallback, type ToolResult } from '../tools/registry.js';
 import { applyModeContext, type AgentMode } from './modes.js';
-import { isRetryableError } from './retryErrors.js';
+import {
+    MAX_RETRY_AFTER_MS,
+    abortableDelay,
+    extractRetryAfterMs,
+    formatRetryAfterExceededError,
+    isRetryableError,
+} from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
 import { truncate } from '../tools/output/truncate.js';
@@ -76,28 +82,6 @@ function computeDelay(attempt: number): number {
     const capped = Math.min(delay, MAX_DELAY_MS);
     // Add jitter (50-100%)
     return Math.round(capped * (0.5 + Math.random() * 0.5));
-}
-
-/**
- * Pauses execution for a specified duration, aborting immediately if the signal triggers.
- *
- * @param ms - Delay duration in milliseconds.
- * @param signal - Optional AbortSignal to cancel the delay.
- * @returns Promise that resolves when the delay expires, or rejects with an AbortError.
- */
-function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve, reject) => {
-        if (signal?.aborted) {
-            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-            return;
-        }
-        const timer = setTimeout(resolve, ms);
-        const onAbort = () => {
-            clearTimeout(timer);
-            reject(signal!.reason ?? new DOMException('Aborted', 'AbortError'));
-        };
-        signal?.addEventListener('abort', onAbort, { once: true });
-    });
 }
 
 /** Binary-search for the largest cap where Σ min(sᵢ, cap) <= budget */
@@ -176,6 +160,10 @@ export async function* runAgentLoop({
 
     let effectiveMessages: ChatMessage[] = [];
 
+    const compactionSessionId = dispatchContext.agentId && dispatchContext.agentId !== 'main'
+        ? `${dispatchContext.sessionId ?? 'default'}:${dispatchContext.agentId}`
+        : dispatchContext.sessionId;
+
     async function* checkAndApplyCompaction(): AsyncGenerator<AgentEvent, void, unknown> {
         const usageRatio = currentUsageTokens / resolvedContextLength;
         const prepResult = await prepareEffectiveMessages({
@@ -191,6 +179,7 @@ export async function* runAgentLoop({
             compactionThreshold: resolvedCompactionThreshold,
             compactionBudget: resolvedCompactionBudget,
             autoCompact,
+            ...(compactionSessionId ? { sessionId: compactionSessionId } : {}),
             ...(onStatus ? { onStatus } : {}),
         });
 
@@ -483,13 +472,30 @@ export async function* runAgentLoop({
                 return;
             }
 
-            if (isRetryableError(error) && retryCount < MAX_RETRIES) {
-                retryCount++;
-                const delayMs = computeDelay(retryCount);
-                console.warn(`Provider error, retrying (${retryCount}/${MAX_RETRIES}): ${error.message}`);
-                yield { type: 'retry', attempt: retryCount, maxRetries: MAX_RETRIES, error: error.message, delayMs };
-                await abortableDelay(delayMs, signal).catch(() => {});
-                continue;
+            if (isRetryableError(error)) {
+                const retryAfterMs = extractRetryAfterMs(error);
+                if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_AFTER_MS) {
+                    const failFastMsg = formatRetryAfterExceededError(error, retryAfterMs, MAX_RETRY_AFTER_MS);
+                    const errorMessage: ChatMessage = {
+                        role: 'command',
+                        content: `Error: ${failFastMsg}`,
+                        metadata: { time: new Date().toISOString(), commandType: 'error' }
+                    };
+                    newHistory.push(errorMessage);
+                    effectiveMessages.push(errorMessage);
+                    yield { type: 'error', error: failFastMsg, messages: [...newHistory] };
+                    return;
+                }
+
+                if (retryCount < MAX_RETRIES) {
+                    retryCount++;
+                    const delayMs = retryAfterMs !== undefined
+                        ? Math.max(0, retryAfterMs)
+                        : computeDelay(retryCount);
+                    yield { type: 'retry', attempt: retryCount, maxRetries: MAX_RETRIES, error: error.message, delayMs };
+                    await abortableDelay(delayMs, signal).catch(() => {});
+                    continue;
+                }
             }
 
             // Non-retryable or retries exhausted

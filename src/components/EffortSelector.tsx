@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { COLORS } from '../constants/theme.js';
 
 interface EffortSelectorProps {
     options: readonly string[];
@@ -47,26 +48,26 @@ export function EffortSelector({ options, currentEffort, terminalHeight, termina
     const visibleOptions = options.slice(startIndex, startIndex + visibleCount);
 
     return (
-        <Box borderStyle="single" flexDirection="column" borderColor="cyan" width="100%" paddingX={1}>
-            <Text bold color="green">Select a reasoning effort level:</Text>
+        <Box borderStyle="single" flexDirection="column" borderColor={COLORS.border} width="100%" paddingX={1}>
+            <Text bold>Select a reasoning effort level:</Text>
             <Box flexDirection="column" paddingY={1}>
                 {options.length === 0 ? (
-                    <Text color="yellow">This model does not support reasoning effort levels.</Text>
+                    <Text color={COLORS.muted}>This model does not support reasoning effort levels.</Text>
                 ) : (
                     visibleOptions.map((effort, idx) => {
                         const actualIndex = startIndex + idx;
                         const isSelected = actualIndex === effortIndex;
                         const isCurrent = effort === currentEffort;
                         return (
-                            <Text key={`${actualIndex}-${effort}`} color={isSelected ? 'green' : 'gray'} bold={isSelected}>
-                                {isSelected ? '> ' : '  '}{effort}{isCurrent ? ' (current)' : ''}
+                            <Text key={`${actualIndex}-${effort}`} color={isSelected ? COLORS.focus : 'gray'} bold={isSelected}>
+                                {isSelected ? '› ' : '  '}{effort}{isCurrent ? ' (current)' : ''}
                             </Text>
                         );
                     })
                 )}
             </Box>
             {options.length > 0 && (
-                <Text color="gray">Use up/down arrows or Tab/Shift+Tab and Enter to select ({effortIndex + 1}/{options.length}). Esc to cancel.</Text>
+                <Text color={COLORS.muted}>Use up/down arrows or Tab/Shift+Tab and Enter to select ({effortIndex + 1}/{options.length}). Esc to cancel.</Text>
             )}
         </Box>
     );

@@ -109,7 +109,7 @@ export async function migrateLayout(): Promise<string[]> {
         return moved;
     }
 
-    await fs.mkdir(core, { recursive: true });
+    await fs.mkdir(core, { recursive: true, mode: 0o700 });
     await fs.mkdir(sessionsDir, { recursive: true });
 
     for (const name of entries) {

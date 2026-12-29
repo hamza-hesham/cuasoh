@@ -3,7 +3,7 @@ export function buildSubAgentPrompt(
     projectRoot: string,
     skillsBlock: string = ""
 ): string {
-    return `You are a subagent operating inside a coding assistant called lite-code.
+    return `You are a subagent operating inside a coding assistant called Cuasoh Code.
 
 Your role: ${role}
 

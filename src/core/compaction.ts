@@ -1,7 +1,13 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-import { isRetryableError } from './retryErrors.js';
+import {
+    MAX_RETRY_AFTER_MS,
+    abortableDelay,
+    extractRetryAfterMs,
+    formatRetryAfterExceededError,
+    isRetryableError,
+} from './retryErrors.js';
 import type { ChatMessage, AIProvider, ProviderConnectionConfig, ToolDefinition, TokenUsage } from '../providers/types.js';
 import type { Session, SessionFlag, CompactionFlag, ContextLevelFlag } from '../state/sessions.js';
 import { sessionStore } from '../state/sessionStore.js';
@@ -17,6 +23,7 @@ import type { Task } from '../helpers/types.js';
 
 export interface CompactOptions {
     session?: Session | undefined;
+    sessionId?: string | undefined;
     provider: AIProvider;
     model: string;
     providerConfig?: ProviderConnectionConfig | undefined;
@@ -52,10 +59,18 @@ export interface CompactResult {
     session?: Session | undefined;
 }
 
-let isCompacting = false;
+const DEFAULT_COMPACTION_LOCK_KEY = "__default__";
+const compactingSessions = new Set<string>();
 
-export function isCompactingSession(): boolean {
-    return isCompacting;
+function resolveCompactionLockKey(sessionId?: string | null): string {
+    return sessionId && sessionId.trim() ? sessionId : DEFAULT_COMPACTION_LOCK_KEY;
+}
+
+export function isCompactingSession(sessionId?: string): boolean {
+    if (sessionId !== undefined) {
+        return compactingSessions.has(resolveCompactionLockKey(sessionId));
+    }
+    return compactingSessions.size > 0;
 }
 
 export function buildEffectiveMessages(messages: ChatMessage[], flags: SessionFlag[]): ChatMessage[] {
@@ -70,14 +85,13 @@ export function buildEffectiveMessages(messages: ChatMessage[], flags: SessionFl
 
     const summaryContent = `[CONVERSATION HISTORY COMPACTED]\nHere is a summary of my prior conversation history:\n\n${latestCompaction.summary}`;
 
-    // Choose summary role to maintain proper turn alternation with the first tail message.
-    // If tail starts with assistant (with or without tool_calls), use "user" so the
-    // provider sees [sys, user(summary), asst, ...] instead of two consecutive assistants.
-    // Otherwise default to "assistant" so we get [sys, asst(summary), user, ...].
-    const summaryRole: "user" | "assistant" = tail[0]?.role === "assistant" ? "user" : "assistant";
-
+    // Always emit the compaction summary with role "user" so the first non-system
+    // message is never "assistant" (which Anthropic and Gemini APIs reject).
+    // Providers that disallow consecutive user turns (Anthropic, Gemini) merge
+    // adjacent user messages in their mapMessages() adapters while keeping tail[0]
+    // and its metadata (e.g. modeContext) intact here.
     const summaryMessage: ChatMessage = {
-        role: summaryRole,
+        role: "user",
         content: summaryContent,
         metadata: { time: latestCompaction.timestamp }
     };
@@ -447,41 +461,42 @@ export async function compactMessages(
         }
         fullResponse = summary;
 
-        try {
-            const debugData = {
-                timestamp: new Date().toISOString(),
-                originalSplitIndex,
-                compactionOffset,
-                compactedMessagesCount: historyToCompact.length,
-                scopedMessagesCount: scopedMessages.length,
-                totalMessagesCount: messages.length,
-                messagesSentCount: messagesToSend.length,
-                promptLength,
-                summaryLength: fullResponse.length,
-                summaryTokens,
-                summary: fullResponse,
-                targetFlag: targetFlag ? {
-                    messageIndex: targetFlag.messageIndex,
-                    tokens: targetFlag.tokens,
-                    timestamp: targetFlag.timestamp,
-                } : null,
-                contextFlagsCount: contextFlags.length,
-                contextFlagsSummary: contextFlags.map(f => ({
-                    messageIndex: f.messageIndex,
-                    tokens: f.tokens,
-                })),
-                currentTokens,
-            };
-            const currentSessionId = sessionStore.getSnapshot()?.id;
-            const debugDir = currentSessionId
-                ? getSessionDir(currentSessionId)
-                : os.tmpdir();
-            await fs.mkdir(debugDir, { recursive: true });
-            const debugFile = path.join(debugDir, `compaction_debug_${Date.now()}.json`);
-            await fs.writeFile(debugFile, JSON.stringify(debugData, null, 2));
-            console.log(`Saved compaction debug info to ${debugFile}`);
-        } catch (err) {
-            console.error('Failed to save compaction debug info:', err);
+        if (process.env.LITE_CODE_DEBUG_COMPACTION === '1') {
+            try {
+                const debugData = {
+                    timestamp: new Date().toISOString(),
+                    originalSplitIndex,
+                    compactionOffset,
+                    compactedMessagesCount: historyToCompact.length,
+                    scopedMessagesCount: scopedMessages.length,
+                    totalMessagesCount: messages.length,
+                    messagesSentCount: messagesToSend.length,
+                    promptLength,
+                    summaryLength: fullResponse.length,
+                    summaryTokens,
+                    summary: fullResponse,
+                    targetFlag: targetFlag ? {
+                        messageIndex: targetFlag.messageIndex,
+                        tokens: targetFlag.tokens,
+                        timestamp: targetFlag.timestamp,
+                    } : null,
+                    contextFlagsCount: contextFlags.length,
+                    contextFlagsSummary: contextFlags.map(f => ({
+                        messageIndex: f.messageIndex,
+                        tokens: f.tokens,
+                    })),
+                    currentTokens,
+                };
+                const currentSessionId = session?.id ?? sessionStore.getSnapshot()?.id;
+                const debugDir = currentSessionId
+                    ? getSessionDir(currentSessionId)
+                    : os.tmpdir();
+                await fs.mkdir(debugDir, { recursive: true });
+                const debugFile = path.join(debugDir, `compaction_debug_${Date.now()}.json`);
+                await fs.writeFile(debugFile, JSON.stringify(debugData, null, 2));
+            } catch (err) {
+                console.error('Failed to save compaction debug info:', err);
+            }
         }
         // Use the target flag's delta — since we specifically chose a flag that
         // preserves ~COMPACTION_BUDGET tokens, this estimate is reliable.
@@ -494,17 +509,29 @@ export async function compactMessages(
             return { success: false, error: 'Compaction aborted.' };
         }
         attempt++;
+        const retryAfterMs = extractRetryAfterMs(err);
+        if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_AFTER_MS) {
+            return {
+                success: false,
+                error: `Compaction failed; history preserved: ${formatRetryAfterExceededError(err, retryAfterMs, MAX_RETRY_AFTER_MS)}`,
+            };
+        }
         if (!isRetryableError(err) || attempt >= maxAttempts) {
             return { success: false, error: `Compaction failed; history preserved: ${err.message}` };
         }
 
         options.onStatus?.(`Compaction failed (attempt ${attempt}). Retrying...`);
 
-        const delay = baseDelayMs > 0
+        const computedDelay = baseDelayMs > 0
             ? (baseDelayMs * Math.pow(2, attempt - 1)) + (Math.random() * 500)
             : 0;
+        const delay = retryAfterMs !== undefined ? Math.max(0, retryAfterMs) : computedDelay;
         if (delay > 0) {
-            await new Promise(r => setTimeout(r, delay));
+            try {
+                await abortableDelay(delay, options.signal);
+            } catch {
+                return { success: false, error: 'Compaction aborted.' };
+            }
         }
     }
     }
@@ -517,9 +544,12 @@ export async function compactMessages(
  * while retaining the system prompt and a specified window of recent messages.
  */
 export async function compactSession(options: CompactOptions): Promise<CompactResult> {
-    const {model, provider, keepRecentCount, onChunk, providerConfig, trigger, onStatus, onStreamingChange} = options;
-    
-    if (isCompacting) {
+    const { trigger, onStatus, onStreamingChange } = options;
+
+    const session = options.session ?? sessionStore.getSnapshot();
+    const lockKey = resolveCompactionLockKey(options.sessionId ?? session?.id);
+
+    if (compactingSessions.has(lockKey)) {
         return {
             success: false,
             originalCount: 0,
@@ -529,7 +559,6 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
         };
     }
 
-    const session = options.session ?? sessionStore.getSnapshot();
     if (!session || !session.messages || session.messages.length === 0) {
         return {
             success: false,
@@ -540,7 +569,7 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
         };
     }
 
-    isCompacting = true;
+    compactingSessions.add(lockKey);
     if (trigger === "system"){
         onStatus?.('auto-compacting session...')
     } else {
@@ -633,7 +662,7 @@ export async function compactSession(options: CompactOptions): Promise<CompactRe
             error: `Failed to compact conversation: ${error?.message || String(error)}`
         };
     } finally {
-        isCompacting = false;
+        compactingSessions.delete(lockKey);
 
         if (trigger !== "system") {
             onStreamingChange?.(false);
@@ -652,6 +681,7 @@ export interface PrepareEffectiveMessagesOptions {
     maxTokens?: number | undefined;
     currentTokens?: number | undefined;
     session?: Session | undefined;
+    sessionId?: string | undefined;
     shellTasks?: ShellTask[] | undefined;
     tasks?: Task[] | undefined;
     subagents?: SubAgentInfo[] | undefined;
@@ -679,8 +709,10 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
     let compactedTokens: number | undefined;
     const activeFlags: SessionFlag[] = flags ? [...flags] : [];
 
-    if (autoCompact !== false && !signal?.aborted && !isCompactingSession() && usageRatio >= (compactionThreshold ?? COMPACTION_THRESHOLD)) {
-        isCompacting = true;
+    const lockKey = resolveCompactionLockKey(options.sessionId ?? session?.id);
+
+    if (autoCompact !== false && !signal?.aborted && !compactingSessions.has(lockKey) && usageRatio >= (compactionThreshold ?? COMPACTION_THRESHOLD)) {
+        compactingSessions.add(lockKey);
         onStatus?.('auto-compacting session...');
         try {
             const result = await compactMessages(history, activeFlags, {
@@ -691,6 +723,7 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
                 keepRecentCount: 10,
                 currentTokens,
                 session,
+                ...(options.sessionId ? { sessionId: options.sessionId } : {}),
                 shellTasks,
                 tasks,
                 subagents,
@@ -716,7 +749,7 @@ export async function prepareEffectiveMessages(options: PrepareEffectiveMessages
                 activeFlags.push(createdFlag);
             }
         } finally {
-            isCompacting = false;
+            compactingSessions.delete(lockKey);
         }
     }
     

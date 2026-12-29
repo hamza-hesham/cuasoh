@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import { getHighlightedCode } from "../Markdown/highlight.js";
 import { DiffViewer } from "./DiffViewer.js";
 import { PREVIEW_LANGS, type ToolPreview } from "../../tools/utils/getToolPreview.js";
+import { COLORS } from "../../constants/theme.js";
 
 export function renderToolPreviewBody(
     preview: ToolPreview,
@@ -16,7 +17,7 @@ export function renderToolPreviewBody(
     }
 
     if (body.kind === "error") {
-        return <Text color="red">{body.message}</Text>;
+        return <Text color={COLORS.danger}>{body.message}</Text>;
     }
 
     const content = body.content;

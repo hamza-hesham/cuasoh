@@ -5,6 +5,7 @@ import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { Task } from "./Tasks.js";
 import { sortTasksForDisplay } from "./taskFormat.js";
 import { ScrollView, type ScrollViewRef } from "ink-scroll-view";
+import { COLORS } from "../constants/theme.js";
 
 export function TasksView({
     terminalHeight,
@@ -52,22 +53,22 @@ export function TasksView({
     const progressBar = "█".repeat(filledBlocks) + "░".repeat(barSlots - filledBlocks);
 
     return (
-        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
+        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderColor={COLORS.border} borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
             <Box flexDirection="row" justifyContent="space-between" width="100%">
                 <Box flexDirection="row" gap={isVeryNarrow ? 1 : 2} flexShrink={1}>
-                    <Text bold color="cyan" wrap="truncate-end">
+                    <Text bold wrap="truncate-end">
                         {isNarrow ? "Tasks" : "Current Tasks"}
                     </Text>
                     {totalTasks > 0 && (
-                        <Text color="green" wrap="truncate-end">
+                        <Text color={COLORS.muted} wrap="truncate-end">
                             [{progressBar}] {progressPercent}%
                         </Text>
                     )}
                 </Box>
                 <Box flexShrink={0} marginLeft={1}>
-                    {canScrollUp && <Text color="yellow">↑ </Text>}
-                    {canScrollDown && <Text color="yellow">↓ </Text>}
-                    <Text color="gray">
+                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
+                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
+                    <Text color={COLORS.muted}>
                         {isNarrow ? "(Esc)" : "(Esc to exit, ↑↓ scroll)"}
                     </Text>
                 </Box>

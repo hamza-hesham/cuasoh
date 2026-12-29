@@ -1,9 +1,7 @@
 import React, { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import { UserMessage, AssistantMessage, CommandMessage, ToolMessage, CompactionMessage, WelcomeMessage } from './message.js';
-import { ToolResultLine } from './ToolResultLine.js';
-import { TaskResultLine } from './TaskResultLine.js';
+import { UserMessage, AssistantMessage, AssistantFooter, CommandMessage, ToolMessage, CompactionMessage, WelcomeMessage, type ToolCallResultSummary } from './message.js';
 import { TaskListBlock } from './TaskListBlock.js';
 import { isTaskToolName } from './taskFormat.js';
 import type { ChatMessage } from '../providers/types.js';
@@ -34,12 +32,14 @@ export const ChatArea = React.memo(function ChatArea({
     provider,
     runningTool,
 }: ChatAreaProps) {
-    const { isToolDetailsExpanded } = useUI();
+    const { isToolDetailsExpanded, isStreaming } = useUI();
     const { session } = useSession();
     const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
+    const isTurnActive = isStreaming || Boolean(streamingMessage) || Boolean(runningTool);
 
-    // Build display items: inject compaction markers and hide compacted messages
-    const displayItems = useMemo(() => {
+    // Build display items: inject compaction markers, hide compacted/legacy-welcome messages,
+    // and show WelcomeMessage only as an empty state before the first conversation turn.
+    const { displayItems, showWelcome, startIndex } = useMemo(() => {
         const flags = session.flags || [];
         const compactionFlags = flags.filter((f): f is CompactionFlag => f.subtype === "compaction");
 
@@ -61,7 +61,7 @@ export const ChatArea = React.memo(function ChatArea({
             // Count non-system messages that were compacted
             const compactedCount = allMessages
                 .slice(0, latestCompaction.messageIndex)
-                .filter(m => m.role !== 'system').length;
+                .filter(m => m.role !== 'system' && !m.metadata?.isAsciiArt).length;
 
             items.push({
                 kind: 'compaction',
@@ -70,15 +70,73 @@ export const ChatArea = React.memo(function ChatArea({
             });
         }
 
+        let hasConversation = Boolean(latestCompaction);
+
         // Add visible messages (from compaction point onward), skipping non-displayable messages
         for (let i = startIndex; i < allMessages.length; i++) {
             const msg = allMessages[i]!;
             if (msg.role === 'system' || msg.role === 'tool') continue;
+            if (msg.role === 'command' && (msg.content === ASCII_ART || msg.metadata?.isAsciiArt)) continue;
+            if (msg.role === 'user' || msg.role === 'assistant') {
+                hasConversation = true;
+            }
             items.push({ kind: 'message', msg, originalIndex: i });
         }
 
-        return items;
+        return { displayItems: items, showWelcome: !hasConversation, startIndex };
     }, [allMessages, session.flags]);
+
+    // Only the end of each completed turn shows the footer, using the last rendered assistant's metadata and total turn duration.
+    const turnFooterByOriginalIndex = useMemo(() => {
+        const parseTimeMs = (iso: string | undefined): number | null => {
+            const ms = iso ? Date.parse(iso) : NaN;
+            return Number.isFinite(ms) ? ms : null;
+        };
+        const footers = new Map<number, { metadata: ChatMessage['metadata']; turnDurationMs: number | undefined }>();
+
+        let startMs: number | null = null;
+        let endMs: number | null = null;
+        let lastRenderedMsg: ChatMessage | null = null;
+        let lastVisibleIdx: number | null = null;
+
+        const flush = (isFinal = false) => {
+            if (lastRenderedMsg && lastVisibleIdx !== null && !(isFinal && isTurnActive)) {
+                const finished = typeof lastRenderedMsg.metadata?.duration === 'number';
+                const turnDurationMs = finished && startMs !== null && endMs !== null && endMs >= startMs
+                    ? endMs - startMs
+                    : undefined;
+                footers.set(lastVisibleIdx, { metadata: lastRenderedMsg.metadata, turnDurationMs });
+            }
+            startMs = endMs = null;
+            lastRenderedMsg = null;
+            lastVisibleIdx = null;
+        };
+
+        for (let i = startIndex; i < allMessages.length; i++) {
+            const m = allMessages[i]!;
+            if (m.role === 'user') {
+                flush();
+                startMs = parseTimeMs(m.metadata?.time);
+            } else if (m.role === 'tool') {
+                const t = parseTimeMs(m.metadata?.time);
+                if (t !== null) endMs = endMs === null ? t : Math.max(endMs, t);
+            } else if (m.role === 'assistant') {
+                const t = parseTimeMs(m.metadata?.time);
+                if (startMs === null) startMs = t;
+                if (t !== null && typeof m.metadata?.duration === 'number') {
+                    const finish = t + m.metadata.duration;
+                    endMs = endMs === null ? finish : Math.max(endMs, finish);
+                }
+                lastVisibleIdx = i;
+                if (!m.tool_calls?.length || m.thinking?.trim() || m.content?.trim()) {
+                    lastRenderedMsg = m;
+                }
+            }
+        }
+        flush(true);
+
+        return footers;
+    }, [allMessages, startIndex, isTurnActive]);
 
     // O(1) lookup map of tool messages indexed by tool_call_id
     const toolMessagesByCallId = useMemo(() => {
@@ -97,6 +155,16 @@ export const ChatArea = React.memo(function ChatArea({
         <Box flexGrow={1} flexShrink={1} flexDirection="column" overflow="hidden">
             <Box flexDirection="column" height="100%" paddingX={1} paddingY={0} overflowY="hidden">
                 <ScrollView ref={scrollRef}>
+                    {showWelcome && (
+                        <WelcomeMessage
+                            key="welcome-empty-state"
+                            model={model}
+                            provider={provider}
+                            rootPath={session.rootPath}
+                            terminalWidth={terminalWidth}
+                            terminalHeight={terminalHeight}
+                        />
+                    )}
                     {displayItems.map((item, i) => {
                         if (item.kind === 'compaction') {
                             return (
@@ -116,19 +184,37 @@ export const ChatArea = React.memo(function ChatArea({
                         if (msg.role === 'user') {
                             return <UserMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
                         }
-                        if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
+                        if (msg.role === 'assistant') {
+                            const prevItem = i > 0 ? displayItems[i - 1] : undefined;
+                            const prevAssistant =
+                                prevItem?.kind === 'message' &&
+                                prevItem.msg.role === 'assistant' &&
+                                !turnFooterByOriginalIndex.has(prevItem.originalIndex)
+                                    ? prevItem.msg
+                                    : undefined;
+                            const prevHadTools = Boolean(prevAssistant?.tool_calls?.length);
+                            const prevHadContent = Boolean(prevAssistant?.content?.trim());
+
+                            const hasToolCalls = Boolean(msg.tool_calls?.length);
+                            const hasContent = Boolean(msg.content?.trim());
+                            const showAssistantMsg = !hasToolCalls || Boolean(msg.thinking?.trim()) || hasContent;
+                            const turnFooter = turnFooterByOriginalIndex.get(item.originalIndex);
+
                             return (
-                                <Box key={key} flexDirection="column">
-                                    {(msg.thinking || msg.content) ? (
+                                <Box key={key} flexDirection="column" marginTop={!showAssistantMsg && !prevHadTools && prevHadContent ? 1 : 0}>
+                                    {showAssistantMsg && (
                                         <AssistantMessage
                                             key={`${key}-content`}
                                             content={msg.content || ''}
                                             metadata={msg.metadata}
                                             thinking={msg.thinking}
                                             isExpanded={isToolDetailsExpanded}
+                                            showFooter={false}
+                                            marginTop={prevHadTools || prevHadContent}
+                                            marginBottom={hasToolCalls && hasContent}
                                         />
-                                    ) : null}
-                                    {msg.tool_calls.map((toolCall, toolIndex) => {
+                                    )}
+                                    {msg.tool_calls?.map((toolCall, toolIndex) => {
                                         const toolName = toolCall.function?.name || '';
                                         const args = toolCall.function?.arguments;
                                         const toolKey = toolCall.id ? `${key}-tool-${toolCall.id}` : `${key}-tool-${toolIndex}`;
@@ -138,41 +224,39 @@ export const ChatArea = React.memo(function ChatArea({
                                         const isTaskTool = isTaskToolName(toolName);
                                         const task = isTaskTool ? (toolMeta?.task as Task | undefined) : undefined;
                                         const tasks = isTaskTool ? (toolMeta?.tasks as Task[] | undefined) : undefined;
-                                        const created = isTaskTool ? (toolMeta?.created as Task[] | undefined) : undefined;
-                                        const updated = isTaskTool ? (toolMeta?.updated as Task[] | undefined) : undefined;
-                                        const deleted = isTaskTool ? (toolMeta?.deleted as Task[] | undefined) : undefined;
-                                        const batch = created ?? updated ?? deleted;
-                                        const singleTask = task ?? (batch && batch.length === 1 ? batch[0] : undefined);
+                                        const batch = isTaskTool
+                                            ? ((toolMeta?.created ?? toolMeta?.updated ?? toolMeta?.deleted) as Task[] | undefined)
+                                            : undefined;
+                                        const singleTask = task ?? (batch?.length === 1 ? batch[0] : undefined);
                                         const multiBatch = batch && batch.length > 1 ? batch : undefined;
-                                        const previousStatus = isTaskTool ? (toolMeta?.previousStatus as TaskStatus | undefined) : undefined;
                                         const hasStructuredTaskResult =
                                             toolMeta?.status === 'success' &&
                                             (toolName === 'get_tasks' ? Array.isArray(tasks) : Boolean(singleTask || multiBatch));
+                                        const toolResult: ToolCallResultSummary | undefined = toolMeta
+                                            ? {
+                                                  status: toolMeta.status,
+                                                  content: toolMsg?.content || '',
+                                                  truncated: Boolean(toolMeta.truncated),
+                                                  originalLength: typeof toolMeta.originalLength === 'number' ? toolMeta.originalLength : undefined,
+                                                  spillPath: typeof toolMeta.spillPath === 'string' ? toolMeta.spillPath : undefined,
+                                                  meta: toolMeta as Record<string, unknown>,
+                                                  previousStatus: isTaskTool ? (toolMeta?.previousStatus as TaskStatus | undefined) : undefined,
+                                                  hasStructuredTaskResult,
+                                              }
+                                            : undefined;
                                         return (
                                             <React.Fragment key={toolKey}>
                                                 <ToolMessage
                                                     toolName={toolName}
                                                     args={args as Record<string, string>}
                                                     isExpanded={isToolDetailsExpanded}
-                                                    status={isRunning ? 'pending' : undefined}
-                                                    durationMs={undefined}
+                                                    status={toolMeta?.status ?? (isRunning ? 'pending' : undefined)}
                                                     task={singleTask}
                                                     tasks={tasks}
                                                     batch={multiBatch}
+                                                    result={toolResult}
+                                                    terminalWidth={terminalWidth}
                                                 />
-                                                {toolMeta && isTaskTool && hasStructuredTaskResult && (
-                                                    <TaskResultLine
-                                                        key={`${toolKey}-result`}
-                                                        toolName={toolMeta.name || toolName}
-                                                        status={toolMeta.status}
-                                                        task={singleTask}
-                                                        tasks={tasks}
-                                                        batch={multiBatch}
-                                                        previousStatus={previousStatus}
-                                                        content={toolMsg?.content || ''}
-                                                        durationMs={toolMeta.durationMs}
-                                                    />
-                                                )}
                                                 {toolMeta && isTaskTool && hasStructuredTaskResult && tasks && (
                                                     <TaskListBlock
                                                         key={`${toolKey}-tasks`}
@@ -181,48 +265,20 @@ export const ChatArea = React.memo(function ChatArea({
                                                         width={terminalWidth ? Math.max(1, terminalWidth - 2) : undefined}
                                                     />
                                                 )}
-                                                {toolMeta && (!isTaskTool || !hasStructuredTaskResult) && (
-                                                    <ToolResultLine
-                                                        key={`${toolKey}-result`}
-                                                        toolName={toolMeta.name || toolName}
-                                                        status={toolMeta.status}
-                                                        content={toolMsg?.content || ''}
-                                                        durationMs={toolMeta.durationMs}
-                                                        truncated={Boolean(toolMeta.truncated)}
-                                                        originalLength={typeof toolMeta.originalLength === 'number' ? toolMeta.originalLength : undefined}
-                                                        spillPath={typeof toolMeta.spillPath === 'string' ? toolMeta.spillPath : undefined}
-                                                    />
-                                                )}
                                             </React.Fragment>
                                         );
                                     })}
+                                    {turnFooter && (
+                                        <AssistantFooter
+                                            metadata={turnFooter.metadata}
+                                            turnDurationMs={turnFooter.turnDurationMs}
+                                            marginBottom={1}
+                                        />
+                                    )}
                                 </Box>
                             );
                         }
-                        if (msg.role === 'assistant') {
-                            return (
-                                <AssistantMessage
-                                    key={key}
-                                    content={msg.content || ''}
-                                    metadata={msg.metadata}
-                                    thinking={msg.thinking}
-                                    isExpanded={isToolDetailsExpanded}
-                                />
-                            );
-                        }
                         if (msg.role === 'command') {
-                            if (msg.content === ASCII_ART || msg.metadata?.isAsciiArt) {
-                                return (
-                                    <WelcomeMessage
-                                        key={key}
-                                        content={msg.content || ASCII_ART}
-                                        model={model}
-                                        provider={provider}
-                                        terminalWidth={terminalWidth}
-                                        terminalHeight={terminalHeight}
-                                    />
-                                );
-                            }
                             return <CommandMessage key={key} content={msg.content || ''} metadata={msg.metadata} />;
                         }
                         return null;

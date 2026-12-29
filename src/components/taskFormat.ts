@@ -1,10 +1,11 @@
 import type { Task, TaskStatus } from "../helpers/types.js";
+import { COLORS } from "../constants/theme.js";
 
 /** Status colors shared by the task panel and the task tool transcript lines. */
 export const TASK_STATUS_COLORS: Record<TaskStatus, string> = {
-    pending: "yellow",
-    "in-progress": "cyan",
-    completed: "green",
+    get pending() { return COLORS.focus; },
+    get "in-progress"() { return COLORS.focus; },
+    get completed() { return COLORS.plan; },
 };
 
 /** Status glyphs shared by the task panel and the task list block. */

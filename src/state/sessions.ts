@@ -305,9 +305,9 @@ export function getFlagsSignature(flags: SessionFlag[]): string {
 /**
  * True when a session holds no real conversation and is therefore safe to discard.
  *
- * A brand-new session is seeded with two placeholder messages — the ASCII-art
- * banner (`metadata.isAsciiArt`) and the system prompt — so "no user/assistant/
- * tool messages" is the emptiness signal rather than "no messages at all". A
+ * A brand-new session is seeded with the system prompt (and legacy sessions may
+ * also include an `isAsciiArt` banner message) — so "no user/assistant/tool
+ * messages" is the emptiness signal rather than "no messages at all". A
  * session emptied with `/clear` looks the same, which is exactly what should
  * disappear on exit. Tasks count as content: a session that planned real work
  * is worth keeping even if its chat was cleared.
@@ -555,11 +555,9 @@ export async function loadSession(
             });
 
             if (recoveredMetaFromBak && metaContent) {
-                console.warn(`[lite-code] Successfully recovered session metadata from backup ${metaFile}.bak`);
                 await writeAtomic(metaFile, metaContent).catch(() => {});
             }
             if (recoveredMessagesFromBak && messagesContent) {
-                console.warn(`[lite-code] Successfully recovered messages from backup ${messagesFile}.bak`);
                 await writeAtomic(messagesFile, messagesContent).catch(() => {});
             }
 
@@ -595,7 +593,6 @@ export async function loadSession(
                             if (tmpMeta && tmpMeta.id) {
                                 parsedMeta = tmpMeta;
                                 metaContent = tmpContent;
-                                console.warn(`[lite-code] Successfully recovered session metadata from temporary file ${tmpFile}`);
                                 await writeAtomic(metaFile, tmpContent).catch(() => {});
                             }
                         } catch {

@@ -74,7 +74,6 @@ async function readSkillDir(dir: string, scope: SkillScope): Promise<Skill[]> {
 
         const { data, error } = parseFrontmatter(raw);
         if (error) {
-            console.warn(`[lite-code] Skipping skill "${entry.name}" in ${dir}: ${error}`);
             continue;
         }
 
@@ -82,13 +81,10 @@ async function readSkillDir(dir: string, scope: SkillScope): Promise<Skill[]> {
         const description = getStringField(data, "description");
 
         if (!name || !description) {
-            const missing = [!name && "name", !description && "description"].filter(Boolean).join(" and ");
-            console.warn(`[lite-code] Skipping skill "${entry.name}" in ${dir}: frontmatter is missing ${missing}`);
             continue;
         }
 
         if (name !== entry.name) {
-            console.warn(`[lite-code] Skipping skill in ${skillDir}: frontmatter name "${name}" does not match its folder name "${entry.name}"`);
             continue;
         }
 

@@ -144,6 +144,7 @@ export class HeadlessRunner {
         }
         if (this.initialized) return;
 
+        await migrateLayout().catch(() => {});
         await initializeModelCache().catch(() => false);
         this.persistSession = this.options.persistSession ?? false;
 
@@ -154,7 +155,6 @@ export class HeadlessRunner {
             this.model = this.options.model ?? "default-model";
             this.providerConfig = this.options.providerConfig;
         } else {
-            await migrateLayout().catch(() => {});
             const config = await loadConfig();
 
             // Self-register any custom providers configured in config (e.g. vercel, openrouter, custom endpoints)

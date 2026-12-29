@@ -5,6 +5,7 @@ import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
 import { getModeColor } from './ui/modeColors.js';
 import { formatCost } from '../helpers/pricing.js';
+import { COLORS } from '../constants/theme.js';
 import path from 'path';
 import os from 'os';
 
@@ -43,73 +44,51 @@ export function getEffortColor(effort: string): string {
         case 'none':
         case 'off':
         case '0':
-            return 'gray';
+            return COLORS.muted;
         case 'minimal':
         case 'min':
-            return 'blue';
         case 'low':
-            return 'cyan';
+            return COLORS.focus;
         case 'medium':
         case 'med':
-            return 'green';
+            return COLORS.plan;
         case 'high':
-            return 'yellow';
+            return COLORS.build;
         case 'xhigh':
         case 'extra-high':
         case 'extra_high':
         case 'very-high':
         case 'very_high':
-            return 'red';
+            return COLORS.danger;
         case 'max':
         case 'maximum':
-            return 'magenta';
+            return COLORS.meta;
         default: {
             const num = Number(normalized);
             if (!isNaN(num)) {
-                if (num === 0) return 'gray';
-                if (num <= 2000) return 'cyan';
-                if (num <= 8000) return 'green';
-                if (num <= 32000) return 'yellow';
-                if (num <= 64000) return 'red';
-                return 'magenta';
+                if (num === 0) return COLORS.muted;
+                if (num <= 2000) return COLORS.focus;
+                if (num <= 8000) return COLORS.plan;
+                if (num <= 32000) return COLORS.build;
+                if (num <= 64000) return COLORS.danger;
+                return COLORS.meta;
             }
-            return 'magenta';
+            return COLORS.meta;
         }
     }
 }
-
-export const COMPACT_FOOTER_WIDTH = 95;
 
 export function Footer({ model, provider, effort, terminalWidth }: StatusBarProps) {
     const { session } = useSession();
     const { columns } = useTerminalSize();
     const effectiveWidth = terminalWidth ?? columns;
 
-    const inCount = session.tokensIn || 0;
-    const outCount = session.tokensOut || 0;
-    const cacheCount = session.tokensCache || 0;
-    const cacheWriteCount = session.tokensCacheWrite || 0;
     const costUsd = session.costUsd || 0;
-
-    const tokensIn = formatTokenCount(inCount);
-    const tokensOut = formatTokenCount(outCount);
-    const tokensCache = formatTokenCount(cacheCount);
-    const tokensCacheWrite = formatTokenCount(cacheWriteCount);
-    const cacheSegment =
-        cacheCount > 0 && cacheWriteCount > 0
-            ? ` (C: ${tokensCache} / W: ${tokensCacheWrite})`
-            : cacheCount > 0
-                ? ` (C: ${tokensCache})`
-                : cacheWriteCount > 0
-                    ? ` (W: ${tokensCacheWrite})`
-                    : '';
     const costDisplay = costUsd > 0 ? formatCost(costUsd, { compact: true }) : null;
 
     const ctxPercent = session.contextLength > 0
         ? (session.lastPromptTokens / session.contextLength * 100).toFixed(1)
         : '0.0';
-
-    const cwdDisplay = formatCwd(session.rootPath || process.cwd());
 
     // Settings indicators: "auto" and "skip-permissions"
     const resolvedSettings = useResolvedSettings();
@@ -117,60 +96,34 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     const isSkip = resolvedSettings.skipPermissions;
 
     const leftMeta = `${session.agentMode}${isSkip ? ' · skip-permissions' : isAuto ? ' · auto' : ''}`;
-    const leftTextLength = leftMeta.length + ' · '.length + cwdDisplay.length + 2; // paddingX=1
+    const leftTextLength = leftMeta.length + 2; // paddingX=1
 
-    const sessionLabel = session.title ? `${session.title} · ${session.id}` : session.id;
-    const rightTextLength =
-        `${sessionLabel} · ${ctxPercent}% ctx · ↑ ${tokensIn}`.length +
-        cacheSegment.length +
-        ` ↓ ${tokensOut}`.length +
-        (costDisplay ? ` · ${costDisplay}`.length : 0) +
-        ` · ${provider} · ${model}`.length +
-        (effort ? ` · ${effort}`.length : 0) +
-        2; // paddingX=1
-
-    const isDoubleLine =
-        effectiveWidth < COMPACT_FOOTER_WIDTH ||
-        leftTextLength + rightTextLength + 2 > effectiveWidth;
-
-    const leftModeLine = (
-        <Text wrap="truncate-end">
-            <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
-            {!isSkip && isAuto && <Text color="green" bold> · auto</Text>}
-            {isSkip && <Text color="yellow" bold> · skip-permissions</Text>}
-        </Text>
-    );
-
-    const leftSingleLineContent = (
-        <Text wrap="truncate-end">
-            <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
-            {!isSkip && isAuto && <Text color="green" bold> · auto</Text>}
-            {isSkip && <Text color="yellow" bold> · skip-permissions</Text>}
-            <Text color="gray"> · {cwdDisplay}</Text>
-        </Text>
-    );
-
-    const baseTokenMetricsLength =
-        `${ctxPercent}% ctx · ↑ ${tokensIn}`.length +
-        cacheSegment.length +
-        ` ↓ ${tokensOut}`.length;
-
-    const tokenMetricsLength =
-        baseTokenMetricsLength +
+    const baseCtxText = `${ctxPercent}% ctx`;
+    const metricsLength =
+        baseCtxText.length +
         (costDisplay ? ` · ${costDisplay}`.length : 0);
+    const modelTextLength =
+        `${provider} · ${model}`.length +
+        (effort ? ` · ${effort}`.length : 0);
+    const rightTextLength = metricsLength + ' · '.length + modelTextLength + 2; // paddingX=1
 
-    const renderTokenMetricsContent = (includeCost: boolean) => (
+    const isDoubleLine = leftTextLength + rightTextLength + 2 > effectiveWidth;
+
+    const leftModeContent = (
+        <Text wrap="truncate-end">
+            <Text color={getModeColor(session.agentMode)}>{session.agentMode}</Text>
+            {!isSkip && isAuto && <Text color={COLORS.muted}> · auto</Text>}
+            {isSkip && <Text color={COLORS.build} bold> · skip-permissions</Text>}
+        </Text>
+    );
+
+    const renderMetricsContent = (includeCost: boolean) => (
         <>
-            <Text color="gray">{ctxPercent}% ctx · </Text>
-            <Text color="yellow" bold>↑ {tokensIn}</Text>
-            {cacheSegment && (
-                <Text color="cyan" bold>{cacheSegment}</Text>
-            )}
-            <Text color="green" bold> ↓ {tokensOut}</Text>
+            <Text color={COLORS.muted}>{baseCtxText}</Text>
             {includeCost && costDisplay && (
                 <>
-                    <Text color="gray"> · </Text>
-                    <Text color="magenta" bold>{costDisplay}</Text>
+                    <Text color={COLORS.muted}> · </Text>
+                    <Text color={COLORS.meta}>{costDisplay}</Text>
                 </>
             )}
         </>
@@ -178,47 +131,40 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
 
     const modelMetricsContent = (
         <>
-            <Text color="gray">{provider} · {model}</Text>
+            <Text color={COLORS.muted}>{provider} · </Text>
+            <Text>{model}</Text>
             {effort && (
-                <Text color="gray"> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
+                <Text color={COLORS.muted}> · <Text color={getEffortColor(effort)}>{effort}</Text></Text>
             )}
         </>
     );
 
     const rightSingleLineContent = (
         <Text wrap="truncate-end">
-            <Text color="gray">{sessionLabel} · </Text>
-            {renderTokenMetricsContent(true)}
-            <Text color="gray"> · </Text>
+            {renderMetricsContent(true)}
+            <Text color={COLORS.muted}> · </Text>
             {modelMetricsContent}
         </Text>
     );
 
     if (isDoubleLine) {
         const innerWidth = Math.max(20, effectiveWidth - 2); // paddingX=1 on outer row
-        const reservedLeft = Math.max(leftMeta.length, Math.min(cwdDisplay.length, 24));
-        const availableRightRow1 = Math.max(0, innerWidth - reservedLeft - 1);
-        const showCompactCost = costDisplay !== null && tokenMetricsLength <= availableRightRow1;
-        const effectiveRow1TokensLen = showCompactCost ? tokenMetricsLength : baseTokenMetricsLength;
-        const canShowFullSession = sessionLabel.length + 3 + effectiveRow1TokensLen <= availableRightRow1;
-        const canShowIdOnly = session.id.length + 3 + effectiveRow1TokensLen <= availableRightRow1;
-        const row1Session = canShowFullSession
-            ? sessionLabel
-            : canShowIdOnly
-                ? session.id
-                : null;
+        const availableRightRow1 = Math.max(0, innerWidth - leftMeta.length - 1);
+        const showCompactCost = costDisplay !== null && metricsLength <= availableRightRow1;
 
         return (
-            <Box width="100%" paddingX={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
-                <Box flexDirection="column" alignItems="flex-start" minWidth={leftMeta.length} flexShrink={1}>
-                    {leftModeLine}
-                    <Text color="gray" wrap="truncate-middle">{cwdDisplay}</Text>
+            <Box width="100%" paddingX={1} flexShrink={0} flexDirection="column">
+                <Box width="100%" flexDirection="row" justifyContent="space-between">
+                    <Box flexShrink={0}>
+                        {leftModeContent}
+                    </Box>
+                    <Box flexShrink={1} marginLeft={1}>
+                        <Text wrap="truncate-end">
+                            {renderMetricsContent(showCompactCost)}
+                        </Text>
+                    </Box>
                 </Box>
-                <Box flexDirection="column" alignItems="flex-end" flexShrink={1} marginLeft={1}>
-                    <Text wrap="truncate-end">
-                        {row1Session && <Text color="gray">{row1Session} · </Text>}
-                        {renderTokenMetricsContent(showCompactCost)}
-                    </Text>
+                <Box width="100%" flexDirection="row" justifyContent="flex-end">
                     <Text wrap="truncate-end">
                         {modelMetricsContent}
                     </Text>
@@ -230,7 +176,7 @@ export function Footer({ model, provider, effort, terminalWidth }: StatusBarProp
     return (
         <Box width="100%" flexShrink={0} justifyContent="space-between">
             <Box paddingX={1} flexShrink={0}>
-                {leftSingleLineContent}
+                {leftModeContent}
             </Box>
             <Box paddingX={1} flexShrink={1}>
                 {rightSingleLineContent}

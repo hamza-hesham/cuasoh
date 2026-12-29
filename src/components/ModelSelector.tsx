@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useListSearch } from '../hooks/useListSearch.js';
 import { SearchField } from './ui/SearchField.js';
+import { COLORS } from '../constants/theme.js';
 
 export interface Model {
     name: string;
@@ -41,7 +42,7 @@ export function ModelSelector({
     onSelect,
     onCancel,
     title = 'Select a model:',
-    titleColor = 'green',
+    titleColor = COLORS.focus,
     subtitle,
     actionVerb = 'select',
     borderStyle = 'single',
@@ -102,7 +103,7 @@ export function ModelSelector({
     const visibleModels = filteredModels.slice(startIndex, startIndex + visibleCount);
 
     const resolvedBorderStyle = (borderStyle === 'none' || borderStyle === false) ? undefined : borderStyle;
-    const resolvedBorderColor = borderColor ?? (resolvedBorderStyle ? 'cyan' : undefined);
+    const resolvedBorderColor = borderColor ?? (resolvedBorderStyle ? COLORS.border : undefined);
     const resolvedPaddingX = paddingX !== undefined ? paddingX : (resolvedBorderStyle ? 1 : undefined);
     const resolvedPaddingY = paddingY !== undefined ? paddingY : (resolvedBorderStyle ? undefined : 1);
 
@@ -130,28 +131,28 @@ export function ModelSelector({
             />
             <Box flexDirection="column" paddingY={listPaddingY !== undefined ? listPaddingY : 1}>
                 {models.length === 0 ? (
-                    <Text color="yellow">No models found.</Text>
+                    <Text color={COLORS.muted}>No models found.</Text>
                 ) : filteredModels.length === 0 ? (
-                    <Text color="yellow">No models match "{search.query}".</Text>
+                    <Text color={COLORS.muted}>No models match "{search.query}".</Text>
                 ) : (
                     visibleModels.map((m, idx) => {
                         const actualIndex = startIndex + idx;
-                        // Box border (2) + paddingX (2) + "> " prefix (2)
+                        // Box border (2) + paddingX (2) + "› " prefix (2)
                         const maxNameWidth = Math.max(16, (terminalWidth || 80) - 8);
                         const raw = m.displayName || m.name;
                         const label = raw.length > maxNameWidth ? raw.slice(0, maxNameWidth - 1) + '…' : raw;
                         return (
-                            <Text key={`${actualIndex}-${m.name}`} color={actualIndex === modelIndex ? 'green' : 'gray'} bold={actualIndex === modelIndex}>
-                                {actualIndex === modelIndex ? '> ' : '  '}{label}
+                            <Text key={`${actualIndex}-${m.name}`} color={actualIndex === modelIndex ? COLORS.focus : 'gray'} bold={actualIndex === modelIndex}>
+                                {actualIndex === modelIndex ? '› ' : '  '}{label}
                             </Text>
                         );
                     })
                 )}
             </Box>
             {filteredModels.length > 0 ? (
-                <Text color="gray">Use up/down arrows and Enter to {actionVerb} ({modelIndex + 1}/{filteredModels.length}). / to search.{onCancel ? ' Esc to cancel.' : ''}</Text>
+                <Text color={COLORS.muted}>Use up/down arrows and Enter to {actionVerb} ({modelIndex + 1}/{filteredModels.length}). / to search.{onCancel ? ' Esc to cancel.' : ''}</Text>
             ) : (
-                <Text color="gray">{search.query ? (onCancel ? 'Esc to clear search · Esc to cancel' : 'Esc to clear search') : (onCancel ? 'Esc to cancel' : '')}</Text>
+                <Text color={COLORS.muted}>{search.query ? (onCancel ? 'Esc to clear search · Esc to cancel' : 'Esc to clear search') : (onCancel ? 'Esc to cancel' : '')}</Text>
             )}
         </Box>
     );

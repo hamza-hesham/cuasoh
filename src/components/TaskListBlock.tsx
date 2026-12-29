@@ -1,9 +1,10 @@
 import { Box, Text } from "ink";
 import type { Task, TaskStatus } from "../helpers/types.js";
+import { COLORS } from "../constants/theme.js";
 import { collapseWhitespace, sortTasksForDisplay, summarizeTasks, taskStatusColor, taskStatusGlyph } from "./taskFormat.js";
 
-/** Characters consumed by the indent, the glyph and the two gaps. */
-const ROW_CHROME = 5;
+/** Characters consumed by the indent, the glyph and the gap. */
+const ROW_CHROME = 4;
 
 /**
  * Renders the full task list.
@@ -24,8 +25,8 @@ export function TaskListBlock({
         return (
             <Box flexDirection="column" paddingLeft={2} width="100%">
                 <Box>
-                    <Text color="cyan" bold>{title}</Text>
-                    <Text color="gray"> · none yet</Text>
+                    <Text bold>{title}</Text>
+                    <Text color={COLORS.muted}> · none yet</Text>
                 </Box>
             </Box>
         );
@@ -36,15 +37,14 @@ export function TaskListBlock({
     return (
         <Box flexDirection="column" paddingLeft={2} width="100%">
             <Box>
-                <Text color="cyan" bold>{title}</Text>
-                <Text color="gray"> · {summarizeTasks(ordered)}</Text>
+                <Text bold>{title}</Text>
+                <Text color={COLORS.muted}> · {summarizeTasks(ordered)}</Text>
             </Box>
             {ordered.map(task => {
                 const status = (task.status ?? "pending") as TaskStatus;
                 const color = taskStatusColor(status);
-                const statusWidth = status.length;
                 const rawName = collapseWhitespace(task.name ?? "");
-                const nameWidth = width ? Math.max(8, width - ROW_CHROME - statusWidth) : undefined;
+                const nameWidth = width ? Math.max(8, width - ROW_CHROME) : undefined;
                 const name = nameWidth && rawName.length > nameWidth
                     ? `${rawName.slice(0, nameWidth - 1)}…`
                     : rawName;
@@ -63,9 +63,6 @@ export function TaskListBlock({
                                 >
                                     {name}
                                 </Text>
-                            </Box>
-                            <Box flexShrink={0}>
-                                <Text color="gray" dimColor>{status}</Text>
                             </Box>
                         </Box>
                     </Box>

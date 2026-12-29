@@ -947,6 +947,7 @@ describe('OpenAIProvider', () => {
                     expect.objectContaining({
                         apiKey: 'vg-cfg-key',
                         baseURL: 'https://ai-gateway.vercel.sh/v1',
+                        maxRetries: 0,
                     }),
                 );
             } finally {

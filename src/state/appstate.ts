@@ -4,7 +4,6 @@ import { getSystemPrompt } from "../constants/prompts.js";
 import { loadConfig } from "../config.js";
 import { resolveModel } from "../helpers/models.js";
 import { getResolvedSettings } from "../helpers/settings.js";
-import { ASCII_ART } from "../constants/asciiArt.js";
 
 export const getDefaultSession = async (sessionId: string, sessionRootPath: string, title?: string): Promise<Session> => {
     const [systemPromptContent, config] = await Promise.all([
@@ -15,14 +14,6 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         role: "system",
         content: systemPromptContent,
     };
-    const AsciiArtMessage: ChatMessage = {
-        role: "command",
-        content: ASCII_ART,
-        metadata: {
-            isAsciiArt: true,
-            time: new Date().toISOString(),
-        },
-    };
     const resolvedSettings = getResolvedSettings(undefined);
     const resolvedModel = resolveModel(config.model ?? "");
     const contextLength = resolvedSettings.contextWindow ?? resolvedModel.contextLength ?? 131_072;
@@ -31,7 +22,7 @@ export const getDefaultSession = async (sessionId: string, sessionRootPath: stri
         ...(title ? { title } : {}),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        messages: [AsciiArtMessage, SystemMessage],
+        messages: [SystemMessage],
         tasks: [],
         flags: [],
         agentMode: "plan",

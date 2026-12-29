@@ -148,7 +148,7 @@ export class AnthropicProvider implements AIProvider {
         responseFormat?: ResponseFormat;
     }): AsyncIterable<ChatChunk> {
         const apiKey = options.config?.apiKey || process.env.ANTHROPIC_API_KEY || "";
-        const client = new Anthropic({ apiKey });
+        const client = new Anthropic({ apiKey, maxRetries: 0 });
 
         const systemMessage = options.messages.find((m) => m.role === "system");
 

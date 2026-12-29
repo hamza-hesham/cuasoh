@@ -4,6 +4,7 @@ import { Box, Text, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { SearchField } from './ui/SearchField.js';
 import { filterBySearch } from '../helpers/search.js';
+import { COLORS } from '../constants/theme.js';
 import {
     formatPath,
     homeDir,
@@ -375,22 +376,22 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
     const listHeight = Math.max(5, terminalHeight - (mode === 'path' ? 15 : 13));
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor="cyan" paddingX={1} width="100%">
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1} width="100%">
             <Box flexDirection="row" justifyContent="space-between">
-                <Text bold color="cyan">Add Allowed Directory</Text>
+                <Text bold>Add Allowed Directory</Text>
                 <Box>
-                    {canScrollUp && <Text color="yellow">↑ </Text>}
-                    {canScrollDown && <Text color="yellow">↓ </Text>}
+                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
+                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
                 </Box>
             </Box>
 
-            <Text color="gray" wrap="truncate-end">  {formatPath(currentPath)}</Text>
+            <Text color={COLORS.muted} wrap="truncate-end">  {formatPath(currentPath)}</Text>
 
             {mode === 'path' ? (
                 <Box flexDirection="row">
-                    <Text color="green" bold>{'  > '}</Text>
-                    <Text color="white">{pathInput}</Text>
-                    <Text color="green">█</Text>
+                    <Text color={COLORS.focus} bold>{'  › '}</Text>
+                    <Text>{pathInput}</Text>
+                    <Text color={COLORS.focus}>█</Text>
                 </Box>
             ) : (
                 <SearchField
@@ -427,8 +428,8 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
                             // clipped string (e.g. two `dist/` under different parents),
                             // so the path is not a safe key here.
                             return (
-                                <Text key={idx} color={isSel ? 'green' : e.isDirectory ? 'white' : 'gray'} bold={isSel}>
-                                    {isSel ? '> ' : '  '}{clip(display)}
+                                <Text key={idx} {...(isSel ? { color: COLORS.focus } : e.isDirectory ? {} : { color: 'gray' })} bold={isSel}>
+                                    {isSel ? '› ' : '  '}{clip(display)}
                                 </Text>
                             );
                         })
@@ -437,21 +438,21 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
             </Box>
 
             {mode === 'path' ? (
-                <Text color="gray" wrap="truncate-end">
-                    Absolute or ~ path · <Text bold color="green">Tab</Text> complete · <Text bold color="green">Enter</Text> allow · <Text bold color="red">Esc</Text> back
+                <Text color={COLORS.muted} wrap="truncate-end">
+                    Absolute or ~ path · <Text bold>Tab</Text> complete · <Text bold>Enter</Text> allow · <Text bold>Esc</Text> back
                 </Text>
             ) : (
-                <Text color="gray" wrap="truncate-end">
-                    ↑↓ navigate · <Text bold color="green">Enter</Text> allow highlighted · <Text bold color="cyan">→</Text> into · <Text bold color="cyan">←</Text> up · <Text bold color="cyan">p</Text> path · <Text bold color="cyan">.</Text> hidden{showHidden ? ' (on)' : ''} · <Text bold color="cyan">~</Text> home · <Text bold color="cyan">/</Text> root · <Text bold color="red">Esc</Text> back
+                <Text color={COLORS.muted} wrap="truncate-end">
+                    ↑↓ navigate · <Text bold>Enter</Text> allow highlighted · <Text bold>→</Text> into · <Text bold>←</Text> up · <Text bold>p</Text> path · <Text bold>.</Text> hidden{showHidden ? ' (on)' : ''} · <Text bold>~</Text> home · <Text bold>/</Text> root · <Text bold>Esc</Text> back
                 </Text>
             )}
 
             {error && mode === 'browse' && (
-                <Text color="yellow" wrap="truncate-end">{error}</Text>
+                <Text color={COLORS.muted} wrap="truncate-end">{error}</Text>
             )}
 
             {status && (
-                <Text color={status.startsWith('Added') || status.startsWith('Allowed') ? 'green' : 'yellow'}>{status}</Text>
+                <Text color={status.startsWith('Added') || status.startsWith('Allowed') ? COLORS.plan : COLORS.focus}>{status}</Text>
             )}
         </Box>
     );

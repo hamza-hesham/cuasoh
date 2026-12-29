@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { Text } from "ink";
+import { COLORS } from "../../constants/theme.js";
 
 export type ToolStatus = "success" | "error" | "denied" | "pending";
 
 const PENDING_FRAMES = ["○", "◐", "●", "◐"] as const;
 
 interface ToolStatusDotProps {
-    status: ToolStatus;
+    status?: ToolStatus | undefined;
 }
 
 export const ToolStatusDot = React.memo(function ToolStatusDot({ status }: ToolStatusDotProps) {
@@ -20,10 +21,14 @@ export const ToolStatusDot = React.memo(function ToolStatusDot({ status }: ToolS
         return () => clearInterval(id);
     }, [status]);
 
-    if (status === "pending") {
-        return <Text color="cyan">{PENDING_FRAMES[frameIndex]}</Text>;
+    if (status === undefined) {
+        return <Text color={COLORS.muted}>○</Text>;
     }
 
-    const color = status === "success" ? "green" : status === "error" ? "red" : "yellow";
+    if (status === "pending") {
+        return <Text color={COLORS.focus}>{PENDING_FRAMES[frameIndex]}</Text>;
+    }
+
+    const color = status === "success" ? COLORS.plan : status === "error" ? COLORS.danger : COLORS.focus;
     return <Text color={color}>●</Text>;
 });

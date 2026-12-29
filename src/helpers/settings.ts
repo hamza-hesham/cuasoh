@@ -1,6 +1,9 @@
 import * as os from "os";
 import * as path from "path";
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from "../constants/defaults.js";
+import { THEME_PRESETS, type ThemePreference } from "../constants/theme.js";
+
+export { THEME_PRESETS, type ThemePreference };
 
 export type SettingScope = "global" | "session";
 export type SettingSource = "session" | "global" | "default";
@@ -25,6 +28,8 @@ export interface SettingsValues {
     autoAcceptEdits?: boolean | undefined;
     /** Run tools without confirmations or the shell classifier. */
     skipPermissions?: boolean | undefined;
+    /** Terminal color theme preference: auto-detect, dark, or light. */
+    theme?: ThemePreference | undefined;
 }
 
 export type GlobalSettings = SettingsValues;
@@ -39,6 +44,7 @@ export interface ResolvedSettings {
     autoCompact: boolean;
     autoAcceptEdits: boolean;
     skipPermissions: boolean;
+    theme: ThemePreference;
 }
 
 export const DEFAULT_SETTINGS: ResolvedSettings = {
@@ -48,6 +54,7 @@ export const DEFAULT_SETTINGS: ResolvedSettings = {
     maxConcurrentSubagents: 8,
     autoAcceptEdits: false,
     skipPermissions: false,
+    theme: "auto",
 };
 
 export const COMPACTION_THRESHOLD_PRESETS = [0.5, 0.6, 0.7, 0.8, 0.9] as const;
@@ -93,6 +100,9 @@ export function sanitizeSettings(input: SettingsValues | undefined): SettingsVal
     if (typeof input.skipPermissions === "boolean") {
         out.skipPermissions = input.skipPermissions;
     }
+    if (input.theme === "auto" || input.theme === "dark" || input.theme === "light") {
+        out.theme = input.theme;
+    }
 
     return out;
 }
@@ -136,6 +146,10 @@ export function resolveSettings(
             sessionSanitized.skipPermissions ??
             globalSanitized.skipPermissions ??
             DEFAULT_SETTINGS.skipPermissions,
+        theme:
+            sessionSanitized.theme ??
+            globalSanitized.theme ??
+            DEFAULT_SETTINGS.theme,
     };
 }
 

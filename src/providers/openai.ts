@@ -40,8 +40,7 @@ function safelyParseJSON(json: string) {
     if (!json) return {};
     try {
         return JSON.parse(json);
-    } catch (e) {
-        console.warn("Failed to parse tool arguments:", json);
+    } catch {
         return {};
     }
 }
@@ -376,6 +375,7 @@ export class OpenAIProvider implements AIProvider {
         return new OpenAI({
             apiKey,
             baseURL: baseUrl,
+            maxRetries: 0,
             ...(defaultHeaders ? { defaultHeaders } : {}),
         });
     }

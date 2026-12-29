@@ -1,4 +1,4 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useApp, useInput } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import React, { useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AppConfig } from '../config.js';
@@ -6,6 +6,7 @@ import { getProvider } from '../providers/registry.js';
 import type { AIProvider, ChatMessage, ProviderConnectionConfig } from '../providers/types.js';
 import { commands, handleCommand } from '../commands.js';
 import { Footer } from './Footer.js';
+import { Header } from './Header.js';
 import { ChatArea } from './ChatArea.js';
 import { InputBar } from './InputBar.js';
 import { CommandPanel, shouldShowCommandPanel } from './CommandPanel.js';
@@ -20,6 +21,8 @@ import { SessionsManager } from './SessionsManager.js';
 import { StatsView } from './StatsView.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { getResolvedSettings } from '../helpers/settings.js';
+import { useResolvedSettings } from '../hooks/useSettings.js';
+import { setThemePreference, themeStore } from '../constants/theme.js';
 import { withSystemOneProviderAndModel } from '../helpers/systemOne.js';
 import { DirsManager } from './DirsManager.js';
 import { loadConfig, saveConfig } from '../config.js';
@@ -38,13 +41,21 @@ import { addShellApprovalRules } from '../tools/guards/shell-classifier.js';
 import { TasksView } from './TasksView.js';
 import { SubAgentsView } from './SubAgentsView.js';
 import { ShellTasksView } from './ShellTasksView.js';
+import { taskManager } from '../tools/shell/ShellTaskManager.js';
 
 interface AppProps {
     initialConfig: AppConfig;
+    onExit?: (() => void) | undefined;
 }
 
-export function App({ initialConfig }: AppProps) {
+export function App({ initialConfig, onExit }: AppProps) {
+    useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot, themeStore.getSnapshot);
+    const { exit: exitInk } = useApp();
     const { columns: terminalWidth, rows: terminalHeight } = useTerminalSize();
+    const resolvedSettings = useResolvedSettings();
+    useEffect(() => {
+        setThemePreference(resolvedSettings.theme);
+    }, [resolvedSettings.theme]);
     const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const abortRef = useRef(false);
@@ -340,8 +351,16 @@ export function App({ initialConfig }: AppProps) {
             });
             if (result.type === 'exit') {
                 abortRef.current = true;
-                await flushUsage();
+                abort();
+                if (onExit) {
+                    onExit();
+                    return;
+                }
+                taskManager.cleanup();
+                await flushUsage().catch(() => {});
+                exitInk();
                 process.exit(0);
+                return;
             }
             const commandLabel = trimmed.split(/\s+/)[0];
             handleCommandResult(result.message, 'command', {
@@ -352,7 +371,7 @@ export function App({ initialConfig }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts, abort, onExit, exitInk]);
 
     const onCommandSelect = useCallback((selected: string) => {
         if (!showCommandRef.current) return;
@@ -789,6 +808,7 @@ export function App({ initialConfig }: AppProps) {
                     />
                 ) : (
                     <>
+                        <Header terminalWidth={terminalWidth} />
                         <ChatArea
                             messages={session.messages}
                             streamingMessage={streamingMessage}
@@ -814,7 +834,7 @@ export function App({ initialConfig }: AppProps) {
                                     onSubmit={handleSubmit}
                                     onChange={onInputChange}
                                     focus={terminalFocused}
-                                    placeholder="Type a message or / for commands..."
+                                    placeholder="Ask Cuasoh Code or type / for commands..."
                                 />
                                 <CommandPanel
                                     visible={showCommand}
