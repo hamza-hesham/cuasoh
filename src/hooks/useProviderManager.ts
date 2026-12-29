@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, type Dispatch, type SetStateAction } 
 import { loadConfig, saveConfig, type AppConfig } from '../config.js';
 import { listProviders, getProvider, registerProvider, unregisterProvider } from '../providers/registry.js';
 import type { ProviderConnectionConfig, ModelInfo, AIProvider } from '../providers/types.js';
+import { invalidateProviderModelsCache, preloadModelsForAllProviders } from '../helpers/modelSelection.js';
 import { OpenAIProvider } from '../providers/openai.js';
 
 export interface ManagedProvider {
@@ -179,6 +180,7 @@ export function useProviderManager({
         if (!config.providers) config.providers = {};
         config.providers[name] = mergeConfig(config.providers[name], createConfigFromPartial(partialConfig));
         await saveConfig(config);
+        invalidateProviderModelsCache(name);
         onConfigChange(config);
         rebuildProviderList(config);
     }, [onConfigChange, rebuildProviderList]);
@@ -196,6 +198,7 @@ export function useProviderManager({
                 config.model = '';
             }
             await saveConfig(config);
+            invalidateProviderModelsCache(name);
             onConfigChange(config);
             rebuildProviderList(config);
         }
@@ -250,6 +253,8 @@ export function useProviderManager({
             config.model = modelName;
         }
         await saveConfig(config);
+        invalidateProviderModelsCache(name);
+        void preloadModelsForAllProviders(config, { purpose: 'chat' });
         onConfigChange(config);
         rebuildProviderList(config);
     }, [onConfigChange, rebuildProviderList]);
