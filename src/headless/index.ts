@@ -21,6 +21,16 @@ export {
     type RunHeadlessCliDeps,
 } from "./cli.js";
 export {
+    createStreamJsonSerializer,
+    formatStreamJsonResult,
+    type StreamJsonEvent,
+    type StreamJsonImageSummary,
+    type StreamJsonResultEvent,
+    type StreamJsonRunResult,
+    type StreamJsonSerializer,
+    type StreamJsonToolResult,
+} from "./streamJson.js";
+export {
     formatToolArgs,
     formatDuration,
     formatCharCount,

@@ -14,8 +14,13 @@ import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLe
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
 import { truncate } from '../tools/output/truncate.js';
 
+export interface AgentChunkDelta {
+    content?: string | undefined;
+    thinking?: string | undefined;
+}
+
 export type AgentEvent =
-    | { type: 'chunk', message: ChatMessage }
+    | { type: 'chunk', message: ChatMessage, delta?: AgentChunkDelta | undefined }
     | { type: 'history_update', messages: ChatMessage[] }
     | { type: 'loading' }
     | { type: 'thinking' }
@@ -272,12 +277,15 @@ export async function* runAgentLoop({
                 }
 
                 let updated = false;
+                const delta: AgentChunkDelta = {};
                 if (chunk.content) {
                     finalResponse += chunk.content;
+                    delta.content = chunk.content;
                     updated = true;
                 }
                 if (chunk.thinking) {
                     finalThinking += chunk.thinking;
+                    delta.thinking = chunk.thinking;
                     updated = true;
                 }
                 if (chunk.reasoningField && !finalReasoningField) {
@@ -290,7 +298,7 @@ export async function* runAgentLoop({
                     assistantMessage = { ...assistantMessage, content: finalResponse, thinking: finalThinking };
                     newHistory[newHistory.length - 1] = assistantMessage;
                     effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
-                    yield { type: 'chunk', message: assistantMessage };
+                    yield { type: 'chunk', message: assistantMessage, delta };
                 }
                 
                 if (chunk.tool_calls) {
