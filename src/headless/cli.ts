@@ -3,6 +3,7 @@ import * as fsSync from "fs";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import { createHeadlessRunner } from "./runner.js";
+import { createStreamJsonSerializer, formatStreamJsonResult } from "./streamJson.js";
 import type { HeadlessRunnerOptions } from "./types.js";
 import {
     formatVerboseConfirmation,
@@ -82,7 +83,7 @@ export function formatHeadlessUsage(): string {
         "      --max-steps <n>         Maximum LLM iterations per run",
         "      --timeout <ms>          Wall-clock timeout in milliseconds",
         "      --json                  Print final HeadlessRunResult as JSON",
-        "      --stream-json           Stream NDJSON AgentEvents plus final result",
+        "      --stream-json           Stream NDJSON delta events plus final summary result",
         "      --verbose               Log detailed tool calls, arguments, results, and events to stderr",
         "  -h, --help                  Show this help message",
     ].join("\n");
@@ -384,6 +385,7 @@ export async function runHeadlessCli(
     let stepCount = 0;
     let pendingRetry = false;
     const runStartMs = Date.now();
+    const streamJsonSerializer = opts.streamJson ? createStreamJsonSerializer() : null;
 
     const writeStdoutText = (text: string) => {
         if (!text) return;
@@ -428,8 +430,11 @@ export async function runHeadlessCli(
         onEvent: (event) => {
             overrideOnEvent?.(event);
 
-            if (opts.streamJson) {
-                stdout.write(JSON.stringify(event) + "\n");
+            if (streamJsonSerializer) {
+                const serialized = streamJsonSerializer.serializeEvent(event);
+                if (serialized) {
+                    stdout.write(JSON.stringify(serialized) + "\n");
+                }
                 return;
             }
 
@@ -464,10 +469,20 @@ export async function runHeadlessCli(
                     break;
                 case "chunk": {
                     if (opts.json) break;
-                    const content = event.message.content ?? "";
-                    if (content.length > streamedLen) {
-                        writeStdoutText(content.slice(streamedLen));
-                        streamedLen = content.length;
+                    if (event.delta !== undefined) {
+                        if (event.delta.content) {
+                            writeStdoutText(event.delta.content);
+                        }
+                        streamedLen =
+                            event.message.content !== undefined
+                                ? event.message.content.length
+                                : streamedLen + (event.delta.content?.length ?? 0);
+                    } else {
+                        const content = event.message.content ?? "";
+                        if (content.length > streamedLen) {
+                            writeStdoutText(content.slice(streamedLen));
+                            streamedLen = content.length;
+                        }
                     }
                     break;
                 }
@@ -507,7 +522,7 @@ export async function runHeadlessCli(
         const result = await runner.run(prompt);
 
         if (opts.streamJson) {
-            stdout.write(JSON.stringify({ type: "result", result }) + "\n");
+            stdout.write(JSON.stringify(formatStreamJsonResult(result)) + "\n");
         } else if (opts.json) {
             stdout.write(JSON.stringify(result, null, 2) + "\n");
         } else {

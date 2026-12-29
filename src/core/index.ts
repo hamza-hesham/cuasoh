@@ -1,5 +1,6 @@
 export {
     runAgentLoop,
+    type AgentChunkDelta,
     type AgentEvent,
     type RunAgentLoopOptions,
 } from './agentLoop.js';
