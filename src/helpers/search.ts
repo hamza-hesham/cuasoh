@@ -11,7 +11,10 @@ export function normalizeQuery(query: string): string {
 }
 
 function termsMatchNormalized(normalizedQuery: string, terms: readonly (string | undefined)[]): boolean {
-    return terms.some((term) => typeof term === 'string' && term.toLowerCase().includes(normalizedQuery));
+    const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+    return tokens.every((token) =>
+        terms.some((term) => typeof term === 'string' && term.toLowerCase().includes(token)),
+    );
 }
 
 /**

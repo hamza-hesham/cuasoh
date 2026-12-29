@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Key } from 'ink';
 import { filterBySearch } from '../helpers/search.js';
-import { isTerminalControlInput } from '../components/TextInput.js';
+import { isTerminalControlInput, stripTerminalEscapes } from '../components/TextInput.js';
 
 export type SearchKeyOutcome = 'query_changed' | 'handled' | 'ignored';
 
@@ -96,10 +96,7 @@ export function useListSearch<T>(
             return 'handled';
         }
         if (input && !key.ctrl && !key.meta && !key.tab) {
-            const cleaned = input
-                .replace(/\x1b\[[IO]/g, '')
-                .replace(/\x1b\[20[01]~/g, '')
-                .replace(/\[20[01]~/g, '');
+            const cleaned = stripTerminalEscapes(input);
             if (!cleaned) return 'handled';
             setQuery((prev) => prev + cleaned);
             return 'query_changed';
