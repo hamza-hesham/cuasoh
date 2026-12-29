@@ -106,6 +106,7 @@ export function CommandPanel({
         <Box
             flexDirection="column"
             borderStyle="single"
+            borderTop={false}
             borderLeft={false}
             borderRight={false}
             borderColor={COLORS.border}

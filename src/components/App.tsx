@@ -6,6 +6,7 @@ import { getProvider } from '../providers/registry.js';
 import type { AIProvider, ChatMessage, ProviderConnectionConfig } from '../providers/types.js';
 import { commands, handleCommand } from '../commands.js';
 import { Footer } from './Footer.js';
+import { Header } from './Header.js';
 import { ChatArea } from './ChatArea.js';
 import { InputBar } from './InputBar.js';
 import { CommandPanel, shouldShowCommandPanel } from './CommandPanel.js';
@@ -807,6 +808,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                     />
                 ) : (
                     <>
+                        <Header terminalWidth={terminalWidth} />
                         <ChatArea
                             messages={session.messages}
                             streamingMessage={streamingMessage}
