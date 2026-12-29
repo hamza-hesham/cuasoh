@@ -10,6 +10,10 @@ import { AllowedDirsView, ShellRulesView, computeVisibleWindow } from './Setting
 import TextInput from './TextInput.js';
 import { listProviders } from '../providers/registry.js';
 import { fetchModelsForProvider } from '../helpers/modelSelection.js';
+import {
+    resolveAllProviderModelsPatch,
+    useAllProviderModelsLoader,
+} from '../hooks/useAllProviderModelsLoader.js';
 import { reconcileEffort, resolveModel } from '../helpers/models.js';
 import {
     COMPACTION_BUDGET_PRESETS,
@@ -135,7 +139,7 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
         {
             id: 'activeModel',
             label: 'Active model',
-            description: 'Model selected on the active provider.',
+            description: 'Model selected across your configured providers.',
             type: 'activeModel',
             scopes: ['global'],
         },
@@ -244,8 +248,8 @@ type PickerTarget = 'activeProvider' | 'activeModel' | 'systemOneModel';
 
 type PickerState =
     | { stage: 'provider'; target: PickerTarget }
-    | { stage: 'loading'; target: PickerTarget; providerName: string }
-    | { stage: 'model'; target: PickerTarget; providerName: string; models: Model[] }
+    | { stage: 'loading'; target: PickerTarget; providerName?: string | undefined }
+    | { stage: 'model'; target: PickerTarget; providerName?: string | undefined; models: Model[]; notice?: string | undefined; isRefreshing?: boolean | undefined }
     | { stage: 'error'; message: string };
 
 type SubviewState = 'allowedDirs' | 'shellApprovalRules';
@@ -310,6 +314,7 @@ export function SettingsScreen({
         setValue,
         resetValue,
         setActiveProviderAndModel,
+        togglePinnedModel,
         setSystemOneProviderAndModel,
         setSystemOneValue,
         setReasoningEffort,
@@ -443,13 +448,40 @@ export function SettingsScreen({
         return sourceFor(option.settingKey);
     }, [activeScope, values, sourceFor, session.settings.reasoningEffort, systemOne]);
 
+    const { load: loadAllModels, cancel: cancelAllModels } = useAllProviderModelsLoader({
+        getConfig: () => initialConfig,
+        emptyMessage: 'No configured providers returned any models.',
+        onStart: (alreadyOpen) => {
+            pickerRequestIdRef.current += 1;
+            if (!alreadyOpen) setPicker({ stage: 'loading', target: 'activeModel' });
+        },
+        onApply: (patch) => setPicker((prev) => {
+            if (prev?.stage !== 'model' && !patch.models) {
+                return patch.notice ? { stage: 'error', message: patch.notice } : prev;
+            }
+            const prevModels = prev?.stage === 'model' ? prev.models : [];
+            const nextModels = resolveAllProviderModelsPatch(prevModels, patch);
+            const notice = patch.notice !== undefined ? patch.notice : (prev?.stage === 'model' ? prev.notice : undefined);
+            return {
+                stage: 'model',
+                target: 'activeModel',
+                models: nextModels,
+                isRefreshing: patch.isRefreshing,
+                ...(notice ? { notice } : {}),
+            };
+        }),
+        onClosedError: (message) => setPicker({ stage: 'error', message }),
+    });
+
     const closePicker = useCallback(() => {
         pickerRequestIdRef.current += 1;
+        cancelAllModels();
         setPicker(null);
-    }, []);
+    }, [cancelAllModels]);
 
     const loadModelsForProvider = useCallback(async (providerName: string, target: PickerTarget) => {
         const requestId = ++pickerRequestIdRef.current;
+        cancelAllModels();
         setPicker({ stage: 'loading', target, providerName });
         try {
             const providerCfg = initialConfig.providers?.[providerName];
@@ -471,13 +503,17 @@ export function SettingsScreen({
                 stage: 'model',
                 target,
                 providerName,
-                models: unique.map(m => ({ name: m.name, ...(m.displayName ? { displayName: m.displayName } : {}) })),
+                models: unique.map(m => ({
+                    name: m.name,
+                    ...(m.displayName ? { displayName: m.displayName } : {}),
+                    provider: providerName,
+                })),
             });
         } catch (err: any) {
             if (pickerRequestIdRef.current !== requestId) return;
             setPicker({ stage: 'error', message: err?.message || String(err) });
         }
-    }, [initialConfig.providers]);
+    }, [initialConfig.providers, cancelAllModels]);
 
     const beginInlineEdit = useCallback((option: OptionDef) => {
         const current = valueForOption(option);
@@ -641,7 +677,7 @@ export function SettingsScreen({
                 setPicker({ stage: 'provider', target: 'activeProvider' });
                 return;
             case 'activeModel':
-                void loadModelsForProvider(initialConfig.activeProvider, 'activeModel');
+                void loadAllModels();
                 return;
             case 'systemOneModel':
                 setPicker({ stage: 'provider', target: 'systemOneModel' });
@@ -699,7 +735,8 @@ export function SettingsScreen({
         return (
             <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={2} paddingY={1}>
                 <Text bold>
-                    {isSystemOne ? 'System One decision model' : 'Active model'}: {picker.providerName}
+                    {isSystemOne ? 'System One decision model' : 'Active model'}
+                    {picker.providerName ? `: ${picker.providerName}` : ''}
                 </Text>
                 <Text color={COLORS.muted}>{isSystemOne ? 'Fetching decision models…' : 'Fetching models…'}</Text>
             </Box>
@@ -718,20 +755,34 @@ export function SettingsScreen({
 
     if (picker?.stage === 'model') {
         const isSystemOne = picker.target === 'systemOneModel';
+        const showActiveIndicator = !isSystemOne && (!picker.providerName || picker.providerName === initialConfig.activeProvider);
         return (
             <ModelSelector
                 models={picker.models}
                 terminalHeight={terminalHeight}
                 terminalWidth={terminalWidth}
+                activeModel={showActiveIndicator ? model : undefined}
+                activeProvider={showActiveIndicator ? initialConfig.activeProvider : undefined}
+                pinnedModels={!isSystemOne ? initialConfig.settings?.pinnedModels : undefined}
+                recentModels={!isSystemOne ? initialConfig.settings?.recentModels : undefined}
+                onTogglePin={!isSystemOne ? (target) => {
+                    const providerName = target.provider ?? picker.providerName ?? initialConfig.activeProvider;
+                    void togglePinnedModel(providerName, target.name);
+                } : undefined}
+                isRefreshing={picker.isRefreshing}
+                onRefresh={!isSystemOne && !picker.providerName ? () => { void loadAllModels({ forceRefresh: true }); } : undefined}
                 title={
                     isSystemOne
                         ? `System One decision model (${picker.providerName}):`
-                        : `Active model (${picker.providerName}):`
+                        : picker.providerName
+                            ? `Active model (${picker.providerName}):`
+                            : 'Active model:'
                 }
                 titleColor={COLORS.focus}
+                subtitle={picker.notice ? <Text color={COLORS.focus} wrap="truncate-end">{picker.notice}</Text> : undefined}
                 actionVerb="select"
                 onSelect={(selected) => {
-                    const providerName = picker.providerName;
+                    const providerName = selected.provider ?? picker.providerName ?? initialConfig.activeProvider;
                     closePicker();
                     if (isSystemOne) {
                         void setSystemOneProviderAndModel(providerName, selected.name);

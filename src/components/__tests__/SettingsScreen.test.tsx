@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { render, type Key } from "ink";
 import { PassThrough } from "stream";
 import type { AppConfig } from "../../config.js";
+import { saveConfig } from "../../config.js";
 import type { Session } from "../../state/sessions.js";
 import { sessionStore } from "../../state/SessionProvider.js";
 import { setGlobalSettings } from "../../helpers/settings.js";
@@ -55,11 +56,33 @@ const fetchModelsMock = vi.hoisted(() =>
     ]),
 );
 
+const fetchModelsForAllProvidersMock = vi.hoisted(() =>
+    vi.fn(async () => ({
+        models: [
+            {
+                name: "gpt-5.2",
+                displayName: "gpt-5.2",
+                provider: "openai",
+                providerDisplayName: "OpenAI",
+            },
+            {
+                name: "claude-sonnet-4",
+                displayName: "Claude Sonnet 4",
+                provider: "anthropic",
+                providerDisplayName: "Anthropic",
+            },
+        ],
+        failures: [],
+        providersQueried: 2,
+    })),
+);
+
 vi.mock("../../helpers/modelSelection.js", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../../helpers/modelSelection.js")>();
     return {
         ...actual,
         fetchModelsForProvider: fetchModelsMock,
+        fetchModelsForAllProviders: fetchModelsForAllProvidersMock,
     };
 });
 
@@ -76,6 +99,7 @@ afterEach(() => {
     cleanup.splice(0).forEach(fn => fn());
     inputHandlers.clear();
     fetchModelsMock.mockClear();
+    fetchModelsForAllProvidersMock.mockClear();
     sessionStore._setSession(null);
     setGlobalSettings(undefined);
     diskState.config = {
@@ -154,6 +178,7 @@ async function mountScreen(options: {
     return {
         onClose,
         onConfigChange,
+        clearOutput: () => { output = ""; },
         output: () => output.replace(/\u001b\[[0-9;]*m/g, ""),
         async press(input = "", key: Partial<Key> = {}) {
             output = "";
@@ -269,6 +294,48 @@ describe("SettingsScreen", () => {
         expect(view.output()).toContain("Reasoning effort");
         await view.press("", { return: true });
         expect(sessionStore.getSnapshot()?.settings.reasoningEffort).toBeDefined();
+    });
+
+    const multiProviderConfig = {
+        activeProvider: "openai",
+        model: "gpt-5.2",
+        providers: { openai: { apiKey: "sk-test" }, anthropic: { apiKey: "sk-ant" } },
+        settings: {},
+    };
+
+    async function openActiveModelPicker(config = multiProviderConfig) {
+        const view = await mountScreen({ scope: "global", config });
+        await view.press("", { rightArrow: true });
+        await view.press("", { downArrow: true });
+        await view.press("", { return: true });
+        await flush();
+        return view;
+    }
+
+    it("opens multi-provider active model picker and updates both activeProvider and model when selecting another provider's model", async () => {
+        const view = await openActiveModelPicker();
+
+        expect(fetchModelsForAllProvidersMock).toHaveBeenCalledWith(
+            expect.objectContaining({ activeProvider: "openai", model: "gpt-5.2" }),
+            expect.objectContaining({ purpose: "chat" }),
+        );
+        const pickerOutput = view.output();
+        expect(pickerOutput).toContain("Active model:");
+        expect(pickerOutput).toContain("All  OpenAI  Anthropic");
+        expect(pickerOutput.split("\n").some((l) => l.trim() === "OpenAI")).toBe(true);
+        expect(pickerOutput.split("\n").some((l) => l.trim() === "Anthropic")).toBe(true);
+        expect(pickerOutput).toContain("gpt-5.2 ●");
+        expect(pickerOutput).toContain("Claude Sonnet 4");
+
+        // Move to Anthropic model and select
+        await view.press("", { downArrow: true });
+        await view.press("", { return: true });
+        await flush();
+
+        expect(diskState.config.activeProvider).toBe("anthropic");
+        expect(diskState.config.model).toBe("claude-sonnet-4");
+        expect(view.output()).toContain("anthropic");
+        expect(view.output()).toContain("claude-sonnet-4");
     });
 
     it("manages allowedDirs and shellApprovalRules under Permissions (session)", async () => {
@@ -397,5 +464,247 @@ describe("SettingsScreen", () => {
         // Switch to Session scope: it should inherit ON (global), not show (session)
         await view.press("", { tab: true });
         expect(view.output()).toContain("ON (global)");
+    });
+
+    it("opens active model picker progressively via onUpdate and updates live when background refresh adds models", async () => {
+        let resolveAll!: (res: { models: any[]; failures: any[]; providersQueried: number }) => void;
+        fetchModelsForAllProvidersMock.mockImplementationOnce(
+            (_config: any, opts: any) =>
+                new Promise((resolve) => {
+                    resolveAll = resolve;
+                    opts?.onUpdate?.({
+                        models: [
+                            { name: "gpt-5.2", displayName: "gpt-5.2", provider: "openai", providerDisplayName: "OpenAI" },
+                        ],
+                        failures: [],
+                        providersQueried: 2,
+                        pendingProviders: 1,
+                        fromCache: true,
+                    });
+                }),
+        );
+
+        const view = await openActiveModelPicker();
+
+        // Opened immediately from cache while second provider is still pending
+        expect(view.output()).toContain("Active model: (refreshing…)");
+        expect(view.output()).toContain("gpt-5.2");
+        expect(view.output()).not.toContain("Claude Sonnet 4");
+
+        // Second provider finishes and emits live update
+        view.clearOutput();
+        resolveAll({
+            models: [
+                { name: "gpt-5.2", displayName: "gpt-5.2", provider: "openai", providerDisplayName: "OpenAI" },
+                { name: "claude-sonnet-4", displayName: "Claude Sonnet 4", provider: "anthropic", providerDisplayName: "Anthropic" },
+            ],
+            failures: [],
+            providersQueried: 2,
+        });
+        await flush();
+
+        expect(view.output()).not.toContain("(refreshing…)");
+        expect(view.output()).toContain("Claude Sonnet 4");
+    });
+
+    it("does not show the active ● indicator on another provider's same-named model when picking via Active provider", async () => {
+        fetchModelsMock.mockResolvedValueOnce([
+            { name: "gpt-5.2", displayName: "gpt-5.2" },
+            { name: "llama3.2", displayName: "llama3.2" },
+        ]);
+
+        const view = await mountScreen({
+            scope: "global",
+            config: {
+                activeProvider: "openai",
+                model: "gpt-5.2",
+                providers: {
+                    openai: { apiKey: "sk-test" },
+                    ollama: {},
+                },
+                settings: {},
+            },
+        });
+
+        // Context -> Models -> Active provider
+        await view.press("", { rightArrow: true });
+        await view.press("", { return: true });
+        expect(view.output()).toContain("Select a provider:");
+
+        // First provider in ProviderSelector is ollama (openai is excluded)
+        await view.press("", { return: true });
+        await flush();
+
+        expect(fetchModelsMock).toHaveBeenCalledWith("ollama", {}, "chat");
+        const text = view.output();
+        expect(text).toContain("Active model (ollama):");
+        expect(text).toContain("gpt-5.2");
+        expect(text).toContain("llama3.2");
+        expect(text).not.toContain("●");
+    });
+
+    it("clears stale models on clean empty refresh (Ctrl+R) while preserving models on refresh failure", async () => {
+        const view = await openActiveModelPicker();
+
+        expect(view.output()).toContain("gpt-5.2 ●");
+
+        // Failed refresh returning no models preserves previously shown rows with error notice
+        fetchModelsForAllProvidersMock.mockResolvedValueOnce({
+            models: [],
+            failures: [{ provider: "openai", displayName: "OpenAI", error: "500" }],
+            providersQueried: 1,
+        });
+        await view.press("r", { ctrl: true });
+        await flush();
+
+        expect(fetchModelsForAllProvidersMock).toHaveBeenLastCalledWith(
+            expect.objectContaining({ activeProvider: "openai", model: "gpt-5.2" }),
+            expect.objectContaining({ forceRefresh: true }),
+        );
+        expect(view.output()).toContain("gpt-5.2");
+        expect(view.output()).toContain("OpenAI: 500");
+        expect(view.output()).not.toContain("No models found.");
+
+        // Clean empty refresh clears stale models so none remain selectable
+        fetchModelsForAllProvidersMock.mockResolvedValueOnce({
+            models: [],
+            failures: [],
+            providersQueried: 1,
+        });
+        await view.press("r", { ctrl: true });
+        await flush();
+
+        const emptyText = view.output();
+        expect(emptyText).toContain("No models found.");
+        expect(emptyText).toContain("No configured providers returned any models.");
+        expect(emptyText.split("\n").some((l) => l.includes("/ filter models…") && l.trimEnd().endsWith(" 0"))).toBe(true);
+        expect(emptyText.split("\n").some((l) => !l.includes("active:") && l.includes("gpt-5.2"))).toBe(false);
+        expect(emptyText).not.toContain("Claude Sonnet 4");
+
+        // Pressing Enter on the cleared list does not re-select a stale model or close the picker
+        await view.press("", { return: true });
+        await flush();
+        expect(diskState.config.model).toBe("gpt-5.2");
+        expect(view.onConfigChange).not.toHaveBeenCalled();
+
+        // Esc still closes the open picker (rather than the SettingsScreen itself)
+        await view.press("", { escape: true });
+        expect(view.onClose).not.toHaveBeenCalled();
+        expect(view.output()).toContain("Active model");
+    });
+
+    it("drops deleted models from providers that succeeded with empty even when another provider fails on refresh", async () => {
+        const view = await openActiveModelPicker();
+
+        expect(view.output()).toContain("gpt-5.2 ●");
+        expect(view.output()).toContain("Claude Sonnet 4");
+
+        // Anthropic succeeded with [] while OpenAI failed: OpenAI's prior row survives, Anthropic's is dropped
+        fetchModelsForAllProvidersMock.mockResolvedValueOnce({
+            models: [],
+            failures: [{ provider: "openai", displayName: "OpenAI", error: "500" }],
+            providersQueried: 2,
+        });
+        await view.press("r", { ctrl: true });
+        await flush();
+
+        let text = view.output();
+        expect(text).toContain("gpt-5.2");
+        expect(text).not.toContain("Claude Sonnet 4");
+        expect(text).toContain("OpenAI: 500");
+
+        // Now OpenAI succeeded with [] while an uncached provider failed: OpenAI's stale row is cleared too
+        fetchModelsForAllProvidersMock.mockResolvedValueOnce({
+            models: [],
+            failures: [{ provider: "gemini", displayName: "Gemini", error: "401" }],
+            providersQueried: 2,
+        });
+        await view.press("r", { ctrl: true });
+        await flush();
+
+        text = view.output();
+        expect(text).toContain("No models found.");
+        expect(text).toContain("Gemini: 401");
+        expect(text.split("\n").some((l) => l.includes("/ filter models…") && l.trimEnd().endsWith(" 0"))).toBe(true);
+        expect(text.split("\n").some((l) => !l.includes("active:") && l.includes("gpt-5.2"))).toBe(false);
+    });
+
+    it("persists pinnedModels on Ctrl+S and records recentModels when selecting a model", async () => {
+        const view = await openActiveModelPicker();
+
+        // Pin the second model (anthropic/claude-sonnet-4) with Ctrl+S
+        await view.press("", { downArrow: true });
+        await view.press("s", { ctrl: true });
+        await flush();
+
+        expect(diskState.config.settings?.pinnedModels).toEqual(["anthropic/claude-sonnet-4"]);
+        expect(view.output().split("\n").some((l) => l.trim() === "Pinned")).toBe(true);
+        expect(view.output()).toContain("Claude Sonnet 4 ★");
+
+        // Select it and confirm recentModels is recorded
+        await view.press("", { return: true });
+        await flush();
+
+        expect(diskState.config.activeProvider).toBe("anthropic");
+        expect(diskState.config.model).toBe("claude-sonnet-4");
+        expect(diskState.config.settings?.recentModels).toEqual(["anthropic/claude-sonnet-4"]);
+    });
+
+    it("reflects Ctrl+S stars immediately inside the single-provider picker opened via Active provider", async () => {
+        fetchModelsMock.mockResolvedValueOnce([
+            { name: "gpt-5.2", displayName: "gpt-5.2" },
+            { name: "llama3.2", displayName: "llama3.2" },
+        ]);
+
+        const view = await mountScreen({
+            scope: "global",
+            config: {
+                activeProvider: "openai",
+                model: "gpt-5.2",
+                providers: { openai: { apiKey: "sk-test" }, ollama: {} },
+                settings: {},
+            },
+        });
+
+        // Context -> Models -> Active provider -> ollama
+        await view.press("", { rightArrow: true });
+        await view.press("", { return: true });
+        await view.press("", { return: true });
+        await flush();
+
+        await view.press("", { downArrow: true });
+        await view.press("s", { ctrl: true });
+        await flush();
+
+        expect(diskState.config.settings?.pinnedModels).toEqual(["ollama/llama3.2"]);
+        expect(view.output()).toContain("llama3.2 ★");
+        expect(view.output().split("\n").some((l) => l.trim() === "Pinned")).toBe(true);
+    });
+
+    it("serializes back-to-back Ctrl+S and Enter writes so neither pinnedModels nor the model switch is lost", async () => {
+        const view = await openActiveModelPicker();
+        await view.press("", { downArrow: true });
+
+        let releaseFirstSave!: () => void;
+        const firstSaveGate = new Promise<void>((resolve) => { releaseFirstSave = resolve; });
+        const saveMock = vi.mocked(saveConfig);
+        const defaultImpl = saveMock.getMockImplementation()!;
+        saveMock.mockImplementationOnce(async (cfg: AppConfig) => {
+            await firstSaveGate;
+            await defaultImpl(cfg);
+        });
+
+        // Trigger Ctrl+S (in-flight) and Enter immediately before the first write completes.
+        for (const handler of [...inputHandlers]) handler("s", { ctrl: true } as Key);
+        for (const handler of [...inputHandlers]) handler("", { return: true } as Key);
+
+        releaseFirstSave();
+        await flush();
+        await flush();
+
+        expect(diskState.config.activeProvider).toBe("anthropic");
+        expect(diskState.config.model).toBe("claude-sonnet-4");
+        expect(diskState.config.settings?.pinnedModels).toEqual(["anthropic/claude-sonnet-4"]);
+        expect(diskState.config.settings?.recentModels).toEqual(["anthropic/claude-sonnet-4"]);
     });
 });

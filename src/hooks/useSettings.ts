@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AppConfig, SystemOneConfig } from "../config.js";
 import { loadConfig, saveConfig } from "../config.js";
 import { useSession } from "../state/SessionProvider.js";
@@ -13,6 +13,7 @@ import {
     type SettingsValues,
 } from "../helpers/settings.js";
 import { resolveModel } from "../helpers/models.js";
+import { withActiveModelConfig, withToggledPinnedModel } from "../helpers/modelSelection.js";
 import { withSystemOneProviderAndModel } from "../helpers/systemOne.js";
 
 export type SettingsScope = "global" | "session";
@@ -54,6 +55,7 @@ export interface UseSettingsReturn {
     setValue: (key: SettingKey, value: SettingValue) => Promise<void>;
     resetValue: (key: SettingKey) => Promise<void>;
     setActiveProviderAndModel: (providerName: string, modelName: string) => Promise<void>;
+    togglePinnedModel: (providerName: string | undefined, modelName: string) => Promise<void>;
     setSystemOneProviderAndModel: (providerName: string | undefined, modelName: string | undefined) => Promise<void>;
     setSystemOneValue: (field: keyof SystemOneConfig, value: string | number | undefined) => Promise<void>;
     setReasoningEffort: (effort: string | undefined) => void;
@@ -79,6 +81,26 @@ export function useSettings({
     const globalSettings = useGlobalSettings();
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const pendingWritesRef = useRef(0);
+
+    const enqueueGlobalWrite = useCallback((task: () => Promise<void>): Promise<void> => {
+        pendingWritesRef.current += 1;
+        setSaving(true);
+        setError(null);
+        const run = writeQueueRef.current.then(async () => {
+            try {
+                await task();
+            } catch (err: any) {
+                setError(err?.message || String(err));
+            } finally {
+                pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+                if (pendingWritesRef.current === 0) setSaving(false);
+            }
+        });
+        writeQueueRef.current = run;
+        return run;
+    }, []);
 
     const sessionSettings = session.settings;
     const values: SettingsValues = scope === "global" ? globalSettings : sessionSettings;
@@ -99,10 +121,8 @@ export function useSettings({
     );
 
     const setValue = useCallback(async (key: SettingKey, value: SettingValue) => {
-        setSaving(true);
-        setError(null);
-        try {
-            if (scope === "global") {
+        if (scope === "global") {
+            return enqueueGlobalWrite(async () => {
                 const disk = await loadConfig();
                 const prevGlobalResolved = resolveSettings(disk.settings, undefined);
                 const nextSettings: Record<string, any> = { ...(disk.settings ?? {}) };
@@ -141,9 +161,11 @@ export function useSettings({
                         return { ...prev, settings: next };
                     });
                 }
-                return;
-            }
+            });
+        }
 
+        setError(null);
+        try {
             updateSession(prev => {
                 if (!prev) return prev!;
                 const next: Record<string, any> = { ...prev.settings };
@@ -155,37 +177,35 @@ export function useSettings({
             });
         } catch (err: any) {
             setError(err?.message || String(err));
-        } finally {
-            setSaving(false);
         }
-    }, [scope, onConfigChange, updateSession, defaultContextWindow]);
+    }, [scope, enqueueGlobalWrite, onConfigChange, updateSession, defaultContextWindow]);
 
     const resetValue = useCallback(async (key: SettingKey) => {
         await setValue(key, undefined);
     }, [setValue]);
 
-    const updateGlobalConfig = useCallback(async (updater: (disk: AppConfig) => AppConfig) => {
-        setSaving(true);
-        setError(null);
-        try {
-            const disk = await loadConfig();
-            const nextConfig = updater(disk);
-            await saveConfig(nextConfig);
-            onConfigChange(nextConfig);
-        } catch (err: any) {
-            setError(err?.message || String(err));
-        } finally {
-            setSaving(false);
-        }
-    }, [onConfigChange]);
+    const updateGlobalConfig = useCallback(
+        (updater: (disk: AppConfig) => AppConfig) =>
+            enqueueGlobalWrite(async () => {
+                const disk = await loadConfig();
+                const nextConfig = updater(disk);
+                await saveConfig(nextConfig);
+                onConfigChange(nextConfig);
+            }),
+        [enqueueGlobalWrite, onConfigChange],
+    );
 
-    const setActiveProviderAndModel = useCallback(async (providerName: string, modelName: string) => {
-        await updateGlobalConfig(disk => ({
-            ...disk,
-            activeProvider: providerName,
-            model: modelName,
-        }));
-    }, [updateGlobalConfig]);
+    const setActiveProviderAndModel = useCallback(
+        (providerName: string, modelName: string) =>
+            updateGlobalConfig(disk => withActiveModelConfig(disk, providerName, modelName)),
+        [updateGlobalConfig],
+    );
+
+    const togglePinnedModelSetting = useCallback(
+        (providerName: string | undefined, modelName: string) =>
+            updateGlobalConfig(disk => withToggledPinnedModel(disk, providerName, modelName)),
+        [updateGlobalConfig],
+    );
 
     const setSystemOneProviderAndModel = useCallback(async (
         providerName: string | undefined,
@@ -243,6 +263,7 @@ export function useSettings({
         setValue,
         resetValue,
         setActiveProviderAndModel,
+        togglePinnedModel: togglePinnedModelSetting,
         setSystemOneProviderAndModel,
         setSystemOneValue,
         setReasoningEffort,
