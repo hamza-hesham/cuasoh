@@ -29,6 +29,7 @@ export type AsciiArtVariantId =
     | "original"
     | "classicArch"
     | "warmDiagonalSteam"
+    | "warmDiagonalCompact"
     | "brailleStipple"
     | "retroShadedBlocks"
     | "classicBakeryAscii"
@@ -36,7 +37,7 @@ export type AsciiArtVariantId =
 
 /**
  * Saved Cuasoh Code ASCII art variants.
- * Active welcome banner variant is selected in `src/constants/asciiArt.ts` (`warmDiagonalSteam`).
+ * Active welcome banner variant is selected in `src/constants/asciiArt.ts` (`warmDiagonalCompact`).
  */
 export const ASCII_ART_VARIANTS = {
     /** Original 32x20 half-block diagonal croissant (rendered at 32x10). */
@@ -97,7 +98,7 @@ export const ASCII_ART_VARIANTS = {
         ],
     },
 
-    /** Variant 2 (Active): Refined 5-fold tilted 32x24 half-block croissant with rising steam (rendered at 32x12). */
+    /** Variant 2: Refined 5-fold tilted 32x24 half-block croissant with rising steam (rendered at 32x12). */
     warmDiagonalSteam: {
         id: "warmDiagonalSteam",
         name: "Warm Diagonal + Steam",
@@ -127,6 +128,27 @@ export const ASCII_ART_VARIANTS = {
             ".....141........................",
             "......11........................",
             "................................",
+        ],
+    },
+
+    /** Variant 2b (Active): Lanczos-scaled 20x12 half-block version of warmDiagonalSteam matching the 6-line welcome card (rendered at 20x6). */
+    warmDiagonalCompact: {
+        id: "warmDiagonalCompact",
+        name: "Warm Diagonal Compact",
+        kind: "half-block",
+        pixels: [
+            "........343.........",
+            "....3477777412333...",
+            "...477888775278751..",
+            "..16788887643776521.",
+            "..225776655335533561",
+            "27762345443212212452",
+            "37876322222.......31",
+            "25654321............",
+            "12322...............",
+            "2662................",
+            ".341................",
+            ".22.................",
         ],
     },
 

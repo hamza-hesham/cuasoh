@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react
 import { Box, Text } from 'ink';
 import { CROISSANT_PALETTE } from '../../constants/asciiArt.js';
 import {
-    BRAND,
+    COLORS,
     getActiveTheme,
     isAnsi16Color,
     themeStore,
@@ -131,12 +131,12 @@ function getBasePalette(mode: CroissantAnimationMode): readonly string[] {
             ];
         case 'tool':
             return [
-                BRAND.crust,
-                BRAND.amber,
-                BRAND.buildAmber,
+                CROISSANT_PALETTE['2']!,
+                CROISSANT_PALETTE['4']!,
+                CROISSANT_PALETTE['5']!,
                 CROISSANT_PALETTE['7']!,
-                BRAND.amber,
-                BRAND.crust,
+                CROISSANT_PALETTE['4']!,
+                CROISSANT_PALETTE['2']!,
             ];
         case 'retry':
             if (ansi16) {
@@ -229,7 +229,7 @@ export function getCroissantFrameCells(
     })();
 
     return chars.map((char, idx) => {
-        const baseColor = palette[idx % palette.length] ?? BRAND.gold;
+        const baseColor = palette[idx % palette.length] ?? COLORS.focus;
         if (char === ' ') {
             return { char, color: baseColor };
         }
@@ -241,7 +241,7 @@ export function getCroissantFrameCells(
         if (canShimmer) {
             if (mode === 'baking') {
                 if (idx === shimmerPos) {
-                    return { char, color: BRAND.gleam, bold: true };
+                    return { char, color: COLORS.shimmer, bold: true };
                 }
                 if (idx === shimmerPos - 1) {
                     return { char, color: CROISSANT_PALETTE['8']! };
@@ -255,7 +255,7 @@ export function getCroissantFrameCells(
                     return { char, color: getRetryShimmerColor(), bold: true };
                 }
             } else if (idx === shimmerPos) {
-                return { char, color: BRAND.gleam, bold: true };
+                return { char, color: COLORS.shimmer, bold: true };
             }
         }
 

@@ -4,7 +4,7 @@ import { renderInline } from "./renderInline.js";
 import { Table } from "./Table.js";
 import { terminalCols } from "./utils.js";
 import { getHighlightedCode } from "./highlight.js";
-import { BRAND } from "../../constants/theme.js";
+import { COLORS } from "../../constants/theme.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type MdastNode = any;
@@ -25,7 +25,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
 
             if (depth === 1) {
                 return (
-                    <Text key={k} bold color={BRAND.gold}>
+                    <Text key={k} bold>
                         {inlineChildren}
                     </Text>
                 );
@@ -58,7 +58,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
         case "code": {
             const codeText = getHighlightedCode(node.value || "", node.lang);
             return (
-                <Box key={k} borderStyle="round" borderColor={BRAND.crust} paddingX={1}>
+                <Box key={k} borderStyle="round" borderColor={COLORS.border} paddingX={1}>
                     <Text>{codeText}</Text>
                 </Box>
             );
@@ -77,7 +77,7 @@ export function renderNode(node: MdastNode, key?: string | number): React.ReactN
                     borderTop={false}
                     borderRight={false}
                     borderBottom={false}
-                    borderColor={BRAND.amber}
+                    borderColor={COLORS.border}
                     paddingLeft={1}
                     marginY={0}
                 >

@@ -26,7 +26,7 @@ import {
 import { formatCost } from '../helpers/pricing.js';
 import { formatHomePath } from '../helpers/settings.js';
 import { formatTokenCount } from './Footer.js';
-import { BRAND, getActiveTheme, isAnsi16Color } from '../constants/theme.js';
+import { COLORS, getActiveTheme, isAnsi16Color } from '../constants/theme.js';
 
 interface StatsViewProps {
     activeSessionId: string;
@@ -116,7 +116,7 @@ function getHeatmapRamp() {
 function ProgressBar({
     ratio,
     width,
-    color = BRAND.gold,
+    color = COLORS.focus,
 }: {
     ratio: number;
     width: number;
@@ -400,11 +400,11 @@ export function StatsView({
     const barWidth = isVeryNarrow ? 10 : isNarrow ? 14 : 20;
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={BRAND.amber} paddingX={1} width="100%">
+        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1} width="100%">
             {/* Header + Timeframes */}
             <Box flexDirection="row" justifyContent="space-between" width="100%">
                 <Box flexDirection="row" flexShrink={1}>
-                    <Text bold color={BRAND.gold} wrap="truncate-end">
+                    <Text bold wrap="truncate-end">
                         {isVeryNarrow ? 'Stats' : 'Usage & Stats'}
                     </Text>
                 </Box>
@@ -413,14 +413,14 @@ export function StatsView({
                         const active = tf === timeframe;
                         const label = isVeryNarrow ? TIMEFRAME_LABELS[tf] : `${idx + 1}:${TIMEFRAME_LABELS[tf]}`;
                         return (
-                            <Text key={tf} bold={active} color={active ? BRAND.gold : 'gray'}>
+                            <Text key={tf} bold={active} color={active ? COLORS.focus : COLORS.muted}>
                                 {idx > 0 ? ' ' : ''}
                                 {active ? `[${label}]` : label}
                             </Text>
                         );
                     })}
-                    {canScrollUp && <Text color={BRAND.butter}> ↑</Text>}
-                    {canScrollDown && <Text color={BRAND.butter}> ↓</Text>}
+                    {canScrollUp && <Text color={COLORS.muted}> ↑</Text>}
+                    {canScrollDown && <Text color={COLORS.muted}> ↓</Text>}
                 </Box>
             </Box>
 
@@ -430,7 +430,7 @@ export function StatsView({
                     const active = idx === tabIndex;
                     return (
                         <Box key={tab.id} marginRight={isVeryNarrow ? 1 : 2}>
-                            <Text bold={active} color={active ? BRAND.gold : 'gray'}>
+                            <Text bold={active} color={active ? COLORS.focus : COLORS.muted}>
                                 {active ? `[${tab.label}]` : tab.label}
                             </Text>
                         </Box>
@@ -447,7 +447,7 @@ export function StatsView({
                     onViewportSizeChange={(s) => setViewportHeight(s.height)}
                 >
                     {loading ? (
-                        <Text color={BRAND.butter}>Loading usage stats…</Text>
+                        <Text color={COLORS.muted}>Loading usage stats…</Text>
                     ) : (
                         <>
                             {activeTab === 'overview' && (
@@ -496,7 +496,7 @@ export function StatsView({
 
             {exportNote && (
                 <Box width="100%">
-                    <Text color={BRAND.baked} wrap="truncate-end">{clip(exportNote, maxLineWidth)}</Text>
+                    <Text color={COLORS.plan} wrap="truncate-end">{clip(exportNote, maxLineWidth)}</Text>
                 </Box>
             )}
 
@@ -552,24 +552,24 @@ function OverviewTab({
 
     return (
         <Box flexDirection="column" width="100%">
-            <Text bold color={BRAND.gold} wrap="truncate-end">Summary</Text>
+            <Text bold wrap="truncate-end">Summary</Text>
             <Text wrap="truncate-end">
-                <Text color="gray">  Spend: </Text>
-                <Text bold color={BRAND.berry}>{pricedText}</Text>
-                {unpricedNote && <Text color={BRAND.butter}>{unpricedNote}</Text>}
+                <Text color={COLORS.muted}>  Spend: </Text>
+                <Text bold color={COLORS.meta}>{pricedText}</Text>
+                {unpricedNote && <Text color={COLORS.muted}>{unpricedNote}</Text>}
                 {totals.cacheSavingsUsd > 0 && (
-                    <Text color={BRAND.gold}> · Cache saved {formatCost(totals.cacheSavingsUsd)}</Text>
+                    <Text color={COLORS.muted}> · Cache saved {formatCost(totals.cacheSavingsUsd)}</Text>
                 )}
             </Text>
             <Text wrap="truncate-end">
-                <Text color="gray">  Tokens: </Text>
-                <Text color={BRAND.butter}>↑ {formatTokenCount(totals.tokensIn)}</Text>
-                <Text color={BRAND.gold}> (C: {formatTokenCount(totals.tokensCacheRead)}</Text>
+                <Text color={COLORS.muted}>  Tokens: </Text>
+                <Text>↑ {formatTokenCount(totals.tokensIn)}</Text>
+                <Text color={COLORS.muted}> (C: {formatTokenCount(totals.tokensCacheRead)}</Text>
                 {totals.tokensCacheWrite > 0 && (
-                    <Text color={BRAND.gold}> / W: {formatTokenCount(totals.tokensCacheWrite)}</Text>
+                    <Text color={COLORS.muted}> / W: {formatTokenCount(totals.tokensCacheWrite)}</Text>
                 )}
-                <Text color={BRAND.gold}>)</Text>
-                <Text color={BRAND.baked}> ↓ {formatTokenCount(totals.tokensOut)}</Text>
+                <Text color={COLORS.muted}>)</Text>
+                <Text> ↓ {formatTokenCount(totals.tokensOut)}</Text>
                 {totals.tokensReasoning > 0 && !isNarrow && (
                     <Text color="gray"> (R: {formatTokenCount(totals.tokensReasoning)})</Text>
                 )}
@@ -612,7 +612,7 @@ function OverviewTab({
                 );
                 return (
                     <Box flexDirection="column" marginTop={1} width="100%">
-                        <Text bold color={BRAND.gold} wrap="truncate-end">Top Models</Text>
+                        <Text bold wrap="truncate-end">Top Models</Text>
                         {topModels.map((row) => {
                             const metric = useCost ? row.costUsd : row.totalTokens;
                             const label = padLabel(row.model, modelLabelWidth);
@@ -638,7 +638,7 @@ function OverviewTab({
                 const sourceLabelWidth = Math.max(8, ...bySource.map((s) => (SOURCE_LABELS[s.source] ?? s.source).length));
                 return (
                     <Box flexDirection="column" marginTop={1} width="100%">
-                        <Text bold color={BRAND.gold} wrap="truncate-end">By Source</Text>
+                        <Text bold wrap="truncate-end">By Source</Text>
                         {bySource.map((row) => {
                             const label = padLabel(SOURCE_LABELS[row.source] ?? row.source, sourceLabelWidth);
                             const share = useCost ? row.shareOfCost : row.shareOfTokens;
@@ -683,7 +683,7 @@ function ModelsTab({
 
     return (
         <Box flexDirection="column" width="100%">
-            <Text bold color={BRAND.gold} wrap="truncate-end">Models ({stats.byModel.length})</Text>
+            <Text bold wrap="truncate-end">Models ({stats.byModel.length})</Text>
             {stats.byModel.map((row) => {
                 const metric = useCost ? row.costUsd : row.totalTokens;
                 const costStr = row.unpricedRequests === row.requests ? 'unpriced' : formatCost(row.costUsd, { compact: true });
@@ -707,7 +707,7 @@ function ModelsTab({
                 );
             })}
 
-            <Text bold color={BRAND.gold} wrap="truncate-end">Providers ({stats.byProvider.length})</Text>
+            <Text bold wrap="truncate-end">Providers ({stats.byProvider.length})</Text>
             {(() => {
                 const inlineBarWidth = Math.min(14, barWidth);
                 const provLabelWidth = Math.min(16, Math.max(8, ...stats.byProvider.map((p) => p.provider.length)));
@@ -753,7 +753,7 @@ function SourcesTab({
 
     return (
         <Box flexDirection="column" width="100%">
-            <Text bold color={BRAND.gold} wrap="truncate-end">Spend & Tokens by Source</Text>
+            <Text bold wrap="truncate-end">Spend & Tokens by Source</Text>
             {stats.bySource.map((row) => {
                 const share = useCost ? row.shareOfCost : row.shareOfTokens;
                 const label = SOURCE_LABELS[row.source] ?? row.source;
@@ -800,7 +800,7 @@ function ProjectsTab({
 
     return (
         <Box flexDirection="column" width="100%">
-            <Text bold color={BRAND.gold} wrap="truncate-end">Projects ({stats.byProject.length})</Text>
+            <Text bold wrap="truncate-end">Projects ({stats.byProject.length})</Text>
             {stats.byProject.map((row) => {
                 const metric = useCost ? row.costUsd : row.totalTokens;
                 const pathDisplay = row.projectPath === '(unknown)' ? '' : formatHomePath(row.projectPath);
@@ -841,18 +841,18 @@ function ToolsTab({
 
     return (
         <Box flexDirection="column" width="100%">
-            <Text bold color={BRAND.gold} wrap="truncate-end">Tool Executions</Text>
+            <Text bold wrap="truncate-end">Tool Executions</Text>
             <Text wrap="truncate-end">
-                <Text color="gray">  Total: </Text>
+                <Text color={COLORS.muted}>  Total: </Text>
                 <Text bold>{tools.totalCalls}</Text>
-                <Text color={BRAND.baked}> · ✓ {tools.successCalls}</Text>
-                <Text color={BRAND.danger}> · ✗ {tools.errorCalls}</Text>
-                <Text color={BRAND.butter}> · ⊘ {tools.deniedCalls}</Text>
-                <Text color="gray"> · avg {formatMs(tools.avgDurationMs)}</Text>
+                <Text color={COLORS.plan}> · ✓ {tools.successCalls}</Text>
+                <Text color={COLORS.danger}> · ✗ {tools.errorCalls}</Text>
+                <Text color={COLORS.muted}> · ⊘ {tools.deniedCalls}</Text>
+                <Text color={COLORS.muted}> · avg {formatMs(tools.avgDurationMs)}</Text>
             </Text>
 
             <Box flexDirection="column" marginTop={1} width="100%">
-                <Text bold color={BRAND.gold} wrap="truncate-end">Top Tools</Text>
+                <Text bold wrap="truncate-end">Top Tools</Text>
                 {(() => {
                     const topTools = tools.byTool.slice(0, 12);
                     const inlineBarWidth = Math.min(14, barWidth);
@@ -879,7 +879,7 @@ function ToolsTab({
             </Box>
 
             <Box flexDirection="column" marginTop={1} width="100%">
-                <Text bold color={BRAND.gold} wrap="truncate-end">
+                <Text bold wrap="truncate-end">
                     Shell Classifier ({tools.classifier.total} guarded calls)
                 </Text>
                 {tools.classifier.total === 0 ? (

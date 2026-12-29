@@ -10,47 +10,41 @@ export type ResolvedTheme = 'dark' | 'light';
 
 export const THEME_PRESETS = ['auto', 'dark', 'light'] as const;
 
-export interface BrandPalette {
-    /** Primary golden-butter brand chrome: headers, quick keys, tool names, H1, active accents */
-    readonly gold: string;
-    /** Bright flaky highlight (dark) / deep espresso contrast (light): croissant peak luminance */
-    readonly cream: string;
-    /** Shimmer crest on the croissant mascot */
-    readonly gleam: string;
-    /** Secondary warm accent: plan mode, inline code, notices, input tokens, pending tasks */
-    readonly butter: string;
-    /** Rich toasted amber: build mode border/badge (distinct from plan butter) */
-    readonly buildAmber: string;
-    /** Toasted crust: panel borders, blockquotes, croissant mid-tone */
-    readonly amber: string;
-    /** Caramelized crust: croissant outer edge, subtle code block borders */
-    readonly crust: string;
-    /** Warm peach-gold (dark) / terracotta (light) for the user message label */
-    readonly warmUser: string;
-    /** Fresh-baked green: ready state, auto-accept, output tokens, success */
-    readonly baked: string;
-    /** Plum/berry jam: git branch, cost/spend, env-key badges, compaction dividers */
-    readonly berry: string;
-    /** Destructive / error / aborted accent */
+export interface ThemePalette {
+    /** accent.build: Build badge, brand mark, user label, skip-permissions */
+    readonly build: string;
+    /** accent.plan: Plan badge, ready state, success, +diff */
+    readonly plan: string;
+    /** accent.focus: Tool verbs, active selection, inline code, links */
+    readonly focus: string;
+    /** chrome.border: Quiet rules & panel seams */
+    readonly border: string;
+    /** chrome.muted: Timestamps, key hints (incl. Esc), paths */
+    readonly muted: string;
+    /** meta.accent: Git branch, cost, compaction divider */
+    readonly meta: string;
+    /** status.danger: Errors, -diff, destructive confirm only */
     readonly danger: string;
+    /** Peak highlight (dark) / deep contrast (light): spinner pulse & ASCII art */
+    readonly highlight: string;
+    /** Shimmer crest on the status mascot */
+    readonly shimmer: string;
     /** Diff added-line background (undefined on 16-color terminals) */
     readonly diffAddBg: string | undefined;
     /** Diff removed-line background (undefined on 16-color terminals) */
     readonly diffDelBg: string | undefined;
 }
 
-export const DARK_BRAND: BrandPalette = {
-    gold: '#F5B041',
-    cream: '#FFF1CC',
-    gleam: '#FFFBEB',
-    butter: '#FDE68A',
-    buildAmber: '#F59E0B',
-    amber: '#D97706',
-    crust: '#92400E',
-    warmUser: '#FDBA74',
-    baked: '#4ADE80',
-    berry: '#C084FC',
+export const DARK_PALETTE: ThemePalette = {
+    build: '#E07A5F',
+    plan: '#4ADE80',
+    focus: '#F5B041',
+    border: '#5C4638',
+    muted: '#A68A74',
+    meta: '#D47490',
     danger: '#F87171',
+    highlight: '#FFF1CC',
+    shimmer: '#FFFBEB',
     diffAddBg: '#0d2818',
     diffDelBg: '#2d0f0f',
 };
@@ -58,78 +52,73 @@ export const DARK_BRAND: BrandPalette = {
 /**
  * Light-terminal palette tuned so every text token meets WCAG AA (>= 4.5:1)
  * on both pure white (#FFFFFF) and warm off-white (#FAF8F5) terminal themes.
+ * `border` stays intentionally subtle for quiet seams.
  */
-export const LIGHT_BRAND: BrandPalette = {
-    gold: '#B45309',
-    cream: '#451A03',
-    gleam: '#78350F',
-    butter: '#A16207',
-    buildAmber: '#C2410C',
-    amber: '#B45309',
-    crust: '#78350F',
-    warmUser: '#9A3412',
-    baked: '#15803D',
-    berry: '#7E22CE',
+export const LIGHT_PALETTE: ThemePalette = {
+    build: '#A84A2A',
+    plan: '#15803D',
+    focus: '#B45309',
+    border: '#D6C7B8',
+    muted: '#7C6657',
+    meta: '#9E3A5E',
     danger: '#DC2626',
+    highlight: '#451A03',
+    shimmer: '#78350F',
     diffAddBg: '#DCFCE7',
     diffDelBg: '#FEE2E2',
 };
 
 /**
  * 16-color ANSI fallbacks so terminals with chalk.level === 1 never suffer
- * Chalk's RGB-to-16 nearest-match distortion (e.g. #D97706 -> red, #4ADE80 -> cyan).
+ * Chalk's RGB-to-16 nearest-match distortion.
  */
-export const ANSI16_DARK_BRAND: BrandPalette = {
-    gold: 'yellow',
-    cream: 'white',
-    gleam: 'whiteBright',
-    butter: 'yellowBright',
-    buildAmber: 'yellow',
-    amber: 'yellow',
-    crust: 'gray',
-    warmUser: 'yellow',
-    baked: 'green',
-    berry: 'magenta',
+export const ANSI16_DARK_PALETTE: ThemePalette = {
+    build: 'yellow',
+    plan: 'green',
+    focus: 'yellow',
+    border: 'gray',
+    muted: 'gray',
+    meta: 'magenta',
     danger: 'red',
+    highlight: 'white',
+    shimmer: 'whiteBright',
     diffAddBg: undefined,
     diffDelBg: undefined,
 };
 
-export const ANSI16_LIGHT_BRAND: BrandPalette = {
-    gold: 'yellow',
-    cream: 'black',
-    gleam: 'black',
-    butter: 'yellow',
-    buildAmber: 'yellow',
-    amber: 'yellow',
-    crust: 'gray',
-    warmUser: 'yellow',
-    baked: 'green',
-    berry: 'magenta',
+export const ANSI16_LIGHT_PALETTE: ThemePalette = {
+    build: 'yellow',
+    plan: 'green',
+    focus: 'yellow',
+    border: 'gray',
+    muted: 'gray',
+    meta: 'magenta',
     danger: 'red',
+    highlight: 'black',
+    shimmer: 'black',
     diffAddBg: undefined,
     diffDelBg: undefined,
 };
 
-export const DARK_GOLDEN_PULSE_COLORS = [
-    '#92400E',
-    '#B45309',
-    '#D97706',
-    '#F5B041',
-    '#FDE68A',
-    '#F5B041',
+export const DARK_PULSE_COLORS = [
+    '#5C4638',
+    '#A68A74',
+    '#E07A5F',
+    '#E8B87D',
+    '#FFF1CC',
+    '#E8B87D',
 ] as const;
 
-export const LIGHT_GOLDEN_PULSE_COLORS = [
-    '#D97706',
-    '#B45309',
-    '#92400E',
-    '#78350F',
+export const LIGHT_PULSE_COLORS = [
+    '#D6C7B8',
+    '#A84A2A',
+    '#9A5B1A',
+    '#7C6657',
     '#451A03',
-    '#92400E',
+    '#9A5B1A',
 ] as const;
 
-export const ANSI16_GOLDEN_PULSE_COLORS = [
+export const ANSI16_PULSE_COLORS = [
     'gray',
     'yellow',
     'yellow',
@@ -138,7 +127,7 @@ export const ANSI16_GOLDEN_PULSE_COLORS = [
     'yellow',
 ] as const;
 
-export const GOLDEN_PULSE_COLORS = DARK_GOLDEN_PULSE_COLORS;
+export const PULSE_COLORS = DARK_PULSE_COLORS;
 
 /** Parses explicit CUASOH_THEME / LITE_CODE_THEME overrides. */
 export function parseThemeOverride(value: string | undefined): ResolvedTheme | null {
@@ -185,7 +174,7 @@ export interface ThemeSnapshot {
     readonly resolvedTheme: ResolvedTheme;
     readonly colorLevel: number;
     readonly isAnsi16: boolean;
-    readonly palette: BrandPalette;
+    readonly palette: ThemePalette;
     readonly cacheKey: string;
 }
 
@@ -195,14 +184,14 @@ let themePreference: ThemePreference = 'auto';
 let colorLevelOverride: number | null = null;
 const themeListeners = new Set<ThemeListener>();
 
-export function getBrandPalette(
+export function getThemePalette(
     theme: ResolvedTheme,
     colorLevel: number = colorLevelOverride ?? chalk.level,
-): BrandPalette {
+): ThemePalette {
     if (colorLevel === 1) {
-        return theme === 'light' ? ANSI16_LIGHT_BRAND : ANSI16_DARK_BRAND;
+        return theme === 'light' ? ANSI16_LIGHT_PALETTE : ANSI16_DARK_PALETTE;
     }
-    return theme === 'light' ? LIGHT_BRAND : DARK_BRAND;
+    return theme === 'light' ? LIGHT_PALETTE : DARK_PALETTE;
 }
 
 function computeThemeSnapshot(): ThemeSnapshot {
@@ -215,7 +204,7 @@ function computeThemeSnapshot(): ThemeSnapshot {
 
     const colorLevel = colorLevelOverride ?? chalk.level;
     const isAnsi16 = colorLevel === 1;
-    const palette = getBrandPalette(resolvedTheme, colorLevel);
+    const palette = getThemePalette(resolvedTheme, colorLevel);
     const cacheKey = `${resolvedTheme}:${isAnsi16 ? '16' : 'rgb'}`;
 
     return {
@@ -267,13 +256,13 @@ export function getThemeCacheKey(): string {
     return currentThemeSnapshot.cacheKey;
 }
 
-export function getGoldenPulseColors(): readonly string[] {
+export function getPulseColors(): readonly string[] {
     if (currentThemeSnapshot.isAnsi16) {
-        return ANSI16_GOLDEN_PULSE_COLORS;
+        return ANSI16_PULSE_COLORS;
     }
     return currentThemeSnapshot.resolvedTheme === 'light'
-        ? LIGHT_GOLDEN_PULSE_COLORS
-        : DARK_GOLDEN_PULSE_COLORS;
+        ? LIGHT_PULSE_COLORS
+        : DARK_PULSE_COLORS;
 }
 
 export function setThemePreference(preference: ThemePreference | undefined): void {
@@ -302,21 +291,19 @@ export function resetThemeState(): void {
 }
 
 /**
- * Live brand token facade: reads from the currently active dark, light, or
+ * Live color token facade: reads from the currently active dark, light, or
  * 16-color palette so every component adapts without prop drilling.
  */
-export const BRAND: BrandPalette = {
-    get gold() { return currentThemeSnapshot.palette.gold; },
-    get cream() { return currentThemeSnapshot.palette.cream; },
-    get gleam() { return currentThemeSnapshot.palette.gleam; },
-    get butter() { return currentThemeSnapshot.palette.butter; },
-    get buildAmber() { return currentThemeSnapshot.palette.buildAmber; },
-    get amber() { return currentThemeSnapshot.palette.amber; },
-    get crust() { return currentThemeSnapshot.palette.crust; },
-    get warmUser() { return currentThemeSnapshot.palette.warmUser; },
-    get baked() { return currentThemeSnapshot.palette.baked; },
-    get berry() { return currentThemeSnapshot.palette.berry; },
+export const COLORS: ThemePalette = {
+    get build() { return currentThemeSnapshot.palette.build; },
+    get plan() { return currentThemeSnapshot.palette.plan; },
+    get focus() { return currentThemeSnapshot.palette.focus; },
+    get border() { return currentThemeSnapshot.palette.border; },
+    get muted() { return currentThemeSnapshot.palette.muted; },
+    get meta() { return currentThemeSnapshot.palette.meta; },
     get danger() { return currentThemeSnapshot.palette.danger; },
+    get highlight() { return currentThemeSnapshot.palette.highlight; },
+    get shimmer() { return currentThemeSnapshot.palette.shimmer; },
     get diffAddBg() { return currentThemeSnapshot.palette.diffAddBg; },
     get diffDelBg() { return currentThemeSnapshot.palette.diffDelBg; },
 };

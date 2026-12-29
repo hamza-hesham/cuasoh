@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { BRAND } from '../constants/theme.js';
+import { COLORS } from '../constants/theme.js';
 
 interface EffortSelectorProps {
     options: readonly string[];
@@ -48,18 +48,18 @@ export function EffortSelector({ options, currentEffort, terminalHeight, termina
     const visibleOptions = options.slice(startIndex, startIndex + visibleCount);
 
     return (
-        <Box borderStyle="single" flexDirection="column" borderColor={BRAND.amber} width="100%" paddingX={1}>
-            <Text bold color={BRAND.gold}>Select a reasoning effort level:</Text>
+        <Box borderStyle="single" flexDirection="column" borderColor={COLORS.border} width="100%" paddingX={1}>
+            <Text bold>Select a reasoning effort level:</Text>
             <Box flexDirection="column" paddingY={1}>
                 {options.length === 0 ? (
-                    <Text color={BRAND.butter}>This model does not support reasoning effort levels.</Text>
+                    <Text color={COLORS.muted}>This model does not support reasoning effort levels.</Text>
                 ) : (
                     visibleOptions.map((effort, idx) => {
                         const actualIndex = startIndex + idx;
                         const isSelected = actualIndex === effortIndex;
                         const isCurrent = effort === currentEffort;
                         return (
-                            <Text key={`${actualIndex}-${effort}`} color={isSelected ? BRAND.gold : 'gray'} bold={isSelected}>
+                            <Text key={`${actualIndex}-${effort}`} color={isSelected ? COLORS.focus : 'gray'} bold={isSelected}>
                                 {isSelected ? '› ' : '  '}{effort}{isCurrent ? ' (current)' : ''}
                             </Text>
                         );
@@ -67,7 +67,7 @@ export function EffortSelector({ options, currentEffort, terminalHeight, termina
                 )}
             </Box>
             {options.length > 0 && (
-                <Text color="gray">Use up/down arrows or Tab/Shift+Tab and Enter to select ({effortIndex + 1}/{options.length}). Esc to cancel.</Text>
+                <Text color={COLORS.muted}>Use up/down arrows or Tab/Shift+Tab and Enter to select ({effortIndex + 1}/{options.length}). Esc to cancel.</Text>
             )}
         </Box>
     );

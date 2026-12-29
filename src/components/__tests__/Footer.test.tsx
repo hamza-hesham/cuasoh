@@ -133,85 +133,59 @@ describe("Footer", () => {
 });
 
 describe("Footer responsive layout", () => {
-    it("renders on a single line when width is sufficient", async () => {
-        const lines = await renderResponsiveFooter(160);
+    it("renders on a single line when width is sufficient and excludes session metadata and token counts", async () => {
+        const lines = await renderResponsiveFooter(160, false, { autoAcceptEdits: true }, { costUsd: 0.24 });
         expect(lines).toHaveLength(1);
         expect(lines[0]).toContain("build");
         expect(lines[0]).toContain("auto");
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[0]).toContain("$0.24");
         expect(lines[0]).toContain("Anthropic");
         expect(lines[0]).toContain("claude-sonnet-4");
-    });
-
-    it("renders as 2 columns spanning 2 lines when terminal width is low", async () => {
-        const lines = await renderResponsiveFooter(80, true);
-        expect(lines).toHaveLength(2);
-
-        // Left column spans down on the left (mode/auto above cwd)
-        expect(lines[0]).toMatch(/^\sbuild · auto\s+/);
-        expect(lines[1]).toMatch(/^\sdemo-project\s+/);
-
-        // Right column spans down on the right (tokens/ctx above provider/model/effort)
-        expect(lines[0]).toContain("20.0% ctx");
-        expect(lines[0]).toContain("↑ 1.2k");
-        expect(lines[0]).toContain("↓ 350");
-        expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
-        expect(lines[0]!.length).toBeLessThanOrEqual(80);
-        expect(lines[1]!.length).toBeLessThanOrEqual(80);
-    });
-
-    it("omits session label at very narrow widths so tokens and model remain aligned in 2 columns", async () => {
-        const lines = await renderResponsiveFooter(55, true);
-        expect(lines).toHaveLength(2);
-        expect(lines[0]).toMatch(/^\sbuild · auto/);
-        expect(lines[1]).toMatch(/^\sdemo-project/);
+        expect(lines[0]).toContain("high");
+        expect(lines[0]).not.toContain("demo-project");
+        expect(lines[0]).not.toContain("UI Fixes");
         expect(lines[0]).not.toContain("sess_abc123");
+        expect(lines[0]).not.toContain("↑ 1.2k");
+        expect(lines[0]).not.toContain("↓ 350");
+        expect(lines[0]).not.toContain("C: 400");
+    });
+
+    it("stays single-line at 80 columns when content fits", async () => {
+        const lines = await renderResponsiveFooter(80, true, { autoAcceptEdits: true }, { costUsd: 0.24 });
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/^\sbuild · auto\s+/);
         expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[0]).toContain("$0.24");
+        expect(lines[0]).toContain("Anthropic · claude-sonnet-4 · high");
+        expect(lines[0]!.length).toBeLessThanOrEqual(80);
+    });
+
+    it("wraps into 2 aligned columns when terminal width is narrow", async () => {
+        const lines = await renderResponsiveFooter(55, true, { autoAcceptEdits: true }, { costUsd: 0.24 });
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^\sbuild · auto\s+/);
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[0]).toContain("$0.24");
         expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
+        expect(lines[0]!.length).toBeLessThanOrEqual(55);
+        expect(lines[1]!.length).toBeLessThanOrEqual(55);
     });
 
     it("shows · skip-permissions instead of · auto in compact 2-line layout", async () => {
-        const lines = await renderResponsiveFooter(80, true, { autoAcceptEdits: true, skipPermissions: true });
+        const lines = await renderResponsiveFooter(55, true, { autoAcceptEdits: true, skipPermissions: true }, { costUsd: 0.24 });
         expect(lines).toHaveLength(2);
         expect(lines[0]).toMatch(/^\sbuild · skip-permissions\s+/);
         expect(lines[0]).not.toContain("· auto");
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[1]).toContain("Anthropic · claude-sonnet-4 · high");
     });
 
-    it("displays main-chat session costUsd at wide and compact widths and drops gracefully at very narrow widths", async () => {
-        const wideLines = await renderResponsiveFooter(160, false, { autoAcceptEdits: true }, { costUsd: 0.24 });
-        expect(wideLines).toHaveLength(1);
-        expect(wideLines[0]).toContain("$0.24");
-
-        const mediumLines = await renderResponsiveFooter(80, true, { autoAcceptEdits: true }, { costUsd: 0.24 });
-        expect(mediumLines).toHaveLength(2);
-        expect(mediumLines[0]).toContain("$0.24");
-        expect(mediumLines[0]!.length).toBeLessThanOrEqual(80);
-
-        const narrowLines = await renderResponsiveFooter(55, true, { autoAcceptEdits: true }, { costUsd: 0.24 });
-        expect(narrowLines).toHaveLength(2);
-        expect(narrowLines[0]).toContain("↑ 1.2k");
-        expect(narrowLines[0]).not.toContain("$0.…");
-        expect(narrowLines[0]!.length).toBeLessThanOrEqual(55);
-        expect(narrowLines[1]!.length).toBeLessThanOrEqual(55);
-    });
-
-    it("renders cache write tokens alongside cache read tokens without overflowing", async () => {
-        const lines = await renderResponsiveFooter(
-            160,
-            false,
-            { autoAcceptEdits: true },
-            { tokensCacheWrite: 200, costUsd: 0.24 },
-        );
-        expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain("(C: 400 / W: 200)");
-
-        const narrowLines = await renderResponsiveFooter(
-            75,
-            true,
-            { autoAcceptEdits: true },
-            { tokensCacheWrite: 200, costUsd: 0.24 },
-        );
-        expect(narrowLines).toHaveLength(2);
-        expect(narrowLines[0]).toContain("W: 200");
-        expect(narrowLines[0]!.length).toBeLessThanOrEqual(75);
+    it("drops cost gracefully when row 1 is too narrow to fit it alongside ctx", async () => {
+        const lines = await renderResponsiveFooter(38, true, { autoAcceptEdits: true, skipPermissions: true }, { costUsd: 0.24 });
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toContain("20.0% ctx");
+        expect(lines[0]).not.toContain("$0.…");
+        expect(lines[0]!.length).toBeLessThanOrEqual(38);
     });
 });

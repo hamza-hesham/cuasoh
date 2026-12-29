@@ -20,7 +20,7 @@ import { useListSearch } from '../hooks/useListSearch.js';
 import { SearchField } from './ui/SearchField.js';
 import { ModelSelector } from './ModelSelector.js';
 import { CroissantStatus } from './ui/CroissantStatus.js';
-import { BRAND } from '../constants/theme.js';
+import { COLORS } from '../constants/theme.js';
 
 interface SetupWizardProps {
     existingConfig?: AppConfig | null;
@@ -378,29 +378,29 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
             <Box
                 flexDirection="column"
                 borderStyle="round"
-                borderColor={BRAND.amber}
+                borderColor={COLORS.border}
                 paddingX={isNarrow ? 1 : 2}
                 paddingY={innerPadY}
             >
                 {/* Stepper Header */}
                 <Box flexDirection="column" marginBottom={headerMargin}>
                     <Box flexDirection="row" justifyContent="space-between">
-                        <Text bold color={BRAND.gold}>Cuasoh Code setup</Text>
-                        <Text color="gray">Step {getStepNumber()} of 3</Text>
+                        <Text bold>Cuasoh Code setup</Text>
+                        <Text color={COLORS.muted}>Step {getStepNumber()} of 3</Text>
                     </Box>
                     <Box flexDirection="row" gap={1} marginTop={0}>
-                        <Text color={getStepNumber() === 1 ? BRAND.gold : BRAND.baked} bold={getStepNumber() === 1}>
+                        <Text {...(getStepNumber() > 1 ? { color: COLORS.plan } : {})} bold={getStepNumber() === 1}>
                             {getStepNumber() > 1 ? '✔' : '●'} 1. Provider
                         </Text>
-                        <Text color="gray">──</Text>
+                        <Text color={COLORS.muted}>──</Text>
                         <Text
-                            color={getStepNumber() === 2 ? BRAND.gold : getStepNumber() > 2 ? BRAND.baked : 'gray'}
+                            {...(getStepNumber() > 2 ? { color: COLORS.plan } : getStepNumber() < 2 ? { color: COLORS.muted } : {})}
                             bold={getStepNumber() === 2}
                         >
                             {getStepNumber() > 2 ? '✔' : getStepNumber() === 2 ? '●' : '○'} {isNarrow ? '2. Configure' : '2. Configure & Auth'}
                         </Text>
-                        <Text color="gray">──</Text>
-                        <Text color={getStepNumber() === 3 ? BRAND.gold : 'gray'} bold={getStepNumber() === 3}>
+                        <Text color={COLORS.muted}>──</Text>
+                        <Text {...(getStepNumber() < 3 ? { color: COLORS.muted } : {})} bold={getStepNumber() === 3}>
                             {getStepNumber() === 3 ? '●' : '○'} 3. Model
                         </Text>
                     </Box>
@@ -434,7 +434,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
 
                     return (
                         <Box flexDirection="column">
-                            <Text bold color={BRAND.gold}>Select your AI provider:</Text>
+                            <Text bold>Select your AI provider:</Text>
                             <SearchField
                                 query={providerSearch.query}
                                 isSearching={providerSearch.isSearching}
@@ -443,7 +443,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                                 totalCount={presets.length}
                             />
                             {filteredProviders.length === 0 ? (
-                                <Text color={BRAND.butter}>No providers match "{providerSearch.query}".</Text>
+                                <Text color={COLORS.muted}>No providers match "{providerSearch.query}".</Text>
                             ) : (
                                 <Box flexDirection="column">
                                     {startIndex > 0 && (
@@ -456,11 +456,11 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                                         return (
                                             <Box key={p.name} flexDirection="column" marginY={0}>
                                                 <Box flexDirection="row">
-                                                    <Text {...(isSelected ? { color: BRAND.gold } : {})} bold={isSelected} wrap="truncate-end">
+                                                    <Text {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
                                                         {isSelected ? '› ' : '  '}{p.displayName}
                                                     </Text>
                                                     {env?.envKeyValue && (
-                                                        <Text color={BRAND.berry} wrap="truncate-end"> (key in {env.envKeyName})</Text>
+                                                        <Text color={COLORS.muted} wrap="truncate-end"> (key in {env.envKeyName})</Text>
                                                     )}
                                                     {p.name === 'ollama' && !env?.envKeyValue && (
                                                         <Text color="gray" wrap="truncate-end"> (local default)</Text>
@@ -493,19 +493,19 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                 {/* Step 2a: Environment Key Confirmation */}
                 {step === 'envKeyConfirm' && detectedEnv && (
                     <Box flexDirection="column">
-                        <Text bold color={BRAND.baked}>API Key detected in environment</Text>
-                        <Box marginY={headerMargin} flexDirection="column" paddingX={1} borderStyle="single" borderColor="gray">
+                        <Text bold color={COLORS.plan}>API Key detected in environment</Text>
+                        <Box marginY={headerMargin} flexDirection="column" paddingX={1} borderStyle="single" borderColor={COLORS.border}>
                             <Text wrap="truncate-end">
-                                Variable: <Text color={BRAND.gold} bold>{detectedEnv.envKeyName}</Text>
+                                Variable: <Text bold>{detectedEnv.envKeyName}</Text>
                             </Text>
                             <Text wrap="truncate-end">
-                                Key:      <Text color="gray">{maskKey(detectedEnv.envKeyValue)}</Text>
+                                Key:      <Text color={COLORS.muted}>{maskKey(detectedEnv.envKeyValue)}</Text>
                             </Text>
                         </Box>
-                        <Text color={BRAND.gold} bold>[1] Use detected key (Press Enter)</Text>
+                        <Text bold>[1] Use detected key (Press Enter)</Text>
                         <Text>[2] Enter a different API key</Text>
                         <Box marginTop={footerMargin}>
-                            <Text color="gray" wrap="truncate-end">Press Enter or 1 to use · 2 to enter manually · Esc back</Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">Press Enter or 1 to use · 2 to enter manually · Esc back</Text>
                         </Box>
                     </Box>
                 )}
@@ -513,10 +513,10 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                 {/* Step 2b: Provider Name (for custom) */}
                 {step === 'providerName' && (
                     <Box flexDirection="column">
-                        <Text bold color={BRAND.gold}>Custom Provider Name:</Text>
+                        <Text bold>Custom Provider Name:</Text>
                         <Text color="gray">Enter a name for this custom provider (e.g. LocalAI, LM Studio, vLLM)</Text>
                         <Box marginY={1}>
-                            <Text color={BRAND.gold} bold>{'› '}</Text>
+                            <Text color={COLORS.focus} bold>{'› '}</Text>
                             <TextInput
                                 key="providerName"
                                 placeholder="LocalAI"
@@ -524,21 +524,21 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                                 onSubmit={handleProviderNameSubmit}
                             />
                         </Box>
-                        <Text color="gray">Enter to confirm · Esc back</Text>
+                        <Text color={COLORS.muted}>Enter to confirm · Esc back</Text>
                     </Box>
                 )}
 
                 {/* Step 2c: Base URL */}
                 {step === 'baseUrl' && (
                     <Box flexDirection="column">
-                        <Text bold color={BRAND.gold}>API Base URL (optional):</Text>
+                        <Text bold>API Base URL (optional):</Text>
                         <Text color="gray">
                             {selectedProvider === 'ollama'
                                 ? 'For custom Ollama host (default: http://localhost:11434)'
                                 : `Endpoint URL (default: ${defaultBaseUrlFor(selectedProvider)})`}
                         </Text>
                         <Box marginY={1}>
-                            <Text color={BRAND.gold} bold>{'› '}</Text>
+                            <Text color={COLORS.focus} bold>{'› '}</Text>
                             <TextInput
                                 key="baseUrl"
                                 placeholder={baseUrl || defaultBaseUrlFor(selectedProvider)}
@@ -546,17 +546,17 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                                 onSubmit={handleBaseUrlSubmit}
                             />
                         </Box>
-                        <Text color="gray">Enter to submit (blank uses default) · Esc back</Text>
+                        <Text color={COLORS.muted}>Enter to submit (blank uses default) · Esc back</Text>
                     </Box>
                 )}
 
                 {/* Step 2d: API Key (Masked PasswordInput) */}
                 {step === 'apiKey' && (
                     <Box flexDirection="column">
-                        <Text bold color={BRAND.gold}>API Key for {providerDisplayName || selectedProvider}:</Text>
+                        <Text bold>API Key for {providerDisplayName || selectedProvider}:</Text>
                         <Text color="gray">Enter your API key (input is masked for security):</Text>
                         <Box marginY={1}>
-                            <Text color={BRAND.gold} bold>{'› '}</Text>
+                            <Text color={COLORS.focus} bold>{'› '}</Text>
                             <TextInput
                                 key="apiKey"
                                 mask="*"
@@ -564,7 +564,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                                 onSubmit={handleApiKeySubmit}
                             />
                         </Box>
-                        <Text color="gray">Enter to submit · Esc back</Text>
+                        <Text color={COLORS.muted}>Enter to submit · Esc back</Text>
                     </Box>
                 )}
 
@@ -573,7 +573,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                     <Box flexDirection="column" paddingY={1}>
                         <Box flexDirection="row" gap={1} alignItems="center">
                             <CroissantStatus mode="proofing" animated />
-                            <Text color={BRAND.gold} bold>Warming up connection to {providerDisplayName || selectedProvider}…</Text>
+                            <Text bold>Warming up connection to {providerDisplayName || selectedProvider}…</Text>
                         </Box>
                         <Text color="gray" dimColor>Fetching available models from endpoint</Text>
                     </Box>
@@ -599,20 +599,20 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
 
                     return (
                         <Box flexDirection="column">
-                            <Text color={BRAND.danger} bold>✖ Connection failed</Text>
+                            <Text color={COLORS.danger} bold>✖ Connection failed</Text>
                             {error && (
-                                <Box marginY={headerMargin} paddingX={1} borderStyle="single" borderColor={BRAND.danger}>
-                                    <Text color={BRAND.butter} wrap="truncate-end">{error}</Text>
+                                <Box marginY={headerMargin} paddingX={1} borderStyle="single" borderColor={COLORS.danger}>
+                                    <Text color={COLORS.danger} wrap="truncate-end">{error}</Text>
                                 </Box>
                             )}
                             <Text bold>Troubleshooting options:</Text>
                             {options.map((opt, i) => (
-                                <Text key={i} color={failedOptionIndex === i ? BRAND.gold : 'gray'} bold={failedOptionIndex === i} wrap="truncate-end">
+                                <Text key={i} color={failedOptionIndex === i ? COLORS.focus : 'gray'} bold={failedOptionIndex === i} wrap="truncate-end">
                                     {failedOptionIndex === i ? '› ' : '  '}[{i + 1}] {opt}
                                 </Text>
                             ))}
                             <Box marginTop={footerMargin}>
-                                <Text color="gray" wrap="truncate-end">Press 1-{options.length} or ↑/↓ and Enter · Esc to return to provider list</Text>
+                                <Text color={COLORS.muted} wrap="truncate-end">Press 1-{options.length} or ↑/↓ and Enter · Esc to return to provider list</Text>
                             </Box>
                         </Box>
                     );
@@ -621,17 +621,17 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                 {/* Step 2g: Custom Models Fallback */}
                 {step === 'customModels' && (
                     <Box flexDirection="column">
-                        <Text bold color={BRAND.butter}>Enter Model Names:</Text>
+                        <Text bold>Enter Model Names:</Text>
                         <Text color="gray">Comma-separated list (e.g. gpt-4o, gpt-4o-mini, deepseek-chat)</Text>
                         <Box marginY={1}>
-                            <Text color={BRAND.gold} bold>{'› '}</Text>
+                            <Text color={COLORS.focus} bold>{'› '}</Text>
                             <TextInput
                                 placeholder="gpt-4o, gpt-4o-mini"
                                 onChange={(value) => setCustomModelsInput(value)}
                                 onSubmit={handleCustomModelsSubmit}
                             />
                         </Box>
-                        <Text color="gray">Enter to confirm · Esc back</Text>
+                        <Text color={COLORS.muted}>Enter to confirm · Esc back</Text>
                     </Box>
                 )}
 

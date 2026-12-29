@@ -7,7 +7,7 @@ import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { formatTokenCount } from "./Footer.js";
 import { formatCost } from "../helpers/pricing.js";
 import type { SubAgentInfo, SubAgentUsage } from "../tools/subagent/types.js";
-import { BRAND } from "../constants/theme.js";
+import { COLORS } from "../constants/theme.js";
 
 function formatDuration(ms: number): string {
     const seconds = Math.floor(ms / 1000);
@@ -39,10 +39,10 @@ function clipLine(text: string, maxWidth: number): string {
 
 function StatusIcon({ status }: { status: SubAgentInfo['status'] }) {
     switch (status) {
-        case 'running': return <Text color={BRAND.gold}><Spinner type="dots" /></Text>;
-        case 'done': return <Text color={BRAND.baked}>✓</Text>;
-        case 'error': return <Text color={BRAND.danger}>✗</Text>;
-        case 'aborted': return <Text color={BRAND.butter}>⊘</Text>;
+        case 'running': return <Text color={COLORS.focus}><Spinner type="dots" /></Text>;
+        case 'done': return <Text color={COLORS.plan}>✓</Text>;
+        case 'error': return <Text color={COLORS.danger}>✗</Text>;
+        case 'aborted': return <Text color={COLORS.muted}>⊘</Text>;
     }
 }
 
@@ -73,7 +73,7 @@ function AgentRow({ agent, terminalWidth }: { agent: SubAgentInfo; terminalWidth
                         <StatusIcon status={agent.status} />
                     </Box>
                     <Text bold>{agent.id}</Text>
-                    <Text color={BRAND.gold} wrap="truncate-end">{clipLine(agent.role, maxRoleWidth)}</Text>
+                    <Text wrap="truncate-end">{clipLine(agent.role, maxRoleWidth)}</Text>
                     {!isNarrow && (
                         <Text color="gray">[{agent.permissions}]</Text>
                     )}
@@ -106,9 +106,9 @@ function AgentRow({ agent, terminalWidth }: { agent: SubAgentInfo; terminalWidth
                 )}
                 {agent.status === 'error' && agent.error && (
                     <Box flexDirection="row" width="100%">
-                        <Box flexShrink={0}><Text color={BRAND.danger}>└ </Text></Box>
+                        <Box flexShrink={0}><Text color={COLORS.danger}>└ </Text></Box>
                         <Box flexShrink={1}>
-                            <Text color={BRAND.danger} wrap="truncate-end">Error: {clipLine(agent.error, maxDetailWidth - 7)}</Text>
+                            <Text color={COLORS.danger} wrap="truncate-end">Error: {clipLine(agent.error, maxDetailWidth - 7)}</Text>
                         </Box>
                     </Box>
                 )}
@@ -118,14 +118,14 @@ function AgentRow({ agent, terminalWidth }: { agent: SubAgentInfo; terminalWidth
                         <Box flexShrink={1}>
                             <Text color="gray" wrap="truncate-end">
                                 {!isVeryNarrow && 'Tokens: '}
-                                <Text color={BRAND.butter}>↑ {formatTokenCount(agent.usage.tokensIn)}</Text>
-                                <Text color={BRAND.baked}> ↓ {formatTokenCount(agent.usage.tokensOut)}</Text>
+                                <Text>↑ {formatTokenCount(agent.usage.tokensIn)}</Text>
+                                <Text> ↓ {formatTokenCount(agent.usage.tokensOut)}</Text>
                                 {!isVeryNarrow && agentCacheSegment && (
-                                    <Text color={BRAND.gold}>{agentCacheSegment}</Text>
+                                    <Text color={COLORS.muted}>{agentCacheSegment}</Text>
                                 )}
                                 <Text color="gray"> · {agent.usage.turns}t</Text>
                                 {(agent.usage.costUsd ?? 0) > 0 && !isVeryNarrow && (
-                                    <Text color={BRAND.berry}> · {formatCost(agent.usage.costUsd, { compact: true })}</Text>
+                                    <Text color={COLORS.meta}> · {formatCost(agent.usage.costUsd, { compact: true })}</Text>
                                 )}
                                 {isNarrow && <Text color="gray"> · [{agent.permissions}]</Text>}
                             </Text>
@@ -176,26 +176,26 @@ export function SubAgentsView({
     const hasUsage = agents.some(a => a.usage);
 
     return (
-        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderColor={BRAND.amber} borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
+        <Box flexDirection="column" width="100%" paddingX={1} borderStyle="single" borderColor={COLORS.border} borderLeft={false} borderRight={false} borderTop={true} height={viewHeight + 1}>
             <Box flexDirection="row" justifyContent="space-between" width="100%">
                 <Box flexShrink={1}>
-                    <Text bold color={BRAND.gold} wrap="truncate-end">
+                    <Text bold wrap="truncate-end">
                         {isNarrow ? `Agents (${running}/${total})` : `Sub-Agents (${running} running / ${total} total)`}
                     </Text>
                 </Box>
                 <Box flexShrink={0} marginLeft={1}>
-                    {canScrollUp && <Text color={BRAND.butter}>↑ </Text>}
-                    {canScrollDown && <Text color={BRAND.butter}>↓ </Text>}
+                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
+                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
                     {hasUsage && (
                         <Text color="gray">
                             {formatTokenCount(tokensIn + tokensOut)} {isNarrow ? 'tok' : 'tokens'}
                             {!isNarrow && headerCacheSegment}
                             {!isNarrow && totalCost > 0 && (
-                                <Text color={BRAND.berry}> · {formatCost(totalCost, { compact: true })}</Text>
+                                <Text color={COLORS.meta}> · {formatCost(totalCost, { compact: true })}</Text>
                             )}
                         </Text>
                     )}
-                    <Text color="gray"> {isNarrow ? '(Esc)' : '(Esc to exit, ↑↓ scroll)'}</Text>
+                    <Text color={COLORS.muted}> {isNarrow ? '(Esc)' : '(Esc to exit, ↑↓ scroll)'}</Text>
                 </Box>
             </Box>
             <Box flexDirection="column" overflow="hidden" height={VISIBLE_LINES} width="100%">
