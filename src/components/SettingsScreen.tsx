@@ -1,15 +1,16 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { AppConfig, SystemOneConfig } from '../config.js';
 import { getConfigFile } from '../state/paths.js';
 import { useSession } from '../state/SessionProvider.js';
 import { useSettings, type SettingsScope } from '../hooks/useSettings.js';
-import { ProviderSelector } from './ProviderSelector.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { AllowedDirsView, ShellRulesView, computeVisibleWindow } from './SettingsSubViews.js';
 import TextInput from './TextInput.js';
-import { listProviders } from '../providers/registry.js';
-import { fetchModelsForProvider } from '../helpers/modelSelection.js';
+import {
+    resolveAllProviderModelsPatch,
+    useAllProviderModelsLoader,
+} from '../hooks/useAllProviderModelsLoader.js';
 import { reconcileEffort, resolveModel } from '../helpers/models.js';
 import {
     COMPACTION_BUDGET_PRESETS,
@@ -47,13 +48,11 @@ interface SettingsScreenProps {
     terminalWidth: number;
 }
 
-type OptionType = 'toggle' | 'cycle' | 'provider' | 'activeModel' | 'systemOneModel' | 'subview';
+type OptionType = 'toggle' | 'cycle' | 'systemOneModel' | 'subview';
 type EditKind = 'threshold' | 'tokens' | 'count';
 
 type OptionId =
     | SettingKey
-    | 'activeProvider'
-    | 'activeModel'
     | 'reasoningEffort'
     | 'allowedDirs'
     | 'shellApprovalRules'
@@ -77,7 +76,6 @@ interface OptionDef {
 
 const CATEGORIES = [
     { id: 'context', label: 'Context' },
-    { id: 'models', label: 'Models' },
     { id: 'permissions', label: 'Permissions' },
     { id: 'general', label: 'General' },
 ] as const;
@@ -124,29 +122,6 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
             type: 'toggle',
         },
     ],
-    models: [
-        {
-            id: 'activeProvider',
-            label: 'Active provider',
-            description: 'Default AI provider used for chat requests.',
-            type: 'provider',
-            scopes: ['global'],
-        },
-        {
-            id: 'activeModel',
-            label: 'Active model',
-            description: 'Model selected on the active provider.',
-            type: 'activeModel',
-            scopes: ['global'],
-        },
-        {
-            id: 'reasoningEffort',
-            label: 'Reasoning effort',
-            description: 'Thinking/reasoning depth for the active model in this session.',
-            type: 'cycle',
-            scopes: ['session'],
-        },
-    ],
     permissions: [
         {
             id: 'autoAcceptEdits',
@@ -187,6 +162,13 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
             presets: MAX_CONCURRENT_SUBAGENTS_PRESETS,
             editKind: 'count',
             editBounds: { min: 1, max: 50 },
+        },
+        {
+            id: 'reasoningEffort',
+            label: 'Reasoning effort',
+            description: 'Thinking/reasoning depth for the active model in this session.',
+            type: 'cycle',
+            scopes: ['session'],
         },
         {
             id: 'systemOne.model',
@@ -240,12 +222,9 @@ const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
     ],
 };
 
-type PickerTarget = 'activeProvider' | 'activeModel' | 'systemOneModel';
-
 type PickerState =
-    | { stage: 'provider'; target: PickerTarget }
-    | { stage: 'loading'; target: PickerTarget; providerName: string }
-    | { stage: 'model'; target: PickerTarget; providerName: string; models: Model[] }
+    | { stage: 'loading' }
+    | { stage: 'model'; models: Model[]; notice?: string | undefined; isRefreshing?: boolean | undefined }
     | { stage: 'error'; message: string };
 
 type SubviewState = 'allowedDirs' | 'shellApprovalRules';
@@ -268,8 +247,6 @@ function formatOptionValue(option: OptionDef, value: unknown): string {
             return typeof value === 'number' ? formatTokenCount(value) : '—';
         case 'maxConcurrentSubagents':
             return typeof value === 'number' ? String(value) : '—';
-        case 'activeProvider':
-        case 'activeModel':
         case 'reasoningEffort':
         case 'theme':
             return typeof value === 'string' && value ? value : '—';
@@ -309,7 +286,6 @@ export function SettingsScreen({
         sourceFor,
         setValue,
         resetValue,
-        setActiveProviderAndModel,
         setSystemOneProviderAndModel,
         setSystemOneValue,
         setReasoningEffort,
@@ -326,7 +302,6 @@ export function SettingsScreen({
     const [picker, setPicker] = useState<PickerState | null>(null);
     const [subview, setSubview] = useState<SubviewState | null>(null);
     const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
-    const pickerRequestIdRef = useRef(0);
 
     const resolvedModel = useMemo(() => resolveModel(model), [model]);
     const activeEffort = useMemo(
@@ -349,11 +324,6 @@ export function SettingsScreen({
     const clampedOptionIndex = Math.min(optionIndex, Math.max(0, options.length - 1));
     const selectedOption = options[clampedOptionIndex];
 
-    const providerOptions = useMemo(
-        () => listProviders().filter(provider => provider.name !== 'openai'),
-        [initialConfig.providers],
-    );
-
     const systemOne = initialConfig.settings?.systemOne;
 
     const defaultContextWindow = useCallback((): number => {
@@ -369,8 +339,6 @@ export function SettingsScreen({
             if (activeScope === 'session') return session.contextLength;
             return defaultContextWindow();
         }
-        if (option.id === 'activeProvider') return initialConfig.activeProvider;
-        if (option.id === 'activeModel') return model;
         if (option.id === 'reasoningEffort') {
             return resolvedModel.supportedEfforts.length > 0 ? (activeEffort ?? 'default') : 'not supported';
         }
@@ -401,8 +369,6 @@ export function SettingsScreen({
         session.settings?.allowedDirs?.length,
         session.settings?.shellApprovalRules?.length,
         defaultContextWindow,
-        initialConfig.activeProvider,
-        model,
         resolvedModel.supportedEfforts.length,
         activeEffort,
         systemOne,
@@ -428,7 +394,6 @@ export function SettingsScreen({
 
     const sourceForOption = useCallback((option: OptionDef): string | null => {
         if (option.id === 'allowedDirs' || option.id === 'shellApprovalRules') return null;
-        if (option.id === 'activeProvider' || option.id === 'activeModel') return 'global';
         if (option.id === 'reasoningEffort') {
             return session.settings.reasoningEffort ? 'session' : 'default';
         }
@@ -443,41 +408,33 @@ export function SettingsScreen({
         return sourceFor(option.settingKey);
     }, [activeScope, values, sourceFor, session.settings.reasoningEffort, systemOne]);
 
-    const closePicker = useCallback(() => {
-        pickerRequestIdRef.current += 1;
-        setPicker(null);
-    }, []);
-
-    const loadModelsForProvider = useCallback(async (providerName: string, target: PickerTarget) => {
-        const requestId = ++pickerRequestIdRef.current;
-        setPicker({ stage: 'loading', target, providerName });
-        try {
-            const providerCfg = initialConfig.providers?.[providerName];
-            const purpose = target === 'systemOneModel' ? 'decision' : 'chat';
-            const unique = await fetchModelsForProvider(providerName, providerCfg, purpose);
-
-            if (pickerRequestIdRef.current !== requestId) return;
-
-            if (unique.length === 0) {
-                setPicker({
-                    stage: 'error',
-                    message: target === 'systemOneModel'
-                        ? `No decision models found for provider "${providerName}".`
-                        : 'This provider returned no models and has no custom models configured.',
-                });
-                return;
+    const { load: loadSystemOneModels, cancel: cancelSystemOneModels } = useAllProviderModelsLoader({
+        getConfig: () => initialConfig,
+        emptyMessage: 'No decision models found across configured providers.',
+        onStart: (alreadyOpen) => {
+            if (!alreadyOpen) setPicker({ stage: 'loading' });
+        },
+        onApply: (patch) => setPicker((prev) => {
+            if (prev?.stage !== 'model' && !patch.models) {
+                return patch.notice ? { stage: 'error', message: patch.notice } : prev;
             }
-            setPicker({
+            const prevModels = prev?.stage === 'model' ? prev.models : [];
+            const nextModels = resolveAllProviderModelsPatch(prevModels, patch);
+            const notice = patch.notice !== undefined ? patch.notice : (prev?.stage === 'model' ? prev.notice : undefined);
+            return {
                 stage: 'model',
-                target,
-                providerName,
-                models: unique.map(m => ({ name: m.name, ...(m.displayName ? { displayName: m.displayName } : {}) })),
-            });
-        } catch (err: any) {
-            if (pickerRequestIdRef.current !== requestId) return;
-            setPicker({ stage: 'error', message: err?.message || String(err) });
-        }
-    }, [initialConfig.providers]);
+                models: nextModels,
+                isRefreshing: patch.isRefreshing,
+                ...(notice ? { notice } : {}),
+            };
+        }),
+        onClosedError: (message) => setPicker({ stage: 'error', message }),
+    });
+
+    const closePicker = useCallback(() => {
+        cancelSystemOneModels();
+        setPicker(null);
+    }, [cancelSystemOneModels]);
 
     const beginInlineEdit = useCallback((option: OptionDef) => {
         const current = valueForOption(option);
@@ -637,14 +594,8 @@ export function SettingsScreen({
         if (!isForwardAction) return;
 
         switch (selectedOption.type) {
-            case 'provider':
-                setPicker({ stage: 'provider', target: 'activeProvider' });
-                return;
-            case 'activeModel':
-                void loadModelsForProvider(initialConfig.activeProvider, 'activeModel');
-                return;
             case 'systemOneModel':
-                setPicker({ stage: 'provider', target: 'systemOneModel' });
+                void loadSystemOneModels({ purpose: 'decision' });
                 return;
             case 'subview':
                 if (selectedOption.id === 'allowedDirs' || selectedOption.id === 'shellApprovalRules') {
@@ -683,25 +634,11 @@ export function SettingsScreen({
         );
     }
 
-    if (picker?.stage === 'provider') {
-        return (
-            <ProviderSelector
-                providers={providerOptions}
-                terminalHeight={terminalHeight}
-                onSelect={(provider) => { void loadModelsForProvider(provider.name, picker.target); }}
-                onCancel={closePicker}
-            />
-        );
-    }
-
     if (picker?.stage === 'loading') {
-        const isSystemOne = picker.target === 'systemOneModel';
         return (
             <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={2} paddingY={1}>
-                <Text bold>
-                    {isSystemOne ? 'System One decision model' : 'Active model'}: {picker.providerName}
-                </Text>
-                <Text color={COLORS.muted}>{isSystemOne ? 'Fetching decision models…' : 'Fetching models…'}</Text>
+                <Text bold>System One decision model</Text>
+                <Text color={COLORS.muted}>Fetching decision models…</Text>
             </Box>
         );
     }
@@ -717,27 +654,22 @@ export function SettingsScreen({
     }
 
     if (picker?.stage === 'model') {
-        const isSystemOne = picker.target === 'systemOneModel';
         return (
             <ModelSelector
                 models={picker.models}
                 terminalHeight={terminalHeight}
                 terminalWidth={terminalWidth}
-                title={
-                    isSystemOne
-                        ? `System One decision model (${picker.providerName}):`
-                        : `Active model (${picker.providerName}):`
-                }
+                activeModel={systemOne?.model}
+                activeProvider={systemOne?.provider}
+                isRefreshing={picker.isRefreshing}
+                onRefresh={() => { void loadSystemOneModels({ forceRefresh: true, purpose: 'decision' }); }}
+                title="System One decision model"
                 titleColor={COLORS.focus}
+                subtitle={picker.notice ? <Text color={COLORS.focus} wrap="truncate-end">{picker.notice}</Text> : undefined}
                 actionVerb="select"
                 onSelect={(selected) => {
-                    const providerName = picker.providerName;
                     closePicker();
-                    if (isSystemOne) {
-                        void setSystemOneProviderAndModel(providerName, selected.name);
-                    } else {
-                        void setActiveProviderAndModel(providerName, selected.name);
-                    }
+                    void setSystemOneProviderAndModel(selected.provider, selected.name);
                 }}
                 onCancel={closePicker}
             />
@@ -835,14 +767,9 @@ export function SettingsScreen({
                                                     Enter/+ forward · -/Backspace back: {option.presets.map(preset => formatOptionValue(option, preset)).join(' · ')}
                                                 </Text>
                                             )}
-                                            {(option.type === 'provider' || option.type === 'activeModel') && (
-                                                <Text color="gray" wrap="truncate-end">
-                                                    Enter opens selector (updates global config and active session)
-                                                </Text>
-                                            )}
                                             {option.type === 'systemOneModel' && (
                                                 <Text color="gray" wrap="truncate-end">
-                                                    Enter opens provider & model selector
+                                                    Enter opens decision model selector
                                                 </Text>
                                             )}
                                             {option.type === 'subview' && (

@@ -69,6 +69,7 @@ const PROVIDER_ALIASES: Record<string, string> = {
 };
 
 let DYNAMIC_PROVIDER_REGISTRY: Map<string, RegistryProviderInfo> = new Map();
+let GLOBAL_DECISION_MODEL_IDS: Set<string> = new Set();
 let REGISTRY_LOADED = false;
 
 function cleanModelSample(modelId: string): string {
@@ -98,6 +99,8 @@ function generateDescription(id: string, p: { name?: string; doc?: string; model
 export function updateDynamicProviderRegistry(apiJson: Record<string, any>): void {
     if (!apiJson || typeof apiJson !== 'object') return;
     const nextRegistry = new Map<string, RegistryProviderInfo>();
+    const decisionModelIds = new Set<string>();
+    const nonDecisionModelIds = new Set<string>();
 
     for (const [providerKey, providerData] of Object.entries(apiJson)) {
         if (!providerData || typeof providerData !== 'object') continue;
@@ -125,6 +128,12 @@ export function updateDynamicProviderRegistry(apiJson: Record<string, any>): voi
                 const { modelType } = inferModelType(modelMeta);
                 if (modelType) {
                     modelTypes[modelId] = modelType;
+                    const normModelId = modelId.toLowerCase();
+                    if (modelType === 'decision') {
+                        decisionModelIds.add(normModelId);
+                    } else {
+                        nonDecisionModelIds.add(normModelId);
+                    }
                 }
             }
         }
@@ -151,6 +160,9 @@ export function updateDynamicProviderRegistry(apiJson: Record<string, any>): voi
     }
 
     DYNAMIC_PROVIDER_REGISTRY = nextRegistry;
+    GLOBAL_DECISION_MODEL_IDS = new Set(
+        Array.from(decisionModelIds).filter((id) => !nonDecisionModelIds.has(id)),
+    );
     REGISTRY_LOADED = true;
 }
 
@@ -210,7 +222,15 @@ export function listRegistryProviders(): RegistryProviderInfo[] {
  */
 export function getRegistryProviderModelType(providerId: string, modelId: string): ModelType | undefined {
     const info = getRegistryProvider(providerId);
-    return info?.modelTypes?.[modelId];
+    const providerSpecific = info?.modelTypes?.[modelId];
+    if (providerSpecific) return providerSpecific;
+    if (modelId) {
+        ensureRegistryLoaded();
+        if (GLOBAL_DECISION_MODEL_IDS.has(modelId.toLowerCase())) {
+            return 'decision';
+        }
+    }
+    return undefined;
 }
 
 /**
@@ -259,6 +279,7 @@ export function resolveProviderEnvVars(providerId: string): string[] {
  */
 export function clearDynamicProviderRegistry(): void {
     DYNAMIC_PROVIDER_REGISTRY.clear();
+    GLOBAL_DECISION_MODEL_IDS.clear();
     REGISTRY_LOADED = false;
 }
 

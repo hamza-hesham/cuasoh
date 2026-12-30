@@ -284,12 +284,6 @@ export function AddProviderWizard({ existingConfig, onComplete, onCancel, termin
                 title={`Select a default model for ${resolvedDisplayName || resolvedName}:`}
                 titleColor={COLORS.focus}
                 actionVerb="select"
-                borderStyle="single"
-                borderLeft={false}
-                borderRight={false}
-                borderColor={COLORS.border}
-                paddingX={1}
-                paddingY={1}
                 onSelect={(m) => finalize(m.name)}
                 onCancel={() => setStep('apiKey')}
             />

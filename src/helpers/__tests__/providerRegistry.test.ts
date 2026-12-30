@@ -7,6 +7,7 @@ import {
     getRegistryProvider,
     listRegistryProviders,
     getRegistryProviderModels,
+    getRegistryProviderModelType,
     resolveProviderBaseUrl,
     resolveProviderEnvVars,
     clearDynamicProviderRegistry,
@@ -200,5 +201,33 @@ describe('providerRegistry', () => {
         });
 
         expect(resolveProviderBaseUrl('openrouter')).toBe('https://custom.openrouter.example/v2');
+    });
+
+    it('infers decision modelType across custom providers for unambiguous catalog decision IDs only', () => {
+        updateDynamicProviderRegistry({
+            opencode: {
+                id: 'opencode',
+                name: 'OpenCode',
+                models: {
+                    'jev-1.13-free': { type: 'decision', modalities: { output: ['text'] } },
+                    'shared-id': { type: 'decision' },
+                },
+            },
+            other: {
+                id: 'other',
+                name: 'Other',
+                models: {
+                    'shared-id': { type: 'chat' },
+                    'plain-chat': { modalities: { output: ['text'] } },
+                },
+            },
+        });
+
+        expect(getRegistryProviderModelType('custom-proxy', 'jev-1.13-free')).toBe('decision');
+        expect(getRegistryProviderModelType('custom-proxy', 'JEV-1.13-FREE')).toBe('decision');
+        expect(getRegistryProviderModelType('custom-proxy', 'shared-id')).toBeUndefined();
+        expect(getRegistryProviderModelType('custom-proxy', 'plain-chat')).toBeUndefined();
+        expect(getRegistryProviderModels('other', 'decision')).toEqual([]);
+        expect(getRegistryProviderModels('opencode', 'decision')).toEqual(['jev-1.13-free', 'shared-id']);
     });
 });

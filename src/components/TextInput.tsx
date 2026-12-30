@@ -67,6 +67,11 @@ export function isTerminalControlInput(input: string): boolean {
     return false;
 }
 
+/** Strips embedded terminal focus reporting and bracketed paste control sequences. */
+export function stripTerminalEscapes(input: string): string {
+    return input.replace(/\x1b\[[IO]|\x1b?\[20[01]~/g, '');
+}
+
 export default function TextInput({
     value,
     defaultValue = '',
@@ -251,10 +256,7 @@ export default function TextInput({
             if (!input) return;
 
             // Strip terminal focus reporting and bracketed paste control codes if embedded
-            const cleanedInput = input
-                .replace(/\x1b\[[IO]/g, '')
-                .replace(/\x1b\[20[01]~/g, '')
-                .replace(/\[20[01]~/g, '');
+            const cleanedInput = stripTerminalEscapes(input);
             if (!cleanedInput) return;
 
             // Normalize newlines (\r\n and \r to \n)

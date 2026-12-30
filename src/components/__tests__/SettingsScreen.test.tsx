@@ -48,18 +48,22 @@ vi.mock("../../config.js", async (importOriginal) => {
     };
 });
 
-const fetchModelsMock = vi.hoisted(() =>
-    vi.fn(async () => [
-        { name: "clef-flash", displayName: "clef-flash" },
-        { name: "typesafe/jev-1.13", displayName: "typesafe/jev-1.13" },
-    ]),
+const fetchDecisionModelsMock = vi.hoisted(() =>
+    vi.fn(async () => ({
+        models: [
+            { name: "clef-flash", displayName: "clef-flash", provider: "ollama", providerDisplayName: "Ollama" },
+            { name: "typesafe/jev-1.13", displayName: "typesafe/jev-1.13", provider: "openrouter", providerDisplayName: "OpenRouter" },
+        ],
+        failures: [],
+        providersQueried: 2,
+    })),
 );
 
 vi.mock("../../helpers/modelSelection.js", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../../helpers/modelSelection.js")>();
     return {
         ...actual,
-        fetchModelsForProvider: fetchModelsMock,
+        fetchModelsForAllProviders: fetchDecisionModelsMock,
     };
 });
 
@@ -75,7 +79,7 @@ const cleanup: Array<() => void> = [];
 afterEach(() => {
     cleanup.splice(0).forEach(fn => fn());
     inputHandlers.clear();
-    fetchModelsMock.mockClear();
+    fetchDecisionModelsMock.mockClear();
     sessionStore._setSession(null);
     setGlobalSettings(undefined);
     diskState.config = {
@@ -255,18 +259,22 @@ describe("SettingsScreen", () => {
         expect(view.output()).toContain("↑ ");
     });
 
-    it("exposes reasoning effort in Models (session) and active provider/model in Models (global)", async () => {
+    it("omits active provider/model selection and exposes reasoning effort under General (session)", async () => {
         const view = await mountScreen({ scope: "global" });
-        // Context -> Models
-        await view.press("", { rightArrow: true });
-        expect(view.output()).toContain("Active provider");
-        expect(view.output()).toContain("openai");
-        expect(view.output()).toContain("Active model");
-        expect(view.output()).toContain("gpt-5.2");
+        expect(view.output()).not.toContain("Models");
+        expect(view.output()).not.toContain("Active provider");
+        expect(view.output()).not.toContain("Active model");
 
-        // Switch to Session scope -> Reasoning effort appears
+        // Context -> Permissions -> General
+        await view.press("", { rightArrow: true });
+        await view.press("", { rightArrow: true });
+        expect(view.output()).not.toContain("Active provider");
+        expect(view.output()).not.toContain("Active model");
+
+        // Switch to Session scope -> Reasoning effort appears under General
         await view.press("", { tab: true });
         expect(view.output()).toContain("Reasoning effort");
+        await view.press("", { downArrow: true });
         await view.press("", { return: true });
         expect(sessionStore.getSnapshot()?.settings.reasoningEffort).toBeDefined();
     });
@@ -290,8 +298,7 @@ describe("SettingsScreen", () => {
             },
         });
 
-        // Context -> Models -> Permissions
-        await view.press("", { rightArrow: true });
+        // Context -> Permissions
         await view.press("", { rightArrow: true });
         expect(view.output()).toContain("Allowed directories");
         expect(view.output()).toContain("2 dirs");
@@ -321,18 +328,17 @@ describe("SettingsScreen", () => {
         expect(sessionStore.getSnapshot()?.settings.shellApprovalRules).toHaveLength(0);
     });
 
-    it("selects and resets System One model via provider and model selectors and does not expose tool output limit", async () => {
+    it("selects and resets System One model directly via multi-provider decision selector and does not expose tool output limit", async () => {
         const view = await mountScreen({
             scope: "global",
             config: {
                 activeProvider: "ollama",
                 model: "qwen3:4b",
-                providers: { ollama: {} },
+                providers: { ollama: {}, openrouter: { apiKey: "sk-or" } },
             },
         });
 
-        // Context -> Models -> Permissions -> General
-        await view.press("", { rightArrow: true });
+        // Context -> Permissions -> General
         await view.press("", { rightArrow: true });
         await view.press("", { rightArrow: true });
         expect(view.output()).not.toContain("Tool output limit");
@@ -341,34 +347,36 @@ describe("SettingsScreen", () => {
         await view.press("", { downArrow: true });
         expect(view.output()).toContain("System One model");
         expect(view.output()).toContain("disabled");
-        expect(view.output()).toContain("Enter opens provider & model selector");
+        expect(view.output()).toContain("Enter opens decision model selector");
 
-        // Open provider selector, then cancel with Esc without changing config
+        // Open decision model selector directly (no provider selector step), then cancel with Esc
         await view.press("", { return: true });
-        expect(view.output()).toContain("Select a provider:");
+        await flush();
+        expect(fetchDecisionModelsMock).toHaveBeenCalledWith(
+            expect.objectContaining({ activeProvider: "ollama" }),
+            expect.objectContaining({ purpose: "decision" }),
+        );
+        expect(view.output()).toContain("System One decision model");
+        expect(view.output()).not.toContain("Select a provider:");
         await view.press("", { escape: true });
         expect(diskState.config.settings?.systemOne).toBeUndefined();
         expect(view.output()).toContain("System One model");
 
-        // Re-open provider selector, pick first provider (ollama), then pick second decision model
-        await view.press("", { return: true });
-        expect(view.output()).toContain("Select a provider:");
+        // Re-open decision model selector and pick second decision model (openrouter)
         await view.press("", { return: true });
         await flush();
-
-        expect(fetchModelsMock).toHaveBeenCalledWith("ollama", {}, "decision");
-        expect(view.output()).toContain("System One decision model (ollama):");
         expect(view.output()).toContain("clef-flash");
+        expect(view.output()).toContain("typesafe/jev-1.13");
 
         await view.press("", { downArrow: true });
         await view.press("", { return: true });
         await flush();
 
         expect(diskState.config.settings?.systemOne).toEqual({
-            provider: "ollama",
+            provider: "openrouter",
             model: "typesafe/jev-1.13",
         });
-        expect(view.output()).toContain("ollama / typesafe/jev-1.13");
+        expect(view.output()).toContain("openrouter / typesafe/jev-1.13");
 
         // Press d to reset/disable both provider and model
         await view.press("d");
@@ -383,8 +391,7 @@ describe("SettingsScreen", () => {
             sessionSettings: { autoAcceptEdits: false },
         });
 
-        // Context -> Models -> Permissions
-        await view.press("", { rightArrow: true });
+        // Context -> Permissions
         await view.press("", { rightArrow: true });
         expect(view.output()).toContain("Auto-accept edits");
         expect(view.output()).toContain("OFF (default)");

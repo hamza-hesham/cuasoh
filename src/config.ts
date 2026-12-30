@@ -31,6 +31,10 @@ export interface AppConfig {
         toolOutputLimit?: number;
         /** Optional System One decision model configuration for fast classification */
         systemOne?: SystemOneConfig;
+        /** User-starred models keyed as "provider/model" (or "model" without provider). */
+        pinnedModels?: string[] | undefined;
+        /** Recently selected models (most recent first), keyed as "provider/model". */
+        recentModels?: string[] | undefined;
         [key: string]: any;
     };
 }

@@ -105,8 +105,7 @@ export function inferModelType(raw: unknown): {
 /**
  * Filters a list of models according to the requested selection purpose:
  * - `chat`: keeps `chat` and untyped models, excluding specialized non-chat models (`decision`, `embedding`, `image`, etc.).
- * - `decision`: returns `decision` models when any are explicitly tagged; otherwise falls back to untyped models
- *   (so providers without `/v1/models` type metadata like Ollama or TypeSafe still work), excluding known non-decision types.
+ * - `decision`: strictly keeps models explicitly tagged as `decision` so untyped chat/image/embedding models never leak into System One pickers.
  * - `all` or undefined: returns all models unfiltered.
  */
 export function filterModelsByPurpose<T extends { modelType?: ModelType | undefined }>(
@@ -122,10 +121,5 @@ export function filterModelsByPurpose<T extends { modelType?: ModelType | undefi
     }
 
     // purpose === "decision"
-    const explicitDecisions = models.filter((m) => m.modelType === "decision");
-    if (explicitDecisions.length > 0) {
-        return explicitDecisions;
-    }
-
-    return models.filter((m) => !m.modelType);
+    return models.filter((m) => m.modelType === "decision");
 }

@@ -637,19 +637,17 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
 
                 {/* Step 3: Model Selection */}
                 {step === 'model' && (() => {
-                    const modelOverhead = 2 + (innerPadY * 2) + (2 + headerMargin) + 3;
+                    const modelOverhead = 2 + (innerPadY * 2) + (2 + headerMargin) + 5;
                     const maxModelCount = Math.max(3, (termHeight || 24) - modelOverhead - 1);
                     return (
                         <ModelSelector
                             models={models}
                             terminalHeight={termHeight}
-                            terminalWidth={width - (isNarrow ? 4 : 6)}
+                            terminalWidth={width - (isNarrow ? 6 : 8)}
                             maxVisibleCount={maxModelCount}
                             listPaddingY={0}
                             title={`Select a model for ${providerDisplayName || selectedProvider}:`}
-                            borderStyle="none"
-                            paddingX={0}
-                            paddingY={0}
+                            embedded
                             onSelect={(model) => {
                                 setStep('done');
                                 const config = withProviderEntry(existingConfig, selectedProvider);

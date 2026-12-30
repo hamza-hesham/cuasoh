@@ -14,15 +14,22 @@ import { useKeyboard, keyboardState } from '../hooks/useKeyboard.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
 import { EffortSelector } from './EffortSelector.js';
 import { resolveModel, getNextEffort, reconcileEffort, getModelCatalogVersion, subscribeModelCatalog } from '../helpers/models.js';
-import { fetchModelsForProvider } from '../helpers/modelSelection.js';
-import { ProviderSelector } from './ProviderSelector.js';
+import {
+    preloadModelsForAllProviders,
+    withActiveModelConfig,
+    withToggledPinnedModel,
+} from '../helpers/modelSelection.js';
+import {
+    resolveAllProviderModelsPatch,
+    useAllProviderModelsLoader,
+} from '../hooks/useAllProviderModelsLoader.js';
 import { ProviderManager } from './ProviderManager.js';
 import { SessionsManager } from './SessionsManager.js';
 import { StatsView } from './StatsView.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { getResolvedSettings } from '../helpers/settings.js';
 import { useResolvedSettings } from '../hooks/useSettings.js';
-import { setThemePreference, themeStore } from '../constants/theme.js';
+import { COLORS, setThemePreference, themeStore } from '../constants/theme.js';
 import { withSystemOneProviderAndModel } from '../helpers/systemOne.js';
 import { DirsManager } from './DirsManager.js';
 import { loadConfig, saveConfig } from '../config.js';
@@ -48,6 +55,13 @@ interface AppProps {
     onExit?: (() => void) | undefined;
 }
 
+interface ModelPickerState {
+    mode: 'chat' | 'systemOne';
+    models: Model[];
+    notice?: string | null;
+    isRefreshing?: boolean;
+}
+
 export function App({ initialConfig, onExit }: AppProps) {
     useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot, themeStore.getSnapshot);
     const { exit: exitInk } = useApp();
@@ -59,6 +73,9 @@ export function App({ initialConfig, onExit }: AppProps) {
     const chatScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const secondaryScrollRef = useRef<ScrollViewRef>(null) as React.RefObject<ScrollViewRef>;
     const abortRef = useRef(false);
+    const modelSaveSeqRef = useRef(0);
+    const pinSaveSeqRef = useRef(0);
+    const configWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
     const { session, updateSession } = useSession();
 
     const [config, setConfig] = useState<AppConfig>(initialConfig);
@@ -84,18 +101,13 @@ export function App({ initialConfig, onExit }: AppProps) {
         showCommandRef.current = next;
         setShowCommandState(next);
     }, []);
-    const [showModelSelector, setShowModelSelector] = useState(false);
+    const [modelPicker, setModelPicker] = useState<ModelPickerState | null>(null);
     const [showEffortSelector, setShowEffortSelector] = useState(false);
-    const [showProviderSelector, setShowProviderSelector] = useState(false);
     const [showProviderManager, setShowProviderManager] = useState(false);
     const [showSessionsManager, setShowSessionsManager] = useState(false);
     const [statsTimeframe, setStatsTimeframe] = useState<StatsTimeframe | null>(null);
     const [settingsScope, setSettingsScope] = useState<'global' | 'session' | null>(null);
-    const [selectorPurpose, setSelectorPurpose] = useState<'active' | 'systemOne'>('active');
-    const [systemOnePickerProvider, setSystemOnePickerProvider] = useState<string | null>(null);
     const [showDirsManager, setShowDirsManager] = useState(false);
-    const [availableModels, setAvailableModels] = useState<Model[]>([]);
-    const [availableProviders, setAvailableProviders] = useState<{ name: string; displayName: string }[]>([]);
     const [value, setValue] = useState('');
 
     const {
@@ -142,31 +154,6 @@ export function App({ initialConfig, onExit }: AppProps) {
             ...(nextEffort !== storedEffort ? { settings: { ...prev.settings, reasoningEffort: nextEffort } } : {}),
         });
     }, [catalogVersion, provider.name, model, resolvedModel, updateSession]);
-
-    // Refine contextLength from the provider in the background without blocking first paint.
-    useEffect(() => {
-        const { provider: activeProvider, model: activeModel, connConfig: activeConn } = activeTargetRef.current;
-        if (!activeProvider.getModelInfo || !activeModel) return;
-        let cancelled = false;
-        void activeProvider.getModelInfo(activeModel, activeConn).then((info) => {
-            if (cancelled || info.contextLength === undefined) return;
-            const current = sessionStore.getSnapshot();
-            if (
-                !current ||
-                current.id !== session.id ||
-                activeTargetRef.current.model !== activeModel ||
-                activeTargetRef.current.provider.name !== activeProvider.name
-            ) return;
-            if (getResolvedSettings(current.settings).contextWindow !== undefined) return;
-            if (info.contextLengthSource !== 'catalog') {
-                activeTargetRef.current.providerContextKey = `${session.id}:${activeProvider.name}:${activeModel}`;
-            }
-            if (current.contextLength !== info.contextLength) {
-                updateSession(prev => prev && prev.id === session.id ? { ...prev, contextLength: info.contextLength! } : prev!);
-            }
-        }).catch(() => {});
-        return () => { cancelled = true; };
-    }, [session.id, updateSession]);
 
     // Called from every path that changes the active model so a stale effort
     // never survives into a request. buildChatParams would coerce it silently.
@@ -243,6 +230,137 @@ export function App({ initialConfig, onExit }: AppProps) {
     });
 
 
+    const enqueueConfigWrite = useCallback((
+        transform: (disk: AppConfig) => AppConfig,
+        options?: { seq?: number; onSaved?: (saved: AppConfig) => void; onError?: (err: unknown) => void },
+    ) => {
+        configWriteQueueRef.current = configWriteQueueRef.current
+            .then(async () => {
+                const disk = await loadConfig();
+                if (options?.seq !== undefined && modelSaveSeqRef.current !== options.seq) return;
+                const next = transform(disk);
+                await saveConfig(next);
+                if (options?.seq !== undefined && modelSaveSeqRef.current !== options.seq) return;
+                options?.onSaved?.(next);
+            })
+            .catch((err) => {
+                if (options?.seq !== undefined && modelSaveSeqRef.current !== options.seq) return;
+                options?.onError?.(err);
+            });
+    }, []);
+
+    // Warm the multi-provider model cache after the TUI has mounted and initial catalog hydration starts.
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            void preloadModelsForAllProviders(initialConfig, { purpose: 'chat', signal: controller.signal });
+        }, 80);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [initialConfig]);
+
+    // Enrich active session contextLength from provider.getModelInfo in the background.
+    useEffect(() => {
+        if (!provider.getModelInfo || !model) return;
+        if (getResolvedSettings(sessionStore.getSnapshot()?.settings).contextWindow !== undefined) return;
+        const targetSessionId = session.id;
+        const targetProviderName = provider.name;
+        const targetModel = model;
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            void provider.getModelInfo!(targetModel, connConfig, controller.signal).then((info) => {
+                if (controller.signal.aborted || info?.contextLength === undefined) return;
+                const current = sessionStore.getSnapshot();
+                if (
+                    !current ||
+                    current.id !== targetSessionId ||
+                    activeTargetRef.current.model !== targetModel ||
+                    activeTargetRef.current.provider.name !== targetProviderName ||
+                    getResolvedSettings(current.settings).contextWindow !== undefined
+                ) return;
+                if (info.contextLengthSource !== 'catalog') {
+                    activeTargetRef.current.providerContextKey = `${targetSessionId}:${targetProviderName}:${targetModel}`;
+                }
+                if (current.contextLength !== info.contextLength) {
+                    updateSession(prev => prev && prev.id === targetSessionId ? { ...prev, contextLength: info.contextLength! } : prev!);
+                }
+            }).catch(() => {});
+        }, 0);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [session.id, provider, model, connConfig, updateSession]);
+
+    const { load: loadAllModels, cancel: cancelAllModels } = useAllProviderModelsLoader({
+        getConfig: loadConfig,
+        emptyMessage: 'No models available.',
+        formatError: (msg) => `Failed to fetch models: ${msg}`,
+        formatRefreshError: (msg) => `Failed to refresh models: ${msg}`,
+        onStart: (alreadyOpen) => {
+            if (!alreadyOpen) setStatus('Fetching models...');
+        },
+        onApply: (patch, openedNow) => {
+            setModelPicker((prev) => {
+                const sameMode = prev?.mode === 'chat';
+                if (!sameMode && !patch.models?.length && !openedNow) return prev;
+                return {
+                    mode: 'chat',
+                    models: resolveAllProviderModelsPatch(sameMode ? prev.models : [], patch),
+                    notice: patch.notice !== undefined ? patch.notice : (sameMode ? (prev.notice ?? null) : null),
+                    isRefreshing: patch.isRefreshing,
+                };
+            });
+            if (openedNow) setStatus('Ready');
+        },
+        onClosedError: (msg, isError) => {
+            handleCommandResult(msg, 'command', {
+                commandType: isError ? 'error' : 'warning',
+                commandLabel: '/model',
+            });
+        },
+        onFinally: () => setStatus('Ready'),
+    });
+
+    const { load: loadSystemOneModels, cancel: cancelSystemOneModels } = useAllProviderModelsLoader({
+        getConfig: loadConfig,
+        emptyMessage: 'No decision models found across configured providers.',
+        formatError: (msg) => `Failed to fetch decision models: ${msg}`,
+        formatRefreshError: (msg) => `Failed to refresh decision models: ${msg}`,
+        onStart: (alreadyOpen) => {
+            if (!alreadyOpen) setStatus('Fetching decision models...');
+        },
+        onApply: (patch, openedNow) => {
+            setModelPicker((prev) => {
+                const sameMode = prev?.mode === 'systemOne';
+                if (!sameMode && !patch.models?.length && !openedNow) return prev;
+                return {
+                    mode: 'systemOne',
+                    models: resolveAllProviderModelsPatch(sameMode ? prev.models : [], patch),
+                    notice: patch.notice !== undefined ? patch.notice : (sameMode ? (prev.notice ?? null) : null),
+                    isRefreshing: patch.isRefreshing,
+                };
+            });
+            if (openedNow) setStatus('Ready');
+        },
+        onClosedError: (msg, isError) => {
+            handleCommandResult(msg, 'command', {
+                commandType: isError ? 'error' : 'warning',
+                commandLabel: '/systemone',
+            });
+        },
+        onFinally: () => setStatus('Ready'),
+    });
+
+    const cancelModelLoad = useCallback(() => {
+        const wasChatLoading = cancelAllModels();
+        const wasSystemOneLoading = cancelSystemOneModels();
+        setModelPicker((prev) => (prev?.isRefreshing ? { ...prev, isRefreshing: false } : prev));
+        if ((wasChatLoading || wasSystemOneLoading) && !isStreaming) setStatus('Ready');
+    }, [cancelAllModels, cancelSystemOneModels, isStreaming, setStatus]);
+
     const handleSubmit = useCallback(async (submittedValue: string) => {
         if (isStreaming || !submittedValue.trim()) return;
         if (showCommandRef.current && shouldShowCommandPanel(submittedValue, commands)) return;
@@ -251,26 +369,14 @@ export function App({ initialConfig, onExit }: AppProps) {
         const trimmed = submittedValue.trim();
         setValue('');
 
+        if (trimmed !== '/model' && trimmed !== '/systemone') {
+            cancelModelLoad();
+        }
+
         if (trimmed.startsWith('/')) {
             if (trimmed === '/model') {
-                setStatus('Fetching models...');
-                try {
-                    const models = await provider.listModels(connConfig, { purpose: 'chat' });
-                    // Duplicate ids break React keys and make rows vanish
-                    const seen = new Set<string>();
-                    const uniqueModels = models.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
-                    if (uniqueModels.length === 0) {
-                        handleCommandResult("No models available.", 'command', { commandType: 'warning', commandLabel: '/model' });
-                    } else {
-                        setSelectorPurpose('active');
-                        setAvailableModels(uniqueModels);
-                        setShowModelSelector(true);
-                    }
-                } catch (error: any) {
-                    handleCommandResult(`Failed to fetch models: ${error.message}`, 'command', { commandType: 'error', commandLabel: '/model' });
-                } finally {
-                    setStatus('Ready');
-                }
+                cancelSystemOneModels();
+                await loadAllModels();
                 return;
             }
 
@@ -283,23 +389,9 @@ export function App({ initialConfig, onExit }: AppProps) {
                 return;
             }
 
-            if (trimmed === '/provider' || trimmed === '/systemone') {
-                const isSystemOne = trimmed === '/systemone';
-                setStatus('Fetching providers...');
-                try {
-                    const { listProviders } = await import('../providers/registry.js');
-                    // Filter out the generic `openai` entry: it's a placeholder used by the setup wizard to clone
-                    // into a named custom provider. Surfacing it here would be confusing — the real "add new" flow
-                    // lives inside the /providers manager (hotkey `n`).
-                    const providers = listProviders().filter(p => p.name !== 'openai');
-                    setSelectorPurpose(isSystemOne ? 'systemOne' : 'active');
-                    setAvailableProviders(providers);
-                    setShowProviderSelector(true);
-                } catch (error: any) {
-                    handleCommandResult(`Failed to fetch providers: ${error.message}`, 'command', { commandType: 'error', commandLabel: isSystemOne ? '/systemone' : '/provider' });
-                } finally {
-                    setStatus('Ready');
-                }
+            if (trimmed === '/systemone') {
+                cancelAllModels();
+                await loadSystemOneModels({ purpose: 'decision' });
                 return;
             }
 
@@ -371,7 +463,7 @@ export function App({ initialConfig, onExit }: AppProps) {
         }
 
         await sendMessage(trimmed);
-    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts, abort, onExit, exitInk]);
+    }, [isStreaming, provider, model, connConfig, sendMessage, handleCommandResult, loadAllModels, cancelAllModels, loadSystemOneModels, cancelSystemOneModels, cancelModelLoad, setStatus, setIsStreaming, setShowCommand, resolvedModel.supportedEfforts, abort, onExit, exitInk]);
 
     const onCommandSelect = useCallback((selected: string) => {
         if (!showCommandRef.current) return;
@@ -420,7 +512,7 @@ export function App({ initialConfig, onExit }: AppProps) {
 
     useKeyboard(
         activeScrollRef,
-        !showModelSelector && !showEffortSelector && !showProviderSelector && !showProviderManager && !showSessionsManager && !showDirsManager && statsTimeframe === null && !showConfirmationModal && !showAskUserModal && !showCommand && settingsScope === null,
+        !modelPicker && !showEffortSelector && !showProviderManager && !showSessionsManager && !showDirsManager && statsTimeframe === null && !showConfirmationModal && !showAskUserModal && !showCommand && settingsScope === null,
         abort,
         isStreaming,
         handleCycleEffort
@@ -511,79 +603,13 @@ export function App({ initialConfig, onExit }: AppProps) {
     return (
         <Box flexDirection='row'>
             <Box flexDirection="column" height={terminalHeight - 1} width={terminalWidth - 1}>
-                {showProviderSelector ? (
-                    <ProviderSelector
-                        providers={availableProviders}
-                        terminalHeight={terminalHeight}
-                        onSelect={async (selected) => {
-                            setShowProviderSelector(false);
-                            setValue('');
-                            if (selectorPurpose === 'systemOne') {
-                                try {
-                                    const cfg = await loadConfig();
-                                    setStatus('Fetching decision models...');
-                                    const models = await fetchModelsForProvider(
-                                        selected.name,
-                                        cfg.providers?.[selected.name],
-                                        'decision',
-                                    );
-                                    if (models.length === 0) {
-                                        setSelectorPurpose('active');
-                                        setSystemOnePickerProvider(null);
-                                        handleCommandResult(`No decision models found for provider "${selected.name}".`, 'command', { commandType: 'warning', commandLabel: '/systemone' });
-                                        return;
-                                    }
-                                    setSystemOnePickerProvider(selected.name);
-                                    setAvailableModels(models);
-                                    setShowModelSelector(true);
-                                } catch (error: any) {
-                                    setSelectorPurpose('active');
-                                    setSystemOnePickerProvider(null);
-                                    handleCommandResult(`Failed to fetch decision models: ${error.message}`, 'command', { commandType: 'error', commandLabel: '/systemone' });
-                                } finally {
-                                    setStatus('Ready');
-                                }
-                                return;
-                            }
-                            try {
-                                const { getProvider } = await import('../providers/registry.js');
-                                const newProvider = getProvider(selected.name);
-                                setProvider(newProvider);
-
-                                const config = await loadConfig();
-                                config.activeProvider = selected.name;
-                                const newConnConfig = config.providers?.[selected.name];
-                                setConnConfig(newConnConfig);
-                                await saveConfig(config);
-
-                                setStatus('Fetching models...');
-                                const models = await newProvider.listModels(newConnConfig, { purpose: 'chat' });
-                                setAvailableModels(models);
-                                setShowModelSelector(true);
-
-                                updateSession(prev => ({
-                                    ...prev!,
-                                    messages: [...prev!.messages, { role: 'command', content: `Active provider set to "${newProvider.displayName}".`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/provider' } }]
-                                }));
-                            } catch (error: any) {
-                                updateSession(prev => ({ ...prev!, messages: [...prev!.messages, { role: 'command', content: `Error switching provider: ${error.message}`, metadata: { time: new Date().toISOString(), commandType: 'error', commandLabel: '/provider' } }] }));
-                            } finally {
-                                setStatus('Ready');
-                            }
-                        }}
-                        onCancel={() => {
-                            setShowProviderSelector(false);
-                            setSelectorPurpose('active');
-                            setSystemOnePickerProvider(null);
-                            setValue('');
-                        }}
-                    />
-                ) : showProviderManager ? (
+                {showProviderManager ? (
                     <ProviderManager
                         activeProvider={provider.name}
                         activeModel={model}
                         initialConfig={config}
                         onConfigChange={(newConfig) => {
+                            modelSaveSeqRef.current += 1;
                             setConfig(newConfig);
                             try {
                                 setProvider(getProvider(newConfig.activeProvider));
@@ -596,7 +622,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                         }}
                         onClose={() => setShowProviderManager(false)}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
                     />
                 ) : showSessionsManager ? (
                     <SessionsManager
@@ -626,51 +652,10 @@ export function App({ initialConfig, onExit }: AppProps) {
                         model={model}
                         onConfigChange={(newConfig) => {
                             setConfig(newConfig);
-                            const providerChanged = newConfig.activeProvider !== provider.name;
-                            const modelChanged = newConfig.model !== model;
-                            if (providerChanged || modelChanged) {
-                                let nextProvider = provider;
-                                try {
-                                    nextProvider = getProvider(newConfig.activeProvider);
-                                    setProvider(nextProvider);
-                                } catch {
-                                    // Keep current provider if unknown to the registry.
-                                }
-                                setModel(newConfig.model);
-                                const nextConnConfig = newConfig.providers?.[newConfig.activeProvider];
-                                setConnConfig(nextConnConfig);
-                                revalidateEffortForModel(newConfig.model);
-
-                                if (nextProvider.getModelInfo && newConfig.model) {
-                                    const targetSessionId = session.id;
-                                    const targetProviderName = nextProvider.name;
-                                    const targetModel = newConfig.model;
-                                    void nextProvider.getModelInfo(targetModel, nextConnConfig)
-                                        .then((info) => {
-                                            const current = sessionStore.getSnapshot();
-                                            if (
-                                                !current ||
-                                                current.id !== targetSessionId ||
-                                                activeTargetRef.current.model !== targetModel ||
-                                                activeTargetRef.current.provider.name !== targetProviderName
-                                            ) return;
-                                            if (
-                                                info.contextLength !== undefined &&
-                                                getResolvedSettings(current.settings).contextWindow === undefined
-                                            ) {
-                                                if (info.contextLengthSource !== 'catalog') {
-                                                    activeTargetRef.current.providerContextKey = `${targetSessionId}:${targetProviderName}:${targetModel}`;
-                                                }
-                                                updateSession(prev => prev && prev.id === targetSessionId ? { ...prev, contextLength: info.contextLength! } : prev!);
-                                            }
-                                        })
-                                        .catch(() => {});
-                                }
-                            }
                         }}
                         onClose={() => setSettingsScope(null)}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
                     />
                 ) : showDirsManager ? (
                     <DirsManager
@@ -678,82 +663,122 @@ export function App({ initialConfig, onExit }: AppProps) {
                         terminalHeight={terminalHeight}
                         terminalWidth={terminalWidth}
                     />
-                ) : showModelSelector ? (
+                ) : modelPicker ? (
                     <ModelSelector
-                        models={availableModels}
+                        models={modelPicker.models}
+                        activeModel={modelPicker.mode === 'systemOne' ? config.settings?.systemOne?.model : model}
+                        activeProvider={modelPicker.mode === 'systemOne' ? config.settings?.systemOne?.provider : provider.name}
+                        pinnedModels={modelPicker.mode === 'chat' ? config.settings?.pinnedModels : undefined}
+                        recentModels={modelPicker.mode === 'chat' ? config.settings?.recentModels : undefined}
+                        onTogglePin={modelPicker.mode === 'chat' ? (target) => {
+                            const targetProv = target.provider || provider.name;
+                            const pinSeq = ++pinSaveSeqRef.current;
+                            setConfig((prev) => withToggledPinnedModel(prev, targetProv, target.name));
+                            enqueueConfigWrite(
+                                (disk) => withToggledPinnedModel(disk, targetProv, target.name),
+                                {
+                                    onSaved: (saved) => {
+                                        if (pinSaveSeqRef.current !== pinSeq) return;
+                                        setConfig((prev) => ({
+                                            ...prev,
+                                            settings: { ...(prev.settings ?? {}), pinnedModels: saved.settings?.pinnedModels },
+                                        }));
+                                    },
+                                    onError: (error: any) => {
+                                        if (pinSaveSeqRef.current === pinSeq) {
+                                            void loadConfig().then((disk) => {
+                                                if (pinSaveSeqRef.current !== pinSeq) return;
+                                                setConfig((prev) => ({
+                                                    ...prev,
+                                                    settings: { ...(prev.settings ?? {}), pinnedModels: disk.settings?.pinnedModels },
+                                                }));
+                                            }).catch(() => {});
+                                        }
+                                        handleCommandResult(
+                                            `Failed to save pinned model: ${error?.message || String(error)}`,
+                                            'command',
+                                            { commandType: 'error', commandLabel: '/model' },
+                                        );
+                                    },
+                                },
+                            );
+                        } : undefined}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
+                        isRefreshing={Boolean(modelPicker.isRefreshing)}
+                        onRefresh={() => {
+                            if (modelPicker.mode === 'systemOne') {
+                                void loadSystemOneModels({ forceRefresh: true, purpose: 'decision' });
+                            } else {
+                                void loadAllModels({ forceRefresh: true });
+                            }
+                        }}
                         title={
-                            selectorPurpose === 'systemOne' && systemOnePickerProvider
-                                ? `Select System One decision model (${systemOnePickerProvider}):`
-                                : 'Select a model:'
+                            modelPicker.mode === 'systemOne'
+                                ? 'Select System One decision model'
+                                : 'Select model'
                         }
+                        subtitle={modelPicker.notice ? <Text color={COLORS.focus} wrap="truncate-end">{modelPicker.notice}</Text> : undefined}
                         onSelect={async (selected) => {
-                            if (selectorPurpose === 'systemOne' && systemOnePickerProvider) {
-                                const pickedProvider = systemOnePickerProvider;
-                                setShowModelSelector(false);
-                                setSelectorPurpose('active');
-                                setSystemOnePickerProvider(null);
-                                setValue('');
+                            const pickedMode = modelPicker.mode;
+                            cancelModelLoad();
+                            setModelPicker(null);
+                            setValue('');
 
-                                try {
-                                    const disk = await loadConfig();
-                                    const nextConfig = withSystemOneProviderAndModel(disk, pickedProvider, selected.name);
-                                    await saveConfig(nextConfig);
-                                    setConfig(nextConfig);
-                                    handleCommandResult(
-                                        `System One decision model set to "${pickedProvider} / ${selected.name}".`,
-                                        'command',
-                                        { commandType: 'success', commandLabel: '/systemone' },
-                                    );
-                                } catch (error: any) {
-                                    handleCommandResult(
-                                        `Failed to save System One model: ${error?.message || String(error)}`,
-                                        'command',
-                                        { commandType: 'error', commandLabel: '/systemone' },
-                                    );
-                                }
+                            if (pickedMode === 'systemOne') {
+                                const pickedProvider = selected.provider;
+                                enqueueConfigWrite(
+                                    (disk) => withSystemOneProviderAndModel(disk, pickedProvider, selected.name),
+                                    {
+                                        onSaved: (saved) => {
+                                            setConfig(saved);
+                                            const label = pickedProvider ? `${pickedProvider} / ${selected.name}` : selected.name;
+                                            handleCommandResult(
+                                                `System One decision model set to "${label}".`,
+                                                'command',
+                                                { commandType: 'success', commandLabel: '/systemone' },
+                                            );
+                                        },
+                                        onError: (error: any) => {
+                                            handleCommandResult(
+                                                `Failed to save System One model: ${error?.message || String(error)}`,
+                                                'command',
+                                                { commandType: 'error', commandLabel: '/systemone' },
+                                            );
+                                        },
+                                    },
+                                );
                                 return;
                             }
 
                             const prevEffort = activeEffort;
-                            const targetSessionId = session.id;
-                            const targetProviderName = provider.name;
-                            const targetModel = selected.name;
-                            setModel(selected.name);
-                            revalidateEffortForModel(selected.name);
-                            setShowModelSelector(false);
-                            setValue('');
-                            const config = await loadConfig();
-                            config.model = selected.name;
-                            await saveConfig(config);
+                            const targetProviderName = selected.provider || provider.name;
+                            const providerChanged = targetProviderName !== provider.name;
 
-                            let providerCtxLength: number | undefined;
-                            let providerCtxSource: 'provider' | 'catalog' | undefined;
-                            if (provider.getModelInfo) {
+                            let nextProvider = provider;
+                            if (providerChanged) {
                                 try {
-                                    const modelInfo = await provider.getModelInfo(selected.name, connConfig);
-                                    if (modelInfo.contextLength !== undefined) {
-                                        providerCtxLength = modelInfo.contextLength;
-                                        providerCtxSource = modelInfo.contextLengthSource;
-                                    }
-                                } catch (e) {}
+                                    nextProvider = getProvider(targetProviderName);
+                                } catch (error: any) {
+                                    handleCommandResult(
+                                        `Failed to switch provider "${targetProviderName}": ${error?.message || String(error)}`,
+                                        'command',
+                                        { commandType: 'error', commandLabel: '/model' },
+                                    );
+                                    return;
+                                }
                             }
+
+                            const nextConnConfig = config.providers?.[targetProviderName] ?? (providerChanged ? undefined : connConfig);
+                            if (providerChanged) {
+                                setProvider(nextProvider);
+                                setConnConfig(nextConnConfig);
+                            }
+                            setModel(selected.name);
+                            setConfig((prev) => withActiveModelConfig(prev, targetProviderName, selected.name));
+                            revalidateEffortForModel(selected.name);
 
                             const nextModel = resolveModel(selected.name ?? '');
-                            const resolvedCtxLength = providerCtxLength ?? nextModel.contextLength;
-                            const currentAfterFetch = sessionStore.getSnapshot();
-                            if (
-                                providerCtxLength !== undefined &&
-                                providerCtxSource !== 'catalog' &&
-                                currentAfterFetch?.id === targetSessionId &&
-                                activeTargetRef.current.model === targetModel &&
-                                activeTargetRef.current.provider.name === targetProviderName &&
-                                getResolvedSettings(currentAfterFetch.settings).contextWindow === undefined
-                            ) {
-                                activeTargetRef.current.providerContextKey = `${targetSessionId}:${targetProviderName}:${targetModel}`;
-                            }
-
                             const keptEffort = prevEffort !== undefined && nextModel.supportedEfforts.includes(prevEffort);
                             const effortNote = !nextModel.supportedEfforts.length
                                 ? ''
@@ -763,26 +788,46 @@ export function App({ initialConfig, onExit }: AppProps) {
                                         ? ` Reasoning effort reset to "${nextModel.defaultEffort}" (previous level "${prevEffort}" is not supported by this model).`
                                         : ` Reasoning effort set to "${nextModel.defaultEffort}".`;
 
+                            const modelLabel = providerChanged
+                                ? `${nextProvider.displayName || targetProviderName} / ${selected.name}`
+                                : selected.name;
+
                             updateSession(prev => {
-                                const isSameTarget =
-                                    prev?.id === targetSessionId &&
-                                    activeTargetRef.current.model === targetModel &&
-                                    activeTargetRef.current.provider.name === targetProviderName;
                                 const hasOverride = getResolvedSettings(prev?.settings).contextWindow !== undefined;
-                                const nextCtxLength = isSameTarget && !hasOverride && resolvedCtxLength !== undefined
-                                    ? resolvedCtxLength
-                                    : prev!.contextLength;
                                 return {
                                     ...prev!,
-                                    contextLength: nextCtxLength,
-                                    messages: [...prev!.messages, { role: 'command', content: `Active model set to "${selected.name}".${effortNote}`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/model' } }]
+                                    contextLength: !hasOverride && nextModel.contextLength !== undefined
+                                        ? nextModel.contextLength
+                                        : prev!.contextLength,
+                                    messages: [...prev!.messages, { role: 'command', content: `Active model set to "${modelLabel}".${effortNote}`, metadata: { time: new Date().toISOString(), commandType: 'success', commandLabel: '/model' } }]
                                 };
                             });
+
+                            const saveSeq = ++modelSaveSeqRef.current;
+                            enqueueConfigWrite(
+                                (disk) => withActiveModelConfig(disk, targetProviderName, selected.name),
+                                {
+                                    seq: saveSeq,
+                                    onSaved: (saved) => {
+                                        setConfig(saved);
+                                        const diskConnConfig = saved.providers?.[targetProviderName];
+                                        if (diskConnConfig !== undefined) {
+                                            setConnConfig((prev) =>
+                                                JSON.stringify(prev) === JSON.stringify(diskConnConfig) ? prev : diskConnConfig,
+                                            );
+                                        }
+                                    },
+                                    onError: (error: any) => handleCommandResult(
+                                        `Failed to save model selection: ${error?.message || String(error)}`,
+                                        'command',
+                                        { commandType: 'error', commandLabel: '/model' },
+                                    ),
+                                },
+                            );
                         }}
                         onCancel={() => {
-                            setShowModelSelector(false);
-                            setSelectorPurpose('active');
-                            setSystemOnePickerProvider(null);
+                            cancelModelLoad();
+                            setModelPicker(null);
                             setValue('');
                         }}
                     />

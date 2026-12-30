@@ -387,19 +387,27 @@ export class OpenAIProvider implements AIProvider {
         const purpose = options?.purpose;
 
         try {
-            let res: Awaited<ReturnType<typeof client.models.list>>;
-            if (isOpenRouter(baseUrl, this.name) && (purpose === "decision" || purpose === "all")) {
-                const outputModalities = purpose === "decision" ? "decisions" : "all";
-                res = await client.models.list({ query: { output_modalities: outputModalities } });
-            } else {
-                res = await client.models.list();
-            }
+            const requestOptions: {
+                maxRetries: number;
+                signal?: AbortSignal;
+                query?: Record<string, string>;
+            } = {
+                maxRetries: 0,
+                ...(options?.signal ? { signal: options.signal } : {}),
+                ...(isOpenRouter(baseUrl, this.name) && (purpose === "decision" || purpose === "all")
+                    ? { query: { output_modalities: purpose === "decision" ? "decisions" : "all" } }
+                    : {}),
+            };
+            const res = await client.models.list(requestOptions);
 
             const mapped: ModelInfo[] = res.data
                 .sort((a, b) => a.id.localeCompare(b.id))
                 .map((m) => {
                     const { modelType: inferredType, outputModalities } = inferModelType(m);
-                    const modelType = inferredType ?? getRegistryProviderModelType(this.name, m.id);
+                    const registryType = getRegistryProviderModelType(this.name, m.id);
+                    const modelType = inferredType === "decision" || registryType === "decision"
+                        ? "decision"
+                        : (inferredType ?? registryType);
                     return {
                         name: m.id,
                         displayName: m.id,
@@ -410,6 +418,9 @@ export class OpenAIProvider implements AIProvider {
 
             return filterModelsByPurpose(mapped, purpose);
         } catch (error) {
+            if (options?.signal?.aborted) {
+                throw error;
+            }
             if (customModelsStr) {
                 const customList: ModelInfo[] = customModelsStr
                     .split(",")
@@ -429,7 +440,7 @@ export class OpenAIProvider implements AIProvider {
         }
     }
 
-    async getModelInfo(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo> {
+    async getModelInfo(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo> {
         const client = this.createClient(config);
 
         let contextLength: number | undefined = undefined;
@@ -439,7 +450,11 @@ export class OpenAIProvider implements AIProvider {
         let thinkingSupported: boolean | undefined = undefined;
 
         try {
-            const res = await client.models.retrieve(model, { timeout: 6000, maxRetries: 0 }) as any;
+            const res = await client.models.retrieve(model, {
+                timeout: 6000,
+                maxRetries: 0,
+                ...(signal ? { signal } : {}),
+            }) as any;
             if (res) {
                 const possibleKeys = ["context_length", "context_window", "max_context_length", "max_position_embeddings", "max_tokens"];
                 for (const key of possibleKeys) {

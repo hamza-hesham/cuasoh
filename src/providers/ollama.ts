@@ -129,14 +129,44 @@ function createOllamaConfig(config?: ProviderConnectionConfig, signal?: AbortSig
         };
     }
 
-    if (signal) {
-        ollamaConfig.fetch = (input, init) => {
-            const combinedSignal = init?.signal
+    ollamaConfig.fetch = async (input, init) => {
+        const combinedSignal =
+            init?.signal && signal
                 ? AbortSignal.any([init.signal, signal])
-                : signal;
-            return fetch(input, { ...init, signal: combinedSignal });
-        };
-    }
+                : (init?.signal ?? signal);
+        const response = await fetch(
+            input,
+            combinedSignal ? { ...init, signal: combinedSignal } : init,
+        );
+        if (response.ok) {
+            return response;
+        }
+        let message = `Error ${response.status}: ${response.statusText}`;
+        if (response.headers.get("content-type")?.includes("application/json")) {
+            try {
+                const errorData = await response.json() as { error?: unknown } | null;
+                if (typeof errorData?.error === "string" && errorData.error) {
+                    message = errorData.error;
+                }
+            } catch {
+                // Keep HTTP status fallback
+            }
+        } else {
+            try {
+                const textResponse = await response.text();
+                if (textResponse) {
+                    message = textResponse;
+                }
+            } catch {
+                // Keep HTTP status fallback
+            }
+        }
+        throw Object.assign(new Error(message), {
+            name: "ResponseError",
+            status: response.status,
+            status_code: response.status,
+        });
+    };
 
     return ollamaConfig;
 }
@@ -150,11 +180,14 @@ export class OllamaProvider implements AIProvider {
     }
 
     async listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]> {
-        const ollama = new Ollama(createOllamaConfig(config));
+        const ollama = new Ollama(createOllamaConfig(config, options?.signal));
         const res = await ollama.list();
         const mapped: ModelInfo[] = res.models.map((m: any) => {
             const { modelType: inferredType, outputModalities } = inferModelType(m);
-            const modelType = inferredType ?? getRegistryProviderModelType("ollama", m.name);
+            const registryType = getRegistryProviderModelType("ollama", m.name);
+            const modelType = inferredType === "decision" || registryType === "decision"
+                ? "decision"
+                : (inferredType ?? registryType);
             return {
                 name: m.name,
                 displayName: m.name,

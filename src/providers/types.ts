@@ -176,11 +176,15 @@ export type ModelPurpose = "chat" | "decision" | "all";
 export interface ListModelsOptions {
     /** Optional filter hint for callers ('chat', 'decision', or 'all'). */
     purpose?: ModelPurpose;
+    /** Optional abort signal for cancelling slow model listing requests. */
+    signal?: AbortSignal | undefined;
 }
 
 export interface ModelInfo {
     name: string;
     displayName?: string;
+    provider?: string | undefined;
+    providerDisplayName?: string | undefined;
     contextLength?: number | undefined;
     contextLengthSource?: 'provider' | 'catalog' | undefined;
     supportedReasoningEfforts?: string[] | undefined;
@@ -204,7 +208,7 @@ export interface AIProvider {
     displayName: string;
     isConfigured(config?: ProviderConnectionConfig): boolean;
     listModels(config?: ProviderConnectionConfig, options?: ListModelsOptions): Promise<ModelInfo[]>;
-    getModelInfo?(model: string, config?: ProviderConnectionConfig): Promise<ModelInfo>;
+    getModelInfo?(model: string, config?: ProviderConnectionConfig, signal?: AbortSignal): Promise<ModelInfo>;
     chat(options: {
         model: string;
         messages: ChatMessage[];
