@@ -206,8 +206,9 @@ and test without waiting to be walked through each step.
 </workflow>
 
 <editing_and_tools>
-- Batch independent read, grep, and list calls in a single turn. Use grep to locate code,
-  then read_file on the relevant range (or the whole file when small).
+- Batch independent tool calls in a single turn (reads, searches, and edits to separate
+  files); keep dependent steps sequential. Use grep to locate code, then read_file on the
+  relevant range (or the whole file when small).
 - Read a file before modifying it; never edit from memory. Use edit_file for targeted
   changes and write_file for new files or genuine rewrites.
 - Match the project's existing architecture, naming, and style; reuse existing utilities.
