@@ -5,7 +5,7 @@ import { getConfigFile } from '../state/paths.js';
 import { useSession } from '../state/SessionProvider.js';
 import { useSettings, type SettingsScope } from '../hooks/useSettings.js';
 import { ModelSelector, type Model } from './ModelSelector.js';
-import { AllowedDirsView, ShellRulesView, computeVisibleWindow } from './SettingsSubViews.js';
+import { AllowedDirsView, ShellRulesView, fitPriorityFooterHints } from './SettingsSubViews.js';
 import TextInput from './TextInput.js';
 import {
     resolveAllProviderModelsPatch,
@@ -37,6 +37,15 @@ import {
     DEFAULT_RISK_THRESHOLD,
 } from '../helpers/systemOne.js';
 import { COLORS } from '../constants/theme.js';
+import {
+    clipText,
+    computeViewLayout,
+    computeVisibleRowWindow,
+    formatScrollPosition,
+    ViewFrame,
+    type ViewTab,
+} from './ui/ViewFrame.js';
+import { handleListNavKey, useListCursor } from '../hooks/useListCursor.js';
 
 interface SettingsScreenProps {
     scope: SettingsScope;
@@ -74,13 +83,13 @@ interface OptionDef {
     editBounds?: { min: number; max: number };
 }
 
-const CATEGORIES = [
+const CATEGORIES: readonly ViewTab[] = [
     { id: 'context', label: 'Context' },
     { id: 'permissions', label: 'Permissions' },
     { id: 'general', label: 'General' },
 ] as const;
 
-type CategoryId = (typeof CATEGORIES)[number]['id'];
+type CategoryId = 'context' | 'permissions' | 'general';
 
 const ALL_OPTIONS: Record<CategoryId, OptionDef[]> = {
     context: [
@@ -235,6 +244,8 @@ interface InlineEditState {
     error: string | null;
 }
 
+const INSPECTOR_TRAY_ROWS = 6; // 1 hairline + 5 fixed tray rows
+
 function formatOptionValue(option: OptionDef, value: unknown): string {
     switch (option.id) {
         case 'compactionThreshold':
@@ -265,6 +276,93 @@ function formatOptionValue(option: OptionDef, value: unknown): string {
         default:
             return value ? 'ON' : 'OFF';
     }
+}
+
+function wrapClippedLines(text: string, width: number, maxLines: number): string[] {
+    const safeWidth = Math.max(4, width);
+    const words = text.trim().split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let current = '';
+    for (let i = 0; i < words.length; i++) {
+        const word = words[i]!;
+        if (!current) {
+            if (word.length <= safeWidth) {
+                current = word;
+            } else {
+                lines.push(clipText(word, safeWidth));
+                if (lines.length >= maxLines) break;
+            }
+            continue;
+        }
+        if (current.length + 1 + word.length <= safeWidth) {
+            current = `${current} ${word}`;
+        } else {
+            if (lines.length === maxLines - 1) {
+                const rest = [current, ...words.slice(i)].join(' ');
+                lines.push(clipText(rest, safeWidth));
+                current = '';
+                break;
+            }
+            lines.push(current);
+            current = word;
+        }
+    }
+    if (current && lines.length < maxLines) {
+        lines.push(clipText(current, safeWidth));
+    }
+    while (lines.length < maxLines) {
+        lines.push(' ');
+    }
+    return lines;
+}
+
+function formatOptionRowColumns(
+    label: string,
+    display: string,
+    source: string | null,
+    fallbackHint: string | null,
+    innerWidth: number,
+): { clippedLabel: string; clippedValue: string; clippedSource: string } {
+    const rawSource = source ? ` (${fallbackHint ? `${source} · ${fallbackHint}` : source})` : '';
+    const minLabelTarget = Math.min(label.length, Math.max(12, Math.floor(innerWidth * 0.42)));
+    const maxRightTotal = Math.max(6, innerWidth - 2 - 1 - minLabelTarget);
+
+    let clippedValue = display;
+    let clippedSource = rawSource;
+
+    if (clippedValue.length + clippedSource.length > maxRightTotal) {
+        const shortSource = source ? ` (${source})` : '';
+        if (clippedSource !== shortSource && clippedValue.length + shortSource.length <= maxRightTotal) {
+            clippedSource = shortSource;
+        } else if (clippedValue.length <= maxRightTotal) {
+            const availSource = maxRightTotal - clippedValue.length;
+            clippedSource = availSource >= 5 ? clipText(clippedSource, availSource) : '';
+        } else {
+            clippedValue = clipText(clippedValue, maxRightTotal);
+            clippedSource = '';
+        }
+    }
+
+    const rightLen = clippedValue.length + clippedSource.length;
+    const maxLabelLen = Math.max(4, innerWidth - 2 - (rightLen > 0 ? rightLen + 1 : 0));
+    const clippedLabel = clipText(label, maxLabelLen);
+    return { clippedLabel, clippedValue, clippedSource };
+}
+
+function formatActionHint(option: OptionDef): string {
+    if (option.type === 'cycle' && option.presets && option.presets.length > 0) {
+        return `Enter/+ forward · -/Backspace back: ${option.presets.map(preset => formatOptionValue(option, preset)).join(' · ')}`;
+    }
+    if (option.type === 'toggle') {
+        return 'Enter / Space toggles ON/OFF';
+    }
+    if (option.type === 'systemOneModel') {
+        return 'Enter opens decision model selector';
+    }
+    if (option.type === 'subview') {
+        return 'Enter inspects and manages entries';
+    }
+    return ' ';
 }
 
 export function SettingsScreen({
@@ -298,7 +396,6 @@ export function SettingsScreen({
     });
 
     const [categoryIndex, setCategoryIndex] = useState(0);
-    const [optionIndex, setOptionIndex] = useState(0);
     const [picker, setPicker] = useState<PickerState | null>(null);
     const [subview, setSubview] = useState<SubviewState | null>(null);
     const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
@@ -309,9 +406,9 @@ export function SettingsScreen({
         [resolvedModel.supportedEfforts, session.settings.reasoningEffort],
     );
 
-    const category = CATEGORIES[categoryIndex] ?? CATEGORIES[0];
+    const category = CATEGORIES[categoryIndex] ?? CATEGORIES[0]!;
     const options = useMemo(() => {
-        const list = ALL_OPTIONS[category.id].filter(
+        const list = ALL_OPTIONS[category.id as CategoryId].filter(
             opt => !opt.scopes || opt.scopes.includes(activeScope),
         );
         return list.map(opt =>
@@ -321,8 +418,25 @@ export function SettingsScreen({
         );
     }, [category.id, activeScope, resolvedModel.supportedEfforts]);
 
-    const clampedOptionIndex = Math.min(optionIndex, Math.max(0, options.length - 1));
-    const selectedOption = options[clampedOptionIndex];
+    const cursor = useListCursor({
+        items: options,
+        getKey: (opt) => opt.id,
+    });
+    const selectedOption = cursor.item;
+
+    const statusRows = (error ? 1 : 0) + (saving ? 1 : 0);
+    const extraChromeRows = (selectedOption ? INSPECTOR_TRAY_ROWS : 0) + statusRows;
+    const layout = computeViewLayout({
+        terminalWidth,
+        terminalHeight,
+        hasSubtitle: true,
+        hasFooter: true,
+        extraChromeRows,
+    });
+
+    const { startRow, endRow } = computeVisibleRowWindow(options, cursor.index, layout.bodyMaxRows);
+    const visibleOptions = options.slice(startRow, endRow);
+    const footerRight = formatScrollPosition(cursor.index, options.length, startRow > 0, endRow < options.length);
 
     const systemOne = initialConfig.settings?.systemOne;
 
@@ -532,6 +646,11 @@ export function SettingsScreen({
         }
     }, [setReasoningEffort, setSystemOneProviderAndModel, setSystemOneValue, resetValue]);
 
+    const getFirstOptionId = useCallback((catId: CategoryId, targetScope: SettingsScope): string | null => {
+        const first = ALL_OPTIONS[catId].find(opt => !opt.scopes || opt.scopes.includes(targetScope));
+        return first?.id ?? null;
+    }, []);
+
     useInput((input, key) => {
         if (inlineEdit) {
             if (key.escape) {
@@ -553,26 +672,26 @@ export function SettingsScreen({
             return;
         }
         if (key.tab) {
-            setActiveScope(prev => (prev === 'global' ? 'session' : 'global'));
-            setOptionIndex(0);
+            const nextScope: SettingsScope = activeScope === 'global' ? 'session' : 'global';
+            setActiveScope(nextScope);
+            cursor.reset(getFirstOptionId(category.id as CategoryId, nextScope));
             return;
         }
         if (key.leftArrow) {
-            setCategoryIndex(prev => (prev - 1 + CATEGORIES.length) % CATEGORIES.length);
-            setOptionIndex(0);
+            const nextIdx = (categoryIndex - 1 + CATEGORIES.length) % CATEGORIES.length;
+            const nextCat = CATEGORIES[nextIdx]!.id as CategoryId;
+            setCategoryIndex(nextIdx);
+            cursor.reset(getFirstOptionId(nextCat, activeScope));
             return;
         }
         if (key.rightArrow) {
-            setCategoryIndex(prev => (prev + 1) % CATEGORIES.length);
-            setOptionIndex(0);
+            const nextIdx = (categoryIndex + 1) % CATEGORIES.length;
+            const nextCat = CATEGORIES[nextIdx]!.id as CategoryId;
+            setCategoryIndex(nextIdx);
+            cursor.reset(getFirstOptionId(nextCat, activeScope));
             return;
         }
-        if (key.upArrow) {
-            setOptionIndex(prev => Math.max(0, Math.min(prev, options.length - 1) - 1));
-            return;
-        }
-        if (key.downArrow) {
-            setOptionIndex(prev => Math.min(options.length - 1, prev + 1));
+        if (handleListNavKey(input, key, cursor, Math.max(1, layout.bodyMaxRows - 2))) {
             return;
         }
         if (!selectedOption) return;
@@ -619,6 +738,7 @@ export function SettingsScreen({
             <AllowedDirsView
                 dirs={session.settings?.allowedDirs ?? []}
                 terminalHeight={terminalHeight}
+                terminalWidth={terminalWidth}
                 onBack={() => setSubview(null)}
             />
         );
@@ -629,6 +749,7 @@ export function SettingsScreen({
             <ShellRulesView
                 rules={session.settings?.shellApprovalRules ?? []}
                 terminalHeight={terminalHeight}
+                terminalWidth={terminalWidth}
                 onBack={() => setSubview(null)}
             />
         );
@@ -636,20 +757,36 @@ export function SettingsScreen({
 
     if (picker?.stage === 'loading') {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={2} paddingY={1}>
-                <Text bold>System One decision model</Text>
+            <ViewFrame
+                title="System One decision model"
+                titleColor={COLORS.focus}
+                borderColor={COLORS.border}
+                maxWidth={72}
+                terminalWidth={terminalWidth}
+                terminalHeight={terminalHeight}
+                footerHints={[{ key: 'Esc', label: 'cancel' }]}
+            >
                 <Text color={COLORS.muted}>Fetching decision models…</Text>
-            </Box>
+            </ViewFrame>
         );
     }
 
     if (picker?.stage === 'error') {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.danger} paddingX={2} paddingY={1}>
-                <Text bold color={COLORS.danger}>Could not load models</Text>
-                <Text color="gray">{picker.message}</Text>
-                <Text color={COLORS.muted}>Enter or Esc to go back.</Text>
-            </Box>
+            <ViewFrame
+                title="Could not load models"
+                titleColor={COLORS.danger}
+                borderColor={COLORS.danger}
+                maxWidth={72}
+                terminalWidth={terminalWidth}
+                terminalHeight={terminalHeight}
+                footerHints={[
+                    { key: 'Enter', label: 'back' },
+                    { key: 'Esc', label: 'back' },
+                ]}
+            >
+                <Text color={COLORS.muted} wrap="wrap">{picker.message}</Text>
+            </ViewFrame>
         );
     }
 
@@ -676,139 +813,155 @@ export function SettingsScreen({
         );
     }
 
-    const labelWidth = Math.min(30, Math.max(18, terminalWidth - 36));
-    const maxVisibleOptions = Math.max(2, terminalHeight - 15);
-    const { start, end } = computeVisibleWindow(options.length, clampedOptionIndex, maxVisibleOptions);
-    const visibleOptions = options.slice(start, end);
     const scopeLocation = activeScope === 'global'
         ? formatHomePath(getConfigFile())
         : `session ${session.id}`;
+    const scopeToggleWidth = 24;
+    const clippedScopeLocation = clipText(scopeLocation, Math.max(0, layout.innerWidth - scopeToggleWidth - 2));
+
+    const subtitle = (
+        <Box flexDirection="row" justifyContent="space-between" width="100%">
+            <Box flexDirection="row" flexShrink={0}>
+                <Text bold={activeScope === 'global'} color={activeScope === 'global' ? COLORS.focus : COLORS.muted}>
+                    {activeScope === 'global' ? '[Global]' : 'Global'}
+                </Text>
+                <Text color={COLORS.muted}> / </Text>
+                <Text bold={activeScope === 'session'} color={activeScope === 'session' ? COLORS.focus : COLORS.muted}>
+                    {activeScope === 'session' ? '[Session]' : 'Session'}
+                </Text>
+                <Text color={COLORS.muted}> (Tab)</Text>
+            </Box>
+            {clippedScopeLocation ? (
+                <Box flexShrink={0}>
+                    <Text color={COLORS.muted} wrap="truncate-end">{clippedScopeLocation}</Text>
+                </Box>
+            ) : null}
+        </Box>
+    );
+
+    const footerBudget = Math.max(10, layout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+    const footerHints = inlineEdit
+        ? [
+            { key: 'Enter', label: 'save' },
+            { key: 'Esc', label: 'cancel' },
+        ]
+        : fitPriorityFooterHints(
+            [
+                { key: '↑↓', label: 'option', priority: 0 },
+                { key: '←→', label: 'tab', priority: 2 },
+                { key: 'Tab', label: 'scope', priority: 1 },
+                { key: 'Enter', label: 'change', priority: 0 },
+                { key: 'e', label: 'edit', priority: 3 },
+                { key: 'd', label: 'reset', priority: 3 },
+                { key: 'Esc', label: 'close', priority: 0 },
+            ],
+            footerBudget,
+        );
+
+    const hairline = '─'.repeat(layout.innerWidth);
+    const selectedFallback = selectedOption ? fallbackHintForOption(selectedOption) : null;
+    const descLines = selectedOption
+        ? wrapClippedLines(selectedOption.description, layout.innerWidth, 2)
+        : [];
+    const actionLine = selectedOption ? clipText(formatActionHint(selectedOption), layout.innerWidth) : ' ';
+    const editHintLine = selectedOption?.editKind
+        ? clipText('e enters a custom value', layout.innerWidth)
+        : ' ';
+    const resetHintLine = selectedOption && (selectedOption.settingKey || selectedOption.systemOneField || selectedOption.id === 'reasoningEffort')
+        ? clipText(
+            activeScope === 'session' && selectedOption.settingKey
+                ? `d clears the session override${selectedFallback ? ` (${selectedFallback})` : ''}`
+                : 'd restores the default',
+            layout.innerWidth,
+        )
+        : ' ';
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between">
-                <Box flexDirection="row">
-                    <Text bold>Settings · </Text>
-                    <Text bold={activeScope === 'global'} color={activeScope === 'global' ? COLORS.focus : COLORS.muted}>
-                        {activeScope === 'global' ? '[Global]' : 'Global'}
-                    </Text>
-                    <Text color={COLORS.muted}> / </Text>
-                    <Text bold={activeScope === 'session'} color={activeScope === 'session' ? COLORS.focus : COLORS.muted}>
-                        {activeScope === 'session' ? '[Session]' : 'Session'}
-                    </Text>
-                    <Text color={COLORS.muted}> (Tab)</Text>
-                </Box>
-                <Text color={COLORS.muted} wrap="truncate-end">{scopeLocation}</Text>
-            </Box>
+        <ViewFrame
+            title="Settings"
+            tabs={CATEGORIES}
+            activeTabId={category.id}
+            tabHintKey="←→"
+            subtitle={subtitle}
+            footerHints={footerHints}
+            footerRight={footerRight || undefined}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            extraChromeRows={extraChromeRows}
+        >
+            {visibleOptions.map((option, idx) => {
+                const actualIdx = startRow + idx;
+                const isSelected = actualIdx === cursor.index;
+                const val = valueForOption(option);
+                const display = formatOptionValue(option, val);
+                const source = sourceForOption(option);
+                const fallbackHint = fallbackHintForOption(option);
+                const { clippedLabel, clippedValue, clippedSource } = formatOptionRowColumns(
+                    option.label,
+                    display,
+                    source,
+                    fallbackHint,
+                    layout.innerWidth,
+                );
 
-            <Box flexDirection="row" paddingY={1}>
-                {CATEGORIES.map((cat, idx) => {
-                    const active = idx === categoryIndex;
-                    return (
-                        <Box key={cat.id} marginRight={2}>
-                            <Text bold={active} color={active ? COLORS.focus : COLORS.muted}>
-                                {active ? `[ ${cat.label} ]` : `  ${cat.label}  `}
+                return (
+                    <Box key={option.id} flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
+                        <Box flexDirection="row" flexShrink={1}>
+                            <Text color={isSelected ? COLORS.focus : COLORS.muted} bold={isSelected}>
+                                {isSelected ? '› ' : '  '}
+                            </Text>
+                            <Text bold={isSelected} {...(isSelected ? { color: COLORS.focus } : {})} wrap="truncate-end">
+                                {clippedLabel}
                             </Text>
                         </Box>
-                    );
-                })}
-                <Text color="gray">←/→</Text>
-            </Box>
-
-            <Box flexDirection="column">
-                {start > 0 && <Text color="gray">  ↑ {start} more</Text>}
-                {visibleOptions.map((option, idx) => {
-                    const actualIdx = start + idx;
-                    const isSelected = actualIdx === clampedOptionIndex;
-                    const val = valueForOption(option);
-                    const display = formatOptionValue(option, val);
-                    const source = sourceForOption(option);
-                    const fallbackHint = fallbackHintForOption(option);
-                    const isEditingThis = inlineEdit?.option.id === option.id;
-
-                    return (
-                        <Box key={option.id} flexDirection="column">
-                            <Box flexDirection="row">
-                                <Text color={isSelected ? COLORS.focus : 'gray'}>{isSelected ? '› ' : '  '}</Text>
-                                <Box width={labelWidth}>
-                                    <Text bold={isSelected} {...(isSelected ? { color: COLORS.focus } : {})}>
-                                        {option.label}
-                                    </Text>
-                                </Box>
-                                <Text {...(source === 'session' ? { color: COLORS.plan } : {})} bold={isSelected}>
-                                    {display}
-                                </Text>
-                                {source && (
-                                    <Text color="gray">
-                                        {' '}({fallbackHint ? `${source} · ${fallbackHint}` : source})
-                                    </Text>
-                                )}
-                            </Box>
-                            {isSelected && (
-                                <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
-                                    <Text color="gray" wrap="wrap">{option.description}</Text>
-                                    {isEditingThis ? (
-                                        <Box flexDirection="column">
-                                            <Box flexDirection="row">
-                                                <Text color={COLORS.focus}>Edit value: </Text>
-                                                <TextInput
-                                                    value={inlineEdit.value}
-                                                    onChange={(v) => setInlineEdit(prev => prev ? { ...prev, value: v, error: null } : null)}
-                                                    onSubmit={commitInlineEdit}
-                                                />
-                                            </Box>
-                                            {inlineEdit.error && <Text color={COLORS.danger}>{inlineEdit.error}</Text>}
-                                            <Text color={COLORS.muted}>Enter saves · Esc cancels</Text>
-                                        </Box>
-                                    ) : (
-                                        <>
-                                            {option.type === 'cycle' && option.presets && option.presets.length > 0 && (
-                                                <Text color="gray" wrap="truncate-end">
-                                                    Enter/+ forward · -/Backspace back: {option.presets.map(preset => formatOptionValue(option, preset)).join(' · ')}
-                                                </Text>
-                                            )}
-                                            {option.type === 'systemOneModel' && (
-                                                <Text color="gray" wrap="truncate-end">
-                                                    Enter opens decision model selector
-                                                </Text>
-                                            )}
-                                            {option.type === 'subview' && (
-                                                <Text color="gray" wrap="truncate-end">
-                                                    Enter inspects and manages entries
-                                                </Text>
-                                            )}
-                                            {option.editKind && (
-                                                <Text color="gray" wrap="truncate-end">
-                                                    e enters a custom value
-                                                </Text>
-                                            )}
-                                            {(option.settingKey || option.systemOneField || option.id === 'reasoningEffort') && (
-                                                <Text color="gray">
-                                                    {activeScope === 'session' && option.settingKey
-                                                        ? `d clears the session override${fallbackHint ? ` (${fallbackHint})` : ''}`
-                                                        : 'd restores the default'}
-                                                </Text>
-                                            )}
-                                        </>
-                                    )}
-                                </Box>
-                            )}
+                        <Box flexDirection="row" flexShrink={0}>
+                            <Text {...(source === 'session' ? { color: COLORS.plan } : {})} bold={isSelected}>
+                                {clippedValue}
+                            </Text>
+                            {clippedSource ? <Text color={COLORS.muted}>{clippedSource}</Text> : null}
                         </Box>
-                    );
-                })}
-                {end < options.length && <Text color="gray">  ↓ {options.length - end} more</Text>}
-            </Box>
+                    </Box>
+                );
+            })}
 
-            <Box flexDirection="column" paddingTop={1}>
-                {error && <Text color={COLORS.danger}>{error}</Text>}
-                {saving && <Text color={COLORS.muted}>Saving…</Text>}
-            </Box>
+            {selectedOption ? (
+                <>
+                    <Text color={COLORS.border} dimColor wrap="truncate-end">{hairline}</Text>
+                    {inlineEdit ? (
+                        <>
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText(inlineEdit.option.description, layout.innerWidth)}
+                            </Text>
+                            <Box flexDirection="row" width="100%" flexShrink={0}>
+                                <Text color={COLORS.focus}>Edit value: </Text>
+                                <TextInput
+                                    value={inlineEdit.value}
+                                    onChange={(v) => setInlineEdit(prev => prev ? { ...prev, value: v, error: null } : null)}
+                                    onSubmit={commitInlineEdit}
+                                />
+                            </Box>
+                            <Text color={inlineEdit.error ? COLORS.danger : COLORS.muted} wrap="truncate-end">
+                                {inlineEdit.error ? clipText(inlineEdit.error, layout.innerWidth) : ' '}
+                            </Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText('Enter saves · Esc cancels', layout.innerWidth)}
+                            </Text>
+                            <Text>{' '}</Text>
+                        </>
+                    ) : (
+                        <>
+                            <Text color={COLORS.muted} wrap="truncate-end">{descLines[0]}</Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">{descLines[1]}</Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">{actionLine}</Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">{editHintLine}</Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">{resetHintLine}</Text>
+                        </>
+                    )}
+                </>
+            ) : null}
 
-            <Box flexDirection="row">
-                <Text color={COLORS.muted} wrap="truncate-end">
-                    ↑↓ option · ←→ category · Tab scope · <Text bold>Enter</Text> change · <Text bold>e</Text> edit · <Text bold>d</Text> reset · <Text bold>Esc</Text> close
-                </Text>
-            </Box>
-        </Box>
+            {error ? <Text color={COLORS.danger} wrap="truncate-end">{clipText(error, layout.innerWidth)}</Text> : null}
+            {saving ? <Text color={COLORS.muted} wrap="truncate-end">{clipText('Saving…', layout.innerWidth)}</Text> : null}
+        </ViewFrame>
     );
 }
