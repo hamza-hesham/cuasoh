@@ -1,4 +1,5 @@
 import * as fs from "fs/promises";
+import * as path from "path";
 import { defineTool, composeGuards, requireField } from "../define.js";
 import { pathSafetyGuard, resolveSessionPath } from "../guards/path-safety.js";
 import type { ToolSpec, ToolResult } from "../types.js";
@@ -16,6 +17,7 @@ export async function writeFile(filePath: string, content: string): Promise<Tool
     }
 
     try {
+        await fs.mkdir(path.dirname(normalizedPath), { recursive: true });
         await fs.writeFile(normalizedPath, content, "utf-8");
         const stats = getContentStats(content);
         const action = alreadyExists ? "overwrote" : "created";
@@ -44,7 +46,7 @@ export async function writeFile(filePath: string, content: string): Promise<Tool
 
 export const writeFileTool: ToolSpec = defineTool({
     name: "write_file",
-    description: "Writes content to a local file.",
+    description: "Writes content to a local file, creating missing parent directories automatically.",
     parameters: {
         type: "object",
         properties: {

@@ -102,14 +102,25 @@ describe("writeFile", () => {
         }
     });
 
-    it("returns error results for missing parent directories and directory targets", async () => {
-        const missingParentPath = path.join(tempDir, "missing-dir", "file.txt");
-        const enoentRes = await writeFile(missingParentPath, "hello");
-        expect(enoentRes).toEqual({
-            status: "error",
-            content: `Error: Directory not found: ${missingParentPath}`,
-        });
+    it("creates missing nested parent directories automatically when writing a new file", async () => {
+        const nestedRel = path.join("nested", "deep", "dir", "file.txt");
+        const nestedAbs = path.join(tempDir, nestedRel);
+        const res = await writeFile(nestedRel, "hello nested");
 
+        expect(res).toEqual({
+            status: "success",
+            content: `Successfully created ${nestedAbs} (1 line, 12 bytes)`,
+            metadata: {
+                filesModified: [nestedAbs],
+                created: true,
+                linesWritten: 1,
+                bytesWritten: 12,
+            },
+        });
+        await expect(fs.readFile(nestedAbs, "utf-8")).resolves.toBe("hello nested");
+    });
+
+    it("returns error results for directory targets and non-directory ancestors", async () => {
         const dirPath = path.join(tempDir, "subdir");
         await fs.mkdir(dirPath);
         const eisdirRes = await writeFile(dirPath, "hello");
@@ -117,12 +128,29 @@ describe("writeFile", () => {
         expect(eisdirRes.content).toContain("Error writing to file:");
         expect(eisdirRes.content).toContain("EISDIR");
         expect(eisdirRes.metadata).toBeUndefined();
+
+        const blockerFile = path.join(tempDir, "blocker");
+        await fs.writeFile(blockerFile, "keep me", "utf-8");
+        const blockedDirect = await writeFile(path.join(blockerFile, "child.txt"), "hello");
+        expect(blockedDirect.status).toBe("error");
+        expect(blockedDirect.content).toContain("Error writing to file:");
+        expect(blockedDirect.metadata).toBeUndefined();
+
+        const blockedNested = await writeFile(path.join(blockerFile, "sub", "child.txt"), "hello");
+        expect(blockedNested.status).toBe("error");
+        expect(blockedNested.content).toContain("Error writing to file:");
+        expect(blockedNested.metadata).toBeUndefined();
+        await expect(fs.readFile(blockerFile, "utf-8")).resolves.toBe("keep me");
     });
 
-    it.skipIf(skipPermissionTests)("returns permission-denied error when target cannot be written", async () => {
+    it.skipIf(skipPermissionTests)("returns permission-denied error when target or missing parent cannot be created", async () => {
         const roPath = path.join(tempDir, "readonly.txt");
         await fs.writeFile(roPath, "original", "utf-8");
         await fs.chmod(roPath, 0o444);
+
+        const roDir = path.join(tempDir, "readonly-dir");
+        await fs.mkdir(roDir);
+        await fs.chmod(roDir, 0o555);
 
         try {
             const res = await writeFile(roPath, "updated");
@@ -131,8 +159,16 @@ describe("writeFile", () => {
                 content: `Error: Permission denied: ${roPath}`,
             });
             await expect(fs.readFile(roPath, "utf-8")).resolves.toBe("original");
+
+            const nestedUnderRo = path.join(roDir, "missing", "child.txt");
+            const nestedRes = await writeFile(nestedUnderRo, "blocked");
+            expect(nestedRes).toEqual({
+                status: "error",
+                content: `Error: Permission denied: ${nestedUnderRo}`,
+            });
         } finally {
             await fs.chmod(roPath, 0o644);
+            await fs.chmod(roDir, 0o755);
         }
     });
 
@@ -160,6 +196,27 @@ describe("writeFile", () => {
                 },
             });
             await expect(fs.readFile(filePath, "utf-8")).resolves.toBe("");
+        });
+
+        it("allows nested writes through guard and creates missing parent directories via handler", async () => {
+            const nestedPath = path.join(tempDir, "a", "b", "nested.txt");
+
+            expect(await writeFileTool.guard!({ filePath: nestedPath, content: "ok" }, {})).toEqual({
+                action: "allow",
+            });
+
+            const res = await writeFileTool.handler({ filePath: nestedPath, content: "ok" }, {});
+            expect(res).toEqual({
+                status: "success",
+                content: `Successfully created ${nestedPath} (1 line, 2 bytes)`,
+                metadata: {
+                    filesModified: [nestedPath],
+                    created: true,
+                    linesWritten: 1,
+                    bytesWritten: 2,
+                },
+            });
+            await expect(fs.readFile(nestedPath, "utf-8")).resolves.toBe("ok");
         });
     });
 });
