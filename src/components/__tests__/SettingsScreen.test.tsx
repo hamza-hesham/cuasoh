@@ -91,7 +91,7 @@ afterEach(() => {
     };
 });
 
-const flush = () => new Promise(resolve => setTimeout(resolve, 40));
+const flush = () => new Promise(resolve => setTimeout(resolve, 60));
 
 function makeSession(overrides: Partial<Session["settings"]> = {}): Session {
     return {

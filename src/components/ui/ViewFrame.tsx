@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { COLORS } from '../../constants/theme.js';
+import { CroissantBackdrop } from './CroissantBackdrop.js';
 
 export const DEFAULT_VIEW_MAX_WIDTH = 96;
 export const DEFAULT_VIEW_MAX_BODY_ROWS = 16;
@@ -65,6 +66,8 @@ export interface ViewFrameProps extends Omit<ViewLayoutOptions, 'hasSubtitle' | 
     footerHints?: readonly FooterHint[] | undefined;
     footerRight?: string | undefined;
     borderColor?: string | undefined;
+    /** Render dimmed croissant ASCII art in free space around standalone cards (default true). */
+    backdrop?: boolean | undefined;
     children: React.ReactNode | ((layout: ViewFrameLayout) => React.ReactNode);
 }
 
@@ -330,6 +333,7 @@ export function ViewFrame({
     bodyPaddingY = 0,
     extraChromeRows = 0,
     embedded = false,
+    backdrop = true,
     children,
 }: ViewFrameProps) {
     const hasFooter = footerHints !== undefined || Boolean(footerRight);
@@ -411,6 +415,20 @@ export function ViewFrame({
     );
 
     if (embedded) return card;
+
+    if (backdrop) {
+        const canvasWidth = terminalWidth || 80;
+        const canvasHeight = Math.max(1, (terminalHeight || 24) - 1);
+        return (
+            <CroissantBackdrop
+                canvasWidth={canvasWidth}
+                canvasHeight={canvasHeight}
+                cardWidth={layout.cardWidth}
+            >
+                {card}
+            </CroissantBackdrop>
+        );
+    }
 
     return (
         <Box flexDirection="column" width="100%" flexGrow={1} alignItems="center" justifyContent="center">

@@ -13,6 +13,7 @@ import {
     ViewFrame,
     type ViewFrameProps,
 } from "../ui/ViewFrame.js";
+import { buildCroissantGrid, CROISSANT_GRID_STEP_X, CROISSANT_GRID_STEP_Y } from "../ui/CroissantBackdrop.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -203,6 +204,93 @@ describe("ViewFrame component", () => {
             expect(activePrefix).toMatch(/\u001b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m/);
             expect(filteredPrefix).toMatch(/\u001b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m/);
             expect(idlePrefix).not.toBe(activePrefix);
+        }
+    });
+
+    it("renders dimmed tilted half-block croissants behind standalone ViewFrame and respects backdrop=false, embedded, and tight viewports", async () => {
+        const withBackdrop = await renderFrame({
+            title: "Effort",
+            maxWidth: 68,
+            footerHints: [{ key: "Esc", label: "close" }],
+            terminalWidth: 120,
+            terminalHeight: 30,
+            children: <Text>  high</Text>,
+        });
+        const withoutBackdrop = await renderFrame({
+            title: "Effort",
+            maxWidth: 68,
+            backdrop: false,
+            footerHints: [{ key: "Esc", label: "close" }],
+            terminalWidth: 120,
+            terminalHeight: 30,
+            children: <Text>  high</Text>,
+        });
+        const embedded = await renderFrame({
+            title: "Effort",
+            embedded: true,
+            footerHints: [{ key: "Esc", label: "close" }],
+            terminalWidth: 120,
+            terminalHeight: 30,
+            children: <Text>  high</Text>,
+        });
+        // Card height for 3 body lines + 6 chrome rows = 9; terminalHeight=10 => canvasHeight=9 => zero free rows.
+        const tight = await renderFrame({
+            title: "Effort",
+            footerHints: [{ key: "Esc", label: "close" }],
+            terminalWidth: 60,
+            terminalHeight: 10,
+            children: (
+                <>
+                    <Text>  low</Text>
+                    <Text>  medium</Text>
+                    <Text>  high</Text>
+                </>
+            ),
+        });
+
+        const halfBlockRe = /[▀▄▓]/;
+        expect(halfBlockRe.test(withBackdrop.text)).toBe(true);
+        expect(withBackdrop.text).not.toContain("█");
+        expect(halfBlockRe.test(withoutBackdrop.text)).toBe(false);
+        expect(halfBlockRe.test(embedded.text)).toBe(false);
+        expect(halfBlockRe.test(tight.text)).toBe(false);
+
+        const lines = withBackdrop.text.split("\n");
+        expect(lines.length).toBeLessThanOrEqual(29);
+        for (const line of lines) {
+            expect(line.length).toBeLessThanOrEqual(120);
+        }
+        // No croissant glyphs leak into the interior of the card itself (the row with "high" inside the card bounds).
+        const highLine = lines.find((l) => l.includes("high")) ?? "";
+        const leftPad = Math.floor((120 - 68) / 2);
+        const cardSlice = highLine.slice(leftPad, leftPad + 68);
+        expect(halfBlockRe.test(cardSlice)).toBe(false);
+        expect(withBackdrop.text).not.toContain("│");
+
+        // Tight viewport preserves top and bottom borders without overflow.
+        const tightLines = tight.text.split("\n");
+        expect(tightLines.length).toBeLessThanOrEqual(9);
+        expect(tightLines[0]).toMatch(/^─+$/);
+        expect(tightLines[tightLines.length - 1]).toMatch(/^─+$/);
+
+        // Under ANSI color output, backdrop uses subdued truecolor tones without white (37m) or old slate fills.
+        if (withBackdrop.raw !== withBackdrop.text) {
+            const rawArtLine = withBackdrop.raw.split("\n").find((l) => halfBlockRe.test(l)) ?? "";
+            expect(rawArtLine).toMatch(/\u001b\[38;2;/);
+            expect(rawArtLine).not.toContain("\u001b[37m");
+            expect(rawArtLine).not.toMatch(/48;2;(30;41;59|38;43;54|22;53;68)m/);
+        }
+
+        // Staggered grid repeats horizontally every CROISSANT_GRID_STEP_X and shifts alternate rows by half a step.
+        const grid = buildCroissantGrid(120, 24, null);
+        expect(grid).toHaveLength(24);
+        const row0HasGlyph = grid[0]!.some((c) => c !== null);
+        const rowNextBandHasGlyph = grid[CROISSANT_GRID_STEP_Y]!.some((c) => c !== null);
+        expect(row0HasGlyph).toBe(true);
+        expect(rowNextBandHasGlyph).toBe(true);
+        // Same pattern repeats every CROISSANT_GRID_STEP_X columns on row 0.
+        for (let x = 2; x < 22; x++) {
+            expect(grid[0]![x]?.glyph).toBe(grid[0]![x + CROISSANT_GRID_STEP_X]?.glyph);
         }
     });
 });

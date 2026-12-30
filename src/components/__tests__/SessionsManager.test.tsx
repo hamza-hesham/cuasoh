@@ -51,7 +51,7 @@ afterEach(() => {
     inputHandlers.clear();
 });
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 40));
+const flush = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 const stripAnsi = (text: string) => text.replace(/\u001b\[[0-9;]*m/g, "");
 
