@@ -164,16 +164,12 @@ export function DirsManager({ onClose, terminalHeight, terminalWidth }: DirsMana
                     { key: 'Esc', label: 'cancel' },
                 ]}
             >
-                {({ innerWidth }) => (
-                    <>
-                        <Text bold wrap="truncate-end">
-                            {clipText(`Remove allowed directory "${formatPath(deleteConfirm)}"?`, innerWidth)}
-                        </Text>
-                        <Text color={COLORS.muted} wrap="truncate-end">
-                            {clipText('Access outside allowed directories will require approval again.', innerWidth)}
-                        </Text>
-                    </>
-                )}
+                <Text bold wrap="wrap">
+                    Remove allowed directory "{formatPath(deleteConfirm)}"?
+                </Text>
+                <Text color={COLORS.muted} wrap="wrap">
+                    Access outside allowed directories will require approval again.
+                </Text>
             </ViewFrame>
         );
     }
@@ -193,16 +189,12 @@ export function DirsManager({ onClose, terminalHeight, terminalWidth }: DirsMana
                     { key: 'Esc', label: 'cancel' },
                 ]}
             >
-                {({ innerWidth }) => (
-                    <>
-                        <Text bold wrap="truncate-end">
-                            {clipText(`Remove all ${dirs.length} additional allowed ${dirs.length === 1 ? 'directory' : 'directories'}?`, innerWidth)}
-                        </Text>
-                        <Text color={COLORS.muted} wrap="truncate-end">
-                            {clipText('The project root and session directory stay allowed.', innerWidth)}
-                        </Text>
-                    </>
-                )}
+                <Text bold wrap="wrap">
+                    Remove all {dirs.length} additional allowed {dirs.length === 1 ? 'directory' : 'directories'}?
+                </Text>
+                <Text color={COLORS.muted} wrap="wrap">
+                    The project root and session directory stay allowed.
+                </Text>
             </ViewFrame>
         );
     }
