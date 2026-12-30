@@ -1,12 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import { useSessionsManager } from '../hooks/useSessionsManager.js';
+import { useListSearch } from '../hooks/useListSearch.js';
+import { handleListNavKey, useListCursor } from '../hooks/useListCursor.js';
 import { formatCost } from '../helpers/pricing.js';
 import type { Session, SessionSummary } from '../state/sessions.js';
 import { COLORS } from '../constants/theme.js';
+import {
+    clipText,
+    computeViewLayout,
+    computeVisibleRowWindow,
+    formatScrollPosition,
+    HighlightedText,
+    ViewFrame,
+    type FooterHint,
+} from './ui/ViewFrame.js';
 
-interface SessionsManagerProps {
+export interface SessionsManagerProps {
     activeSessionId: string;
     rootPath: string;
     isStreaming: boolean;
@@ -15,6 +25,24 @@ interface SessionsManagerProps {
     terminalHeight: number;
     terminalWidth: number;
 }
+
+interface RowColWidths {
+    msg: number;
+    time: number;
+}
+
+interface PrioritizedFooterHint {
+    hint: FooterHint;
+    /** Higher numbers are kept longer when trimming for narrow widths. */
+    priority: number;
+}
+
+const sessionSearchTerms = (s: SessionSummary): readonly (string | undefined)[] => [
+    s.title,
+    s.id,
+    s.rootPath,
+    s.agentMode,
+];
 
 function formatRelativeTime(iso: string): string {
     if (!iso) return 'unknown';
@@ -42,6 +70,133 @@ function formatTokens(n: number): string {
     return String(n);
 }
 
+function getProjectName(rootPath: string): string {
+    if (!rootPath) return '';
+    return rootPath.split(/[/\\]/).filter(Boolean).pop() ?? rootPath;
+}
+
+function fitPrioritizedFooterHints(
+    items: readonly PrioritizedFooterHint[],
+    maxWidth: number,
+): FooterHint[] {
+    const kept = new Array<boolean>(items.length).fill(true);
+    const calcWidth = () => {
+        let used = 0;
+        let count = 0;
+        for (let i = 0; i < items.length; i++) {
+            if (!kept[i]) continue;
+            const { key, label } = items[i]!.hint;
+            used += (count > 0 ? 3 : 0) + key.length + 1 + label.length;
+            count++;
+        }
+        return used;
+    };
+
+    // Drop lowest-priority middle hints first so primary actions and Esc stay visible.
+    const dropOrder = items
+        .map((item, idx) => ({ idx, priority: item.priority }))
+        .sort((a, b) => a.priority - b.priority);
+
+    for (const candidate of dropOrder) {
+        if (calcWidth() <= maxWidth) break;
+        if (candidate.priority === Number.MAX_SAFE_INTEGER) break;
+        kept[candidate.idx] = false;
+    }
+
+    return items.filter((_, idx) => kept[idx]).map((item) => item.hint);
+}
+
+function SessionRow({
+    session,
+    isSelected,
+    isActive,
+    highlightTokens,
+    innerWidth,
+    colWidths,
+}: {
+    session: SessionSummary;
+    isSelected: boolean;
+    isActive: boolean;
+    highlightTokens: readonly string[];
+    innerWidth: number;
+    colWidths: RowColWidths;
+}) {
+    const displayLabel = session.title || session.id;
+    const activeBadge = isActive ? ' ●' : '';
+    const msgLabel = isActive ? 'active' : `${session.messageCount} msgs`;
+    const timeLabel = formatRelativeTime(session.updatedAt);
+
+    const msgText = colWidths.msg > 0 ? msgLabel.padStart(colWidths.msg) : '';
+    const timeText = colWidths.time > 0 ? timeLabel.padStart(colWidths.time) : '';
+    const rightWidth = msgText.length + timeText.length;
+
+    const maxNameLen = Math.max(
+        8,
+        innerWidth - (2 + activeBadge.length) - (rightWidth > 0 ? rightWidth + 1 : 0),
+    );
+    const clippedName = clipText(displayLabel, maxNameLen);
+
+    return (
+        <Box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
+            <Box flexDirection="row" flexShrink={1}>
+                <Text color={isSelected ? COLORS.focus : COLORS.muted} bold={isSelected}>
+                    {isSelected ? '› ' : '  '}
+                </Text>
+                <HighlightedText text={clippedName} tokens={highlightTokens} selected={isSelected} />
+                {activeBadge ? <Text color={COLORS.plan}>{activeBadge}</Text> : null}
+            </Box>
+            {rightWidth > 0 ? (
+                <Box flexDirection="row" flexShrink={0}>
+                    {msgText ? (
+                        <Text color={isActive ? COLORS.plan : COLORS.muted}>{msgText}</Text>
+                    ) : null}
+                    {timeText ? <Text color={COLORS.muted}>{timeText}</Text> : null}
+                </Box>
+            ) : null}
+        </Box>
+    );
+}
+
+function SessionInspector({
+    session,
+    innerWidth,
+}: {
+    session: SessionSummary;
+    innerWidth: number;
+}) {
+    const projectName = getProjectName(session.rootPath);
+    const idProjectLine =
+        `ID: ${session.id}` +
+        (projectName ? ` · ${projectName}` : '') +
+        (session.rootPath && session.rootPath !== projectName ? ` · ${session.rootPath}` : '');
+
+    const cacheDetail =
+        session.tokensCache > 0 && session.tokensCacheWrite > 0
+            ? ` (${formatTokens(session.tokensCache)} cache, ${formatTokens(session.tokensCacheWrite)} write)`
+            : session.tokensCache > 0
+                ? ` (${formatTokens(session.tokensCache)} cache)`
+                : session.tokensCacheWrite > 0
+                    ? ` (${formatTokens(session.tokensCacheWrite)} write)`
+                    : '';
+    const costDetail = session.costUsd > 0 ? ` · ${formatCost(session.costUsd, { compact: true })}` : '';
+    const summaryLine =
+        `${session.agentMode} · ${formatTokens(session.tokensIn)} in${cacheDetail}` +
+        ` · ${formatTokens(session.tokensOut)} out${costDetail} · ${session.taskCount} tasks`;
+
+    return (
+        <Box flexDirection="column" flexShrink={0}>
+            <Text color={COLORS.border} dimColor wrap="truncate-end">{'─'.repeat(innerWidth)}</Text>
+            {session.title ? (
+                <Text bold wrap="truncate-end">{clipText(session.title, innerWidth)}</Text>
+            ) : (
+                <Text color={COLORS.muted} wrap="truncate-end">{clipText(`Session ${session.id}`, innerWidth)}</Text>
+            )}
+            <Text color={COLORS.muted} wrap="truncate-end">{clipText(idProjectLine, innerWidth)}</Text>
+            <Text color={COLORS.muted} wrap="truncate-end">{clipText(summaryLine, innerWidth)}</Text>
+        </Box>
+    );
+}
+
 export function SessionsManager({
     activeSessionId,
     rootPath,
@@ -56,8 +211,6 @@ export function SessionsManager({
         loading,
         error,
         clearError,
-        selectedIndex,
-        setSelectedIndex,
         deleteConfirm,
         setDeleteConfirm,
         refresh,
@@ -66,35 +219,37 @@ export function SessionsManager({
         deleteSessionById,
     } = useSessionsManager({ activeSessionId, rootPath, onSessionChange });
 
-    const termHeight = terminalHeight;
-    const termWidth = terminalWidth;
-    const scrollRef = useRef<ScrollViewRef>(null);
-    const [scrollOffset, setScrollOffset] = useState(0);
-    const [contentHeight, setContentHeight] = useState(0);
-    const [viewportHeight, setViewportHeight] = useState(0);
+    const sessionSearch = useListSearch<SessionSummary>(sessions, sessionSearchTerms, { exitOnReturn: true });
+    const filteredSessions = sessionSearch.filteredItems;
+    const { query, isSearching } = sessionSearch;
+    const hasQuery = query.trim().length > 0;
+    const queryTokens = useMemo(() => query.trim().split(/\s+/).filter(Boolean), [query]);
 
-    useEffect(() => {
-        scrollRef.current?.remeasure();
-    }, [terminalHeight, terminalWidth]);
+    const cursor = useListCursor({
+        items: filteredSessions,
+        getKey: (s) => s.id,
+        isActive: (s) => s.id === activeSessionId,
+        followActive: !hasQuery,
+    });
 
-    // Keep the selected session in view when selection changes
-    useEffect(() => {
-        const ref = scrollRef.current;
-        if (!ref) return;
-        const pos = ref.getItemPosition(selectedIndex);
-        if (!pos) return;
-        const vh = ref.getViewportHeight();
-        const current = ref.getScrollOffset();
-        if (pos.top < current) {
-            ref.scrollTo(pos.top);
-        } else if (pos.top + pos.height > current + vh) {
-            ref.scrollTo(pos.top + pos.height - vh);
-        }
-    }, [selectedIndex, sessions.length]);
+    const selectedSession = cursor.item;
+    const showTray = !loading && Boolean(selectedSession);
+    // Inspector hairline (1) + 3 fixed-height detail lines when a session is selected.
+    const trayChromeRows = showTray ? 4 : 0;
 
-    // Switching or deleting mid-stream would let the running generator write history
-    // into a different session, so those actions are blocked until the turn finishes.
+    // Switching mid-stream would let the running generator write history into a
+    // different session, so switching/creating actions are blocked until the turn finishes.
     const busyMessage = isStreaming ? 'Wait for the current response to finish.' : null;
+    const noticeText = error ?? busyMessage;
+
+    const layout = computeViewLayout({
+        terminalWidth,
+        terminalHeight,
+        hasSubtitle: Boolean(noticeText),
+        hasSearch: true,
+        hasFooter: true,
+        extraChromeRows: trayChromeRows,
+    });
 
     useInput((input, key) => {
         if (deleteConfirm) {
@@ -110,24 +265,35 @@ export function SessionsManager({
             clearError();
             return;
         }
+        if (loading) {
+            if (key.escape) onClose();
+            return; // Scan in progress — swallow other keys until the list lands
+        }
+
+        const outcome = sessionSearch.handleSearchKey(input, key);
+        if (outcome === 'query_changed') {
+            cursor.reset();
+            return;
+        }
+        if (outcome === 'handled') {
+            return;
+        }
+
         if (key.escape) {
             onClose();
             return;
         }
-        if (loading) return; // Scan in progress — swallow keys until the list lands
 
-        if (key.upArrow && selectedIndex > 0) {
-            setSelectedIndex(selectedIndex - 1);
-        }
-        if (key.downArrow && selectedIndex < sessions.length - 1) {
-            setSelectedIndex(selectedIndex + 1);
-        }
-        if (key.return && sessions[selectedIndex]) {
-            if (isStreaming) return;
-            void resumeSession(sessions[selectedIndex].id);
+        if (handleListNavKey(input, key, cursor, Math.max(1, layout.bodyMaxRows - 2))) {
             return;
         }
-        // Hotkeys - use input for character keys
+
+        if (key.return && cursor.item) {
+            if (isStreaming) return;
+            void resumeSession(cursor.item.id);
+            return;
+        }
+
         if (input === 'n') {
             if (isStreaming) return;
             void startNewSession();
@@ -137,135 +303,143 @@ export function SessionsManager({
             void refresh();
             return;
         }
-        if (input === 'd' && sessions[selectedIndex]) {
-            setDeleteConfirm(sessions[selectedIndex].id);
+        if (input === 'd' && cursor.item) {
+            setDeleteConfirm(cursor.item.id);
         }
     });
 
-    const canScrollUp = scrollOffset > 0;
-    const canScrollDown = contentHeight - scrollOffset > viewportHeight;
-
-    return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between">
-                <Text bold>Sessions ({sessions.length})</Text>
-                <Box>
-                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
-                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
-                </Box>
-            </Box>
-
-            <Box flexDirection="column" overflow="hidden" height={Math.max(5, termHeight - 12)}>
-                <ScrollView
-                    ref={scrollRef}
-                    onScroll={setScrollOffset}
-                    onContentHeightChange={(h) => setContentHeight(h)}
-                    onViewportSizeChange={(s) => setViewportHeight(s.height)}
-                >
-                    {loading ? (
-                        <Text color={COLORS.muted}>Loading sessions…</Text>
-                    ) : sessions.length === 0 ? (
-                        <Text color={COLORS.muted}>No sessions found.</Text>
-                    ) : (
-                        sessions.map((s, idx) => (
-                            <SessionRow
-                                key={s.id}
-                                session={s}
-                                idx={idx}
-                                isSelected={idx === selectedIndex}
-                                isActive={s.id === activeSessionId}
-                                terminalWidth={termWidth}
-                            />
-                        ))
-                    )}
-                </ScrollView>
-            </Box>
-
-            {/* Delete confirmation */}
-            {deleteConfirm && (
-                <Box flexDirection="column" borderStyle="round" borderColor={COLORS.danger} paddingX={1}>
-                    <Text bold color={COLORS.danger}>
-                        Delete session "{sessions.find(s => s.id === deleteConfirm)?.title || deleteConfirm}"?
-                    </Text>
-                    <Text color="gray">This removes its history from the list. Session files in ~/.lite-code are kept.</Text>
-                    <Box flexDirection="row">
-                        <Text bold>[y] Yes</Text>
-                        <Text color={COLORS.muted}>  [n] No</Text>
+    if (deleteConfirm) {
+        const target = sessions.find((s) => s.id === deleteConfirm);
+        const targetName = target?.title || deleteConfirm;
+        return (
+            <ViewFrame
+                title="Delete session"
+                titleColor={COLORS.danger}
+                borderColor={COLORS.danger}
+                maxWidth={72}
+                terminalWidth={terminalWidth}
+                terminalHeight={terminalHeight}
+                footerHints={[
+                    { key: 'y', label: 'delete' },
+                    { key: 'n', label: 'cancel' },
+                    { key: 'Esc', label: 'cancel' },
+                ]}
+            >
+                {({ innerWidth }) => (
+                    <Box flexDirection="column">
+                        <Text bold wrap="truncate-end">
+                            {clipText(`Delete "${targetName}"?`, innerWidth)}
+                        </Text>
+                        {target?.title ? (
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText(`ID: ${deleteConfirm}`, innerWidth)}
+                            </Text>
+                        ) : null}
+                        <Text color={COLORS.muted} wrap="wrap">
+                            This removes its history from the list. Session files in ~/.lite-code are kept.
+                        </Text>
                     </Box>
-                </Box>
-            )}
+                )}
+            </ViewFrame>
+        );
+    }
 
-            <Box flexDirection="column">
-                {error && <Text color={COLORS.danger}>{error}</Text>}
-                {busyMessage && <Text color={COLORS.muted}>{busyMessage}</Text>}
-            </Box>
-
-            <Box flexDirection="row">
-                <Text color={COLORS.muted} wrap="truncate-end">↑↓ navigate · <Text bold>Enter</Text> resume · <Text bold>n</Text> new · <Text bold>r</Text> refresh · <Text bold>d</Text> delete · <Text bold>Esc</Text> close</Text>
-            </Box>
-        </Box>
+    const { startRow, endRow } = computeVisibleRowWindow(
+        filteredSessions,
+        cursor.index,
+        layout.bodyMaxRows,
     );
-}
+    const visibleSessions = filteredSessions.slice(startRow, endRow);
 
-function SessionRow({
-    session,
-    idx,
-    isSelected,
-    isActive,
-    terminalWidth,
-}: {
-    session: SessionSummary;
-    idx: number;
-    isSelected: boolean;
-    isActive: boolean;
-    terminalWidth: number;
-}) {
-    const labelColWidth = Math.min(36, Math.max(14, terminalWidth - 34));
-    const maxDetailWidth = Math.max(20, terminalWidth - 8);
-    const clip = (s: string) => (s.length > maxDetailWidth ? s.slice(0, maxDetailWidth - 3) + '...' : s);
+    let maxMsgLen = 0;
+    let maxTimeLen = 0;
+    for (const s of filteredSessions) {
+        const msgLen = s.id === activeSessionId ? 'active'.length : `${s.messageCount} msgs`.length;
+        const timeLen = formatRelativeTime(s.updatedAt).length;
+        if (msgLen > maxMsgLen) maxMsgLen = msgLen;
+        if (timeLen > maxTimeLen) maxTimeLen = timeLen;
+    }
+    const showTime = maxTimeLen > 0 && layout.innerWidth >= 38;
+    const showMsg = maxMsgLen > 0 && layout.innerWidth >= 48;
+    const colWidths: RowColWidths = {
+        msg: showMsg ? maxMsgLen : 0,
+        time: showTime ? maxTimeLen + (showMsg ? 2 : 0) : 0,
+    };
 
-    const projectName = session.rootPath
-        ? (session.rootPath.split('/').filter(Boolean).pop() ?? session.rootPath)
-        : '';
+    const footerRight = formatScrollPosition(
+        cursor.index,
+        filteredSessions.length,
+        startRow > 0,
+        endRow < filteredSessions.length,
+    );
+    const footerHintBudget = Math.max(10, layout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+    const hasRows = filteredSessions.length > 0;
 
-    const displayLabel = session.title || session.id;
+    const prioritizedHints: PrioritizedFooterHint[] = [
+        ...(hasRows ? [{ hint: { key: '↑↓', label: 'move' }, priority: 4 }] : []),
+        ...(hasRows
+            ? [{ hint: { key: 'Enter', label: isSearching ? 'done' : 'resume' }, priority: 6 }]
+            : []),
+        ...(!isSearching ? [{ hint: { key: 'n', label: 'new' }, priority: 5 }] : []),
+        ...(!isSearching ? [{ hint: { key: 'r', label: 'refresh' }, priority: 1 }] : []),
+        ...(!isSearching && hasRows ? [{ hint: { key: 'd', label: 'delete' }, priority: 2 }] : []),
+        ...(!isSearching && sessions.length > 0 ? [{ hint: { key: '/', label: 'filter' }, priority: 3 }] : []),
+        {
+            hint: { key: 'Esc', label: isSearching || hasQuery ? 'clear' : 'close' },
+            priority: Number.MAX_SAFE_INTEGER,
+        },
+    ];
+    const footerHints = fitPrioritizedFooterHints(prioritizedHints, footerHintBudget);
+
+    const subtitle = error ? (
+        <Text color={COLORS.danger} wrap="truncate-end">{clipText(error, layout.innerWidth)}</Text>
+    ) : busyMessage ? (
+        <Text color={COLORS.muted} wrap="truncate-end">{clipText(busyMessage, layout.innerWidth)}</Text>
+    ) : undefined;
 
     return (
-        <Box flexDirection="column">
-            <Box flexDirection="row">
-                <Text color={isSelected ? COLORS.focus : 'gray'}>{isSelected ? '› ' : '  '}</Text>
-                <Box width={labelColWidth}>
-                    <Text bold={isSelected || isActive} {...(isSelected ? { color: COLORS.focus } : {})}>
-                        {displayLabel.length > labelColWidth ? displayLabel.slice(0, labelColWidth - 1) + '…' : displayLabel}
-                    </Text>
-                </Box>
-                <Text color={isActive ? COLORS.plan : COLORS.muted}>
-                    {isActive ? '● active' : `${session.messageCount} msgs`}
+        <ViewFrame
+            title="Sessions"
+            titleMeta={loading ? '(loading…)' : undefined}
+            subtitle={subtitle}
+            search={{
+                query,
+                active: isSearching,
+                placeholder: 'press / to filter sessions…',
+                countText: query ? `${filteredSessions.length}/${sessions.length}` : `${sessions.length}`,
+            }}
+            footerHints={footerHints}
+            footerRight={footerRight}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            extraChromeRows={trayChromeRows}
+        >
+            {loading ? (
+                <Text color={COLORS.muted}>Loading sessions…</Text>
+            ) : sessions.length === 0 ? (
+                <Text color={COLORS.muted}>No sessions found.</Text>
+            ) : filteredSessions.length === 0 ? (
+                <Text color={COLORS.muted} wrap="truncate-end">
+                    {clipText(`No sessions match "${query.trim()}".`, layout.innerWidth)}
                 </Text>
-                <Text color={COLORS.muted}> · {formatRelativeTime(session.updatedAt)}</Text>
-            </Box>
-            {isSelected && (
-                <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
-                    {session.title && <Text bold>{session.title}</Text>}
-                    <Text color={COLORS.muted}>ID: {session.id}{projectName ? ` · ${clip(projectName)}` : ''}</Text>
-                    {session.rootPath && <Text color={COLORS.muted}>{clip(session.rootPath)}</Text>}
-                    <Text color="gray">
-                        {clip(
-                            `${session.agentMode} · ${formatTokens(session.tokensIn)} in` +
-                            (session.tokensCache > 0 && session.tokensCacheWrite > 0
-                                ? ` (${formatTokens(session.tokensCache)} cache, ${formatTokens(session.tokensCacheWrite)} write)`
-                                : session.tokensCache > 0
-                                    ? ` (${formatTokens(session.tokensCache)} cache)`
-                                    : session.tokensCacheWrite > 0
-                                        ? ` (${formatTokens(session.tokensCacheWrite)} write)`
-                                        : '') +
-                            ` · ${formatTokens(session.tokensOut)} out` +
-                            (session.costUsd > 0 ? ` · ${formatCost(session.costUsd, { compact: true })}` : '') +
-                            ` · ${session.taskCount} tasks`
-                        )}
-                    </Text>
-                </Box>
+            ) : (
+                <>
+                    {visibleSessions.map((s) => (
+                        <SessionRow
+                            key={s.id}
+                            session={s}
+                            isSelected={s.id === selectedSession?.id}
+                            isActive={s.id === activeSessionId}
+                            highlightTokens={queryTokens}
+                            innerWidth={layout.innerWidth}
+                            colWidths={colWidths}
+                        />
+                    ))}
+                    {showTray && selectedSession ? (
+                        <SessionInspector session={selectedSession} innerWidth={layout.innerWidth} />
+                    ) : null}
+                </>
             )}
-        </Box>
+        </ViewFrame>
     );
 }
