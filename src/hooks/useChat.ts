@@ -10,7 +10,7 @@ import { isCompactingSession } from '../core/compaction.js';
 import { generateSessionTitle, shouldGenerateTitle } from '../core/titleAgent.js';
 import { createUserTurnMessage, applySessionFlag } from '../core/turn.js';
 import { getSessionPath, loadSession, saveSession } from '../state/sessions.js';
-import { getResolvedSettings } from '../helpers/settings.js';
+import { getGlobalSettings, getResolvedSettings, sanitizeSettings } from '../helpers/settings.js';
 
 interface RunningTool {
     toolName: string;
@@ -35,10 +35,11 @@ interface UseChatOptions {
     agentMode?: AgentMode;
     thinking?: boolean;
     reasoningEffort?: ReasoningEffortLevel | undefined;
+    maxOutputTokens?: number | undefined;
     onTokenUsage?: (report: UsageReport) => void;
 }
 
-export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, onTokenUsage }: UseChatOptions) {
+export function useChat({ provider, providerConfig, model, messages, onMessagesChange, agentMode, thinking, reasoningEffort, maxOutputTokens, onTokenUsage }: UseChatOptions) {
     const { isStreaming, status, setStatus, setIsStreaming, requestToolConfirmation, requestUserInput } = useUI();
     const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
     const [runningTool, setRunningTool] = useState<RunningTool | null>(null);
@@ -121,6 +122,12 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             const tools = toolRegistry.getDefinitions();
             const sessionSnapshot = sessionStore.getSnapshot();
             const resolvedSettings = getResolvedSettings(sessionSnapshot?.settings);
+            const sessionMaxTokens = sanitizeSettings(sessionSnapshot?.settings).maxTokens;
+            const globalMaxTokens = getGlobalSettings().maxTokens;
+            const effectiveMaxTokens =
+                sessionMaxTokens ??
+                providerConfig?.maxTokens ??
+                globalMaxTokens;
             const generator = runAgentLoop({
                 provider,
                 providerConfig,
@@ -133,6 +140,8 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
                 compactionBudget: resolvedSettings.compactionBudget,
                 autoCompact: resolvedSettings.autoCompact,
                 contextWindow: resolvedSettings.contextWindow,
+                maxTokens: effectiveMaxTokens,
+                maxOutputTokens,
                 tools,
                 signal: controller.signal,
                 agentMode: liveMode,
@@ -241,7 +250,7 @@ export function useChat({ provider, providerConfig, model, messages, onMessagesC
             }
         }
 
-    }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, onTokenUsage, onMessagesChange, setIsStreaming, setStatus, requestToolConfirmation, requestUserInput]);
+    }, [isStreaming, messages, provider, model, providerConfig, agentMode, thinking, reasoningEffort, maxOutputTokens, onTokenUsage, onMessagesChange, setIsStreaming, setStatus, requestToolConfirmation, requestUserInput]);
 
     const handleCommandResult = useCallback((
         content: string,

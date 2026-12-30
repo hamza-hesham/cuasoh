@@ -126,8 +126,14 @@ export function App({ initialConfig, onExit }: AppProps) {
     const [isConfirmationExpanded, setIsConfirmationExpanded] = useState(false);
     const [isAskUserExpanded, setIsAskUserExpanded] = useState(false);
 
+    const [providerMaxOutputTokens, setProviderMaxOutputTokens] = useState<{ key: string; value: number } | null>(null);
     const catalogVersion = useSyncExternalStore(subscribeModelCatalog, getModelCatalogVersion, getModelCatalogVersion);
     const resolvedModel = useMemo(() => resolveModel(model), [model, catalogVersion]);
+    const activeTargetKey = `${provider.name}:${model}`;
+    const activeMaxOutputTokens =
+        providerMaxOutputTokens?.key === activeTargetKey
+            ? providerMaxOutputTokens.value
+            : undefined;
     const activeTargetRef = useRef({ provider, connConfig, model, providerContextKey: '' });
     activeTargetRef.current.provider = provider;
     activeTargetRef.current.connConfig = connConfig;
@@ -196,6 +202,7 @@ export function App({ initialConfig, onExit }: AppProps) {
         // Fall back to the model's own default when the session has no stored effort.
         thinking: resolvedModel.reasoning && activeEffort !== 'none',
         reasoningEffort: activeEffort,
+        maxOutputTokens: activeMaxOutputTokens,
         onTokenUsage: useCallback((report: UsageReport) => {
             const snap = sessionStore.getSnapshot();
             const recorded = recordLlmUsage({
@@ -261,23 +268,29 @@ export function App({ initialConfig, onExit }: AppProps) {
         };
     }, [initialConfig]);
 
-    // Enrich active session contextLength from provider.getModelInfo in the background.
+    // Enrich active session contextLength and maxOutputTokens from provider.getModelInfo in the background.
     useEffect(() => {
         if (!provider.getModelInfo || !model) return;
-        if (getResolvedSettings(sessionStore.getSnapshot()?.settings).contextWindow !== undefined) return;
         const targetSessionId = session.id;
         const targetProviderName = provider.name;
         const targetModel = model;
+        const targetKey = `${targetProviderName}:${targetModel}`;
         const controller = new AbortController();
         const timer = setTimeout(() => {
             void provider.getModelInfo!(targetModel, connConfig, controller.signal).then((info) => {
-                if (controller.signal.aborted || info?.contextLength === undefined) return;
+                if (controller.signal.aborted || !info) return;
                 const current = sessionStore.getSnapshot();
                 if (
                     !current ||
                     current.id !== targetSessionId ||
                     activeTargetRef.current.model !== targetModel ||
-                    activeTargetRef.current.provider.name !== targetProviderName ||
+                    activeTargetRef.current.provider.name !== targetProviderName
+                ) return;
+                if (info.maxOutputTokens !== undefined && info.maxOutputTokensSource !== 'catalog') {
+                    setProviderMaxOutputTokens({ key: targetKey, value: info.maxOutputTokens });
+                }
+                if (
+                    info.contextLength === undefined ||
                     getResolvedSettings(current.settings).contextWindow !== undefined
                 ) return;
                 if (info.contextLengthSource !== 'catalog') {

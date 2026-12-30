@@ -40,12 +40,14 @@ describe("resolveSettings", () => {
                 compactionThreshold: 0.7,
                 compactionBudget: 16_000,
                 contextWindow: 200_000,
+                maxTokens: 32_768,
                 autoCompact: true,
                 autoAcceptEdits: true,
                 maxConcurrentSubagents: 16,
             },
             {
                 compactionThreshold: 0.5,
+                maxTokens: 48_000,
                 autoCompact: false,
                 maxConcurrentSubagents: 4,
             },
@@ -54,6 +56,7 @@ describe("resolveSettings", () => {
         expect(resolved.compactionThreshold).toBe(0.5);
         expect(resolved.compactionBudget).toBe(16_000);
         expect(resolved.contextWindow).toBe(200_000);
+        expect(resolved.maxTokens).toBe(48_000);
         expect(resolved.autoCompact).toBe(false);
         expect(resolved.autoAcceptEdits).toBe(true);
         expect(resolved.maxConcurrentSubagents).toBe(4);
@@ -71,17 +74,21 @@ describe("resolveSettings", () => {
 });
 
 describe("sanitizeSettings", () => {
-    it("drops non-numeric and non-finite values", () => {
+    it("drops non-numeric, non-finite, and non-positive maxTokens values", () => {
         const sanitized = sanitizeSettings({
             compactionThreshold: Number.NaN,
             compactionBudget: Number.POSITIVE_INFINITY,
             contextWindow: "large" as unknown as number,
+            maxTokens: 0,
             maxConcurrentSubagents: Number.NaN,
         });
         expect(sanitized.compactionThreshold).toBeUndefined();
         expect(sanitized.compactionBudget).toBeUndefined();
         expect(sanitized.contextWindow).toBeUndefined();
+        expect(sanitized.maxTokens).toBeUndefined();
         expect(sanitized.maxConcurrentSubagents).toBeUndefined();
+        expect(sanitizeSettings({ maxTokens: -100 }).maxTokens).toBeUndefined();
+        expect(sanitizeSettings({ maxTokens: 2_500_000 }).maxTokens).toBe(1_000_000);
     });
 
     it("clamps values to safe ranges", () => {

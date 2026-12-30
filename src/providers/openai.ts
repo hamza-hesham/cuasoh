@@ -8,7 +8,9 @@ import {
 import {
     getInterleavedField,
     resolveModel,
+    resolveModelMaxOutputTokens,
     resolveModelReasoning,
+    resolveMaxTokens,
     resolveDefaultEffort,
     getEffortOption,
     isOpenAIEndpoint,
@@ -23,6 +25,7 @@ import {
     isZhipuEndpoint,
     resolvePreservedReasoningMode,
 } from "./reasoning.js";
+import { normalizeStopReason } from "./stopReason.js";
 
 function mapTools(tools?: ToolDefinition[]): OpenAI.Chat.Completions.ChatCompletionTool[] {
     if (!tools || tools.length === 0) return [];
@@ -233,6 +236,7 @@ export function buildChatParams(
         thinking?: boolean;
         reasoningEffort?: ReasoningEffortLevel;
         maxTokens?: number;
+        providerMaxTokens?: number;
         responseFormat?: ResponseFormat;
     },
     baseUrl: string,
@@ -272,11 +276,17 @@ export function buildChatParams(
         params.response_format = options.responseFormat;
     }
 
-    if (options.maxTokens !== undefined) {
+    const effectiveMaxTokens = resolveMaxTokens({
+        model: options.model,
+        provider: providerName,
+        explicitMaxTokens: options.maxTokens,
+        providerMaxTokens: options.providerMaxTokens,
+    });
+    if (effectiveMaxTokens !== undefined) {
         if (spec.modernTokenParam) {
-            params.max_completion_tokens = options.maxTokens;
+            params.max_completion_tokens = effectiveMaxTokens;
         } else {
-            params.max_tokens = options.maxTokens;
+            params.max_tokens = effectiveMaxTokens;
         }
     }
 
@@ -445,6 +455,8 @@ export class OpenAIProvider implements AIProvider {
 
         let contextLength: number | undefined = undefined;
         let contextLengthSource: 'provider' | 'catalog' | undefined = undefined;
+        let maxOutputTokens: number | undefined = undefined;
+        let maxOutputTokensSource: 'provider' | 'catalog' | undefined = undefined;
         let supportedReasoningEfforts: string[] | undefined = undefined;
         let defaultReasoningEffort: string | undefined = undefined;
         let thinkingSupported: boolean | undefined = undefined;
@@ -461,6 +473,20 @@ export class OpenAIProvider implements AIProvider {
                     if (res[key] !== undefined && typeof res[key] === "number") {
                         contextLength = res[key];
                         contextLengthSource = 'provider';
+                        break;
+                    }
+                }
+
+                const possibleOutputValues = [
+                    res.max_output_tokens,
+                    res.max_completion_tokens,
+                    res.output_token_limit,
+                    res.top_provider?.max_completion_tokens,
+                ];
+                for (const rawOutput of possibleOutputValues) {
+                    if (typeof rawOutput === "number" && Number.isFinite(rawOutput) && rawOutput > 0) {
+                        maxOutputTokens = Math.floor(rawOutput);
+                        maxOutputTokensSource = 'provider';
                         break;
                     }
                 }
@@ -489,6 +515,14 @@ export class OpenAIProvider implements AIProvider {
             contextLengthSource = 'catalog';
         }
 
+        if (maxOutputTokens === undefined) {
+            const catalogMaxOutputTokens = resolveModelMaxOutputTokens(model, this.name);
+            if (catalogMaxOutputTokens !== undefined) {
+                maxOutputTokens = catalogMaxOutputTokens;
+                maxOutputTokensSource = 'catalog';
+            }
+        }
+
         if (thinkingSupported === undefined) {
             thinkingSupported = resolved.reasoning;
         }
@@ -505,6 +539,8 @@ export class OpenAIProvider implements AIProvider {
             name: model,
             contextLength,
             ...(contextLengthSource ? { contextLengthSource } : {}),
+            ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+            ...(maxOutputTokensSource ? { maxOutputTokensSource } : {}),
             supportedReasoningEfforts,
             defaultReasoningEffort,
             thinkingSupported,
@@ -525,7 +561,16 @@ export class OpenAIProvider implements AIProvider {
     }): AsyncIterable<ChatChunk> {
         const client = this.createClient(options.config);
         const baseUrl = this.resolveBaseUrl(options.config);
-        const requestParams = buildChatParams(options, baseUrl, this.name);
+        const requestParams = buildChatParams(
+            {
+                ...options,
+                ...(options.config?.maxTokens !== undefined
+                    ? { providerMaxTokens: options.config.maxTokens }
+                    : {}),
+            },
+            baseUrl,
+            this.name
+        );
         const spec = resolveModelReasoning(options.model);
 
         const stream = options.signal
@@ -566,8 +611,8 @@ export class OpenAIProvider implements AIProvider {
             accumulator.processDeltas(delta?.tool_calls);
 
             const finishReason = chunk.choices[0]?.finish_reason;
-            if (typeof finishReason === "string") {
-                result.stopReason = finishReason === "stop" ? "end_turn" : finishReason;
+            if (typeof finishReason === "string" && finishReason.length > 0) {
+                result.stopReason = normalizeStopReason(finishReason);
                 const toolCalls = accumulator.finalize();
                 if (toolCalls) {
                     result.tool_calls = toolCalls;

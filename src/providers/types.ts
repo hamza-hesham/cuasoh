@@ -57,6 +57,10 @@ export interface ChatMessage {
         isAsciiArt?: boolean;
         reasoningField?: ReasoningField | undefined;
         reasoningDetails?: ReasoningDetail[] | undefined;
+        /** Normalized stop reason reported by the provider for this assistant message. */
+        stopReason?: string | undefined;
+        /** True when this assistant response stopped due to hitting the output token limit. */
+        truncated?: boolean | undefined;
         /** Semantic severity and optional source label for role: "command" system messages. */
         commandType?: "info" | "success" | "warning" | "error";
         commandLabel?: string;
@@ -187,6 +191,8 @@ export interface ModelInfo {
     providerDisplayName?: string | undefined;
     contextLength?: number | undefined;
     contextLengthSource?: 'provider' | 'catalog' | undefined;
+    maxOutputTokens?: number | undefined;
+    maxOutputTokensSource?: 'provider' | 'catalog' | undefined;
     supportedReasoningEfforts?: string[] | undefined;
     defaultReasoningEffort?: string | undefined;
     thinkingSupported?: boolean | undefined;
@@ -199,6 +205,8 @@ export interface ProviderConnectionConfig {
     baseUrl?: string;
     customModels?: string;
     defaultHeaders?: Record<string, string>;
+    /** Optional per-provider output token limit override. */
+    maxTokens?: number;
 }
 
 export type ToolChoice = 'auto' | 'none' | 'required';

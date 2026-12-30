@@ -12,6 +12,7 @@ import { sessionStore } from "../../state/sessionStore.js";
 import { getSessionDir, getSessionsIndexFile } from "../../state/paths.js";
 import { deleteSession, deleteSessionDir, loadSession, getSessionPath, type Session } from "../../state/sessions.js";
 import * as configModule from "../../config.js";
+import { clearDynamicModelCatalog, updateDynamicModelCatalog } from "../../helpers/models.js";
 import type { AIProvider, ChatChunk, ToolCall } from "../../providers/types.js";
 
 function makeMockProvider(chunksPerCall: ChatChunk[][]): AIProvider {
@@ -1510,6 +1511,8 @@ describe("HeadlessRunner", () => {
                 "--effort=high",
                 "--no-thinking",
                 "--no-system-prompt",
+                "--max-tokens",
+                "32768",
                 "--max-steps",
                 "4",
                 "--timeout=5000",
@@ -1532,6 +1535,7 @@ describe("HeadlessRunner", () => {
                     reasoningEffort: "high",
                     thinking: false,
                     useDefaultSystemPrompt: false,
+                    maxTokens: 32768,
                     maxSteps: 4,
                     timeoutMs: 5000,
                     streamJson: true,
@@ -1578,6 +1582,14 @@ describe("HeadlessRunner", () => {
             expect(parseHeadlessCliArgs(["--model"]).ok).toBe(false);
             expect(parseHeadlessCliArgs(["--json", "--stream-json", "hi"]).ok).toBe(false);
             expect(parseHeadlessCliArgs(["--max-steps", "0", "hi"]).ok).toBe(false);
+            expect(parseHeadlessCliArgs(["--max-tokens", "0", "hi"]).ok).toBe(false);
+            expect(parseHeadlessCliArgs(["--max-tokens", "-10", "hi"]).ok).toBe(false);
+            expect(parseHeadlessCliArgs(["--max-tokens"]).ok).toBe(false);
+            const inlineMaxTokens = parseHeadlessCliArgs(["--max-tokens=49152", "hi"]);
+            expect(inlineMaxTokens.ok).toBe(true);
+            if (inlineMaxTokens.ok) {
+                expect(inlineMaxTokens.options.maxTokens).toBe(49152);
+            }
         });
 
         it("preserves persisted rootPath, agentMode, and autoAcceptEdits when resuming via CLI unless explicitly overridden", async () => {
@@ -1813,6 +1825,207 @@ describe("HeadlessRunner", () => {
             expect(customRes.status).toBe("completed");
             expect(customRes.toolResults[0]?.result.status).toBe("denied");
             expect(customRes.userQuestions[0]?.response).toEqual({ status: "cancelled" });
+        });
+    });
+
+    describe("maxTokens resolution and length truncation handling", () => {
+        it("forwards CLI --max-tokens and enforces turn > runner > providerConfig precedence", async () => {
+            const receivedMaxTokens: Array<number | undefined> = [];
+            const captureProvider: AIProvider = {
+                name: "capture",
+                displayName: "Capture",
+                isConfigured: () => true,
+                listModels: async () => [],
+                chat: (options) => {
+                    receivedMaxTokens.push(options.maxTokens);
+                    return (async function* () {
+                        yield { content: "ok", stopReason: "end_turn" };
+                    })();
+                },
+            };
+
+            const runner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    provider: captureProvider,
+                    model: "unknown-headless-model",
+                    providerConfig: { maxTokens: 20000 },
+                })
+            );
+
+            await runner.run("Turn 1 (providerConfig)");
+            await runner.run("Turn 2 (turn override)", { maxTokens: 45000 });
+
+            const cliExit = await runHeadlessCli(["--max-tokens", "32768", "Turn 3 (CLI)"], {
+                stdout: { write: () => {} },
+                stderr: { write: () => {} },
+                runnerOptionsOverrides: {
+                    projectRoot: tempDir,
+                    provider: captureProvider,
+                    model: "unknown-headless-model",
+                },
+            });
+
+            expect(cliExit).toBe(0);
+            expect(receivedMaxTokens).toEqual([20000, 45000, 32768]);
+        });
+
+        it("recovers from empty length truncation and fails with exit code 1 when retries are exhausted", async () => {
+            const recoveringRunner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    provider: makeMockProvider([
+                        [{ thinking: "Ran out of output tokens...", stopReason: "length" }],
+                        [{ content: "Recovered answer.", stopReason: "end_turn" }],
+                    ]),
+                })
+            );
+
+            const recovered = await recoveringRunner.run("Solve hard task");
+            expect(recovered.status).toBe("completed");
+            expect(recovered.finalText).toBe("Recovered answer.");
+            expect(recovered.error).toBeUndefined();
+
+            let errBuf = "";
+            const exhaustedExit = await runHeadlessCli(["Solve impossible task"], {
+                stdout: { write: () => {} },
+                stderr: { write: (chunk: string) => { errBuf += chunk; } },
+                runnerOptionsOverrides: {
+                    projectRoot: tempDir,
+                    provider: makeMockProvider([
+                        [{ thinking: "Attempt 1", stopReason: "max_tokens" }],
+                        [{ thinking: "Attempt 2", stopReason: "max_tokens" }],
+                        [{ thinking: "Attempt 3", stopReason: "max_tokens" }],
+                    ]),
+                },
+            });
+
+            expect(exhaustedExit).toBe(1);
+            expect(errBuf).toMatch(/output token limit/i);
+        });
+
+        it("preserves provider-specific catalog maxOutputTokens over canonical defaults and isolates provider overrides", async () => {
+            const snowflakeReceived: Array<number | undefined> = [];
+            const snowflakeProvider: AIProvider = {
+                name: "snowflake-cortex",
+                displayName: "Snowflake Cortex",
+                isConfigured: () => true,
+                listModels: async () => [],
+                chat: (options) => {
+                    snowflakeReceived.push(options.maxTokens);
+                    return (async function* () {
+                        yield { content: "ok", stopReason: "end_turn" };
+                    })();
+                },
+            };
+
+            const alternateReceived: Array<number | undefined> = [];
+            const alternateProvider: AIProvider = {
+                name: "anthropic",
+                displayName: "Anthropic",
+                isConfigured: () => true,
+                listModels: async () => [],
+                chat: (options) => {
+                    alternateReceived.push(options.maxTokens);
+                    return (async function* () {
+                        yield { content: "ok", stopReason: "end_turn" };
+                    })();
+                },
+            };
+
+            const runner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    provider: snowflakeProvider,
+                    model: "claude-sonnet-4-5",
+                })
+            );
+
+            try {
+                await runner.init();
+                updateDynamicModelCatalog({
+                    anthropic: {
+                        models: {
+                            "claude-sonnet-4-5": {
+                                reasoning: true,
+                                limit: { context: 1000000, output: 64000 },
+                            },
+                        },
+                    },
+                    "snowflake-cortex": {
+                        models: {
+                            "claude-sonnet-4-5": {
+                                reasoning: true,
+                                limit: { context: 200000, output: 16384 },
+                            },
+                        },
+                    },
+                });
+
+                await runner.run("Use provider-specific catalog limit");
+                expect(snowflakeReceived).toEqual([16384]);
+
+                // Switching provider on the same model resolves the alternate provider's limit
+                await runner.run("Switch provider", { provider: alternateProvider });
+                expect(alternateReceived).toEqual([64000]);
+            } finally {
+                clearDynamicModelCatalog();
+            }
+
+            // Provider-reported maxOutputTokens from init() must not leak to a different turnOptions.provider
+            const unknownBaseReceived: Array<number | undefined> = [];
+            const baseProvider: AIProvider = {
+                name: "base-proxy",
+                displayName: "Base Proxy",
+                isConfigured: () => true,
+                listModels: async () => [],
+                getModelInfo: async (model) => ({
+                    name: model,
+                    maxOutputTokens: 20000,
+                    maxOutputTokensSource: "provider",
+                }),
+                chat: (options) => {
+                    unknownBaseReceived.push(options.maxTokens);
+                    return (async function* () {
+                        yield { content: "ok", stopReason: "end_turn" };
+                    })();
+                },
+            };
+
+            const otherReceived: Array<number | undefined> = [];
+            const otherProvider: AIProvider = {
+                name: "other-proxy",
+                displayName: "Other Proxy",
+                isConfigured: () => true,
+                listModels: async () => [],
+                chat: (options) => {
+                    otherReceived.push(options.maxTokens);
+                    return (async function* () {
+                        yield { content: "ok", stopReason: "end_turn" };
+                    })();
+                },
+            };
+
+            const providerInfoRunner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                    provider: baseProvider,
+                    model: "unknown-shared-model",
+                })
+            );
+
+            try {
+                await providerInfoRunner.init();
+                clearDynamicModelCatalog();
+
+                await providerInfoRunner.run("Base provider turn");
+                expect(unknownBaseReceived).toEqual([20000]);
+
+                await providerInfoRunner.run("Alternate provider turn", { provider: otherProvider });
+                expect(otherReceived).toEqual([undefined]);
+            } finally {
+                clearDynamicModelCatalog();
+            }
         });
     });
 });

@@ -22,6 +22,8 @@ export interface SettingsValues {
     compactionBudget?: number | undefined;
     /** Overrides the model-derived context window. */
     contextWindow?: number | undefined;
+    /** Overrides the model-derived per-turn output token limit. */
+    maxTokens?: number | undefined;
     /** When false, automatic compaction is disabled (manual /compact still works). */
     autoCompact?: boolean | undefined;
     maxConcurrentSubagents?: number | undefined;
@@ -40,6 +42,7 @@ export interface ResolvedSettings {
     compactionThreshold: number;
     compactionBudget: number;
     contextWindow?: number | undefined;
+    maxTokens?: number | undefined;
     maxConcurrentSubagents: number;
     autoCompact: boolean;
     autoAcceptEdits: boolean;
@@ -91,6 +94,9 @@ export function sanitizeSettings(input: SettingsValues | undefined): SettingsVal
     const contextWindow = finiteNumber(input.contextWindow);
     if (contextWindow !== undefined) out.contextWindow = Math.round(clamp(contextWindow, 1_000, 10_000_000));
 
+    const maxTokens = finiteNumber(input.maxTokens);
+    if (maxTokens !== undefined && maxTokens > 0) out.maxTokens = Math.round(clamp(maxTokens, 1, 1_000_000));
+
     const maxConcurrentSubagents = finiteNumber(input.maxConcurrentSubagents);
     if (maxConcurrentSubagents !== undefined) {
         out.maxConcurrentSubagents = Math.round(clamp(maxConcurrentSubagents, 1, 50));
@@ -130,6 +136,10 @@ export function resolveSettings(
             sessionSanitized.contextWindow ??
             globalSanitized.contextWindow ??
             DEFAULT_SETTINGS.contextWindow,
+        maxTokens:
+            sessionSanitized.maxTokens ??
+            globalSanitized.maxTokens ??
+            DEFAULT_SETTINGS.maxTokens,
         maxConcurrentSubagents:
             sessionSanitized.maxConcurrentSubagents ??
             globalSanitized.maxConcurrentSubagents ??

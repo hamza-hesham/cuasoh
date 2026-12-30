@@ -8,8 +8,10 @@ import {
     type ReasoningOption,
     type ReasoningEffortLevel,
 } from "../constants/models.js";
+import { DEFAULT_MAX_OUTPUT_TOKENS_CAP } from "../constants/defaults.js";
 
 export {
+    DEFAULT_MAX_OUTPUT_TOKENS_CAP,
     DEFAULT_OPENAI_BASE_URL,
     DEFAULT_REASONING_EFFORT,
     type ModelInterleavedSpec,
@@ -39,6 +41,7 @@ export interface ModelCostSpec extends ModelCostTier {
 export interface ResolvedModel {
     name: string;
     contextLength?: number | undefined;
+    maxOutputTokens?: number | undefined;
     reasoning: boolean;
     reasoningOptions: readonly ReasoningOption[];
     supportsEffort: boolean;
@@ -47,6 +50,26 @@ export interface ResolvedModel {
     supportsNoneEffort: boolean;
     modernTokenParam: boolean;
     interleaved?: ModelInterleavedSpec | undefined;
+}
+
+export interface ResolveMaxTokensOptions {
+    /** Model identifier used for catalog lookup when no explicit override is set. */
+    model: string;
+    /** Optional provider name hint (e.g. "openai", "anthropic", "gemini", "ollama"). */
+    provider?: string | undefined;
+    /** Explicit per-turn, CLI, or settings override. Honored without applying defaultCap. */
+    explicitMaxTokens?: number | undefined;
+    /** Provider connection config override (e.g. config.providers[name].maxTokens). */
+    providerMaxTokens?: number | undefined;
+    /** Provider-reported model max output limit (e.g. from provider.getModelInfo). */
+    modelMaxOutputTokens?: number | undefined;
+    /** Upper cap applied only to automatic model-derived defaults (default: 65536). */
+    defaultCap?: number | undefined;
+}
+
+function parsePositiveTokenLimit(raw: unknown): number | undefined {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
+    return Math.floor(raw);
 }
 
 export function getInterleavedField(interleaved?: ModelInterleavedSpec): string | undefined {
@@ -69,8 +92,12 @@ for (const [key, spec] of Object.entries(MODEL_REASONING)) {
     const norm = normalizeModelName(key);
     if (norm) {
         const existing = NORMALIZED_MODEL_REASONING.get(norm);
-        if (!existing || (!existing.contextLength && spec.contextLength)) {
-            NORMALIZED_MODEL_REASONING.set(norm, spec);
+        if (
+            !existing ||
+            (!existing.contextLength && spec.contextLength) ||
+            (!existing.maxOutputTokens && spec.maxOutputTokens)
+        ) {
+            NORMALIZED_MODEL_REASONING.set(norm, existing ? { ...existing, ...spec } : spec);
         }
     }
 }
@@ -125,11 +152,14 @@ function mergeSpec(existing: ModelReasoningSpec | undefined, incoming: ModelReas
     if (!existing) return incoming;
     const contextLength = incoming.contextLength ?? existing.contextLength;
     if (isCanonical) {
+        const maxOutputTokens = incoming.maxOutputTokens ?? existing.maxOutputTokens;
         return {
             ...incoming,
             ...(contextLength !== undefined ? { contextLength } : {}),
+            ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
         };
     }
+    const maxOutputTokens = existing.maxOutputTokens ?? incoming.maxOutputTokens;
     const reasoning_options = (existing.reasoning_options && existing.reasoning_options.length > 0)
         ? existing.reasoning_options
         : incoming.reasoning_options;
@@ -145,6 +175,7 @@ function mergeSpec(existing: ModelReasoningSpec | undefined, incoming: ModelReas
         reasoning: existing.reasoning || incoming.reasoning,
         ...(reasoning_options !== undefined ? { reasoning_options } : {}),
         ...(contextLength !== undefined ? { contextLength } : {}),
+        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
         ...(modernTokenParam !== undefined ? { modernTokenParam } : {}),
         ...(interleaved !== undefined ? { interleaved } : {}),
     };
@@ -254,9 +285,10 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
 
         for (const [modelId, modelMeta] of Object.entries(providerData.models as Record<string, any>)) {
             const hasReasoning = !!modelMeta.reasoning || (Array.isArray(modelMeta.reasoning_options) && modelMeta.reasoning_options.length > 0);
-            const contextLength = modelMeta.limit?.context;
+            const contextLength = parsePositiveTokenLimit(modelMeta.limit?.context);
+            const maxOutputTokens = parsePositiveTokenLimit(modelMeta.limit?.output);
 
-            if (hasReasoning || contextLength) {
+            if (hasReasoning || contextLength || maxOutputTokens) {
                 const modernToken = isModernTokenModelName(modelId, hasReasoning, providerKey);
                 const interleaved = parseInterleavedSpec(modelMeta.interleaved);
                 const spec: ModelReasoningSpec = {
@@ -264,6 +296,7 @@ export function updateDynamicModelCatalog(apiJson: Record<string, any>): void {
                     reasoning_options: modelMeta.reasoning_options || [],
                     ...(interleaved ? { interleaved } : {}),
                     ...(contextLength ? { contextLength } : {}),
+                    ...(maxOutputTokens ? { maxOutputTokens } : {}),
                     ...(modernToken ? { modernTokenParam: true } : {}),
                 };
                 nextCatalog[modelId] = mergeSpec(nextCatalog[modelId], spec, isCanonical);
@@ -451,6 +484,95 @@ export function resolveModelContextLength(model: string): number | undefined {
  */
 export function getModelContextLength(model: string): number | undefined {
     return resolveModelContextLength(model);
+}
+
+/**
+ * Resolves the model's advertised maximum output token limit from:
+ * 1. Provider-qualified exact match in dynamic catalog or bundled baseline
+ * 2. Exact match in dynamic catalog or bundled baseline
+ * 3. Normalized match (provider-qualified, then unqualified)
+ * 4. Progressive stripping of leading provider prefixes (e.g. gateway/org/model)
+ */
+export function resolveModelMaxOutputTokens(model: string, provider?: string): number | undefined {
+    if (!model) return undefined;
+
+    const rawProvider = provider?.toLowerCase().trim();
+    const mappedProvider = rawProvider ? (COST_PROVIDER_ALIASES[rawProvider] ?? rawProvider) : undefined;
+
+    const lookupExact = (key: string): number | undefined =>
+        parsePositiveTokenLimit(DYNAMIC_MODELS_CATALOG[key]?.maxOutputTokens) ??
+        parsePositiveTokenLimit(MODEL_REASONING[key]?.maxOutputTokens);
+
+    const lookupNormalized = (key: string): number | undefined => {
+        const norm = normalizeModelName(key);
+        if (!norm) return undefined;
+        return (
+            parsePositiveTokenLimit(NORMALIZED_DYNAMIC_CATALOG.get(norm)?.maxOutputTokens) ??
+            parsePositiveTokenLimit(NORMALIZED_MODEL_REASONING.get(norm)?.maxOutputTokens)
+        );
+    };
+
+    if (mappedProvider) {
+        const byProvider = lookupExact(`${mappedProvider}/${model}`);
+        if (byProvider !== undefined) return byProvider;
+    }
+
+    const exact = lookupExact(model);
+    if (exact !== undefined) return exact;
+
+    if (mappedProvider) {
+        const byProviderNorm = lookupNormalized(`${mappedProvider}/${model}`);
+        if (byProviderNorm !== undefined) return byProviderNorm;
+    }
+
+    const norm = lookupNormalized(model);
+    if (norm !== undefined) return norm;
+
+    let slashIdx = model.indexOf('/');
+    while (slashIdx > 0 && slashIdx < model.length - 1) {
+        const suffix = model.slice(slashIdx + 1);
+        const suffixExact = lookupExact(suffix);
+        if (suffixExact !== undefined) return suffixExact;
+        const suffixNorm = lookupNormalized(suffix);
+        if (suffixNorm !== undefined) return suffixNorm;
+        const nextSlash = suffix.indexOf('/');
+        if (nextSlash <= 0) break;
+        slashIdx += nextSlash + 1;
+    }
+
+    return undefined;
+}
+
+/**
+ * Convenient helper to get a model's advertised maximum output tokens.
+ */
+export function getModelMaxOutputTokens(model: string, provider?: string): number | undefined {
+    return resolveModelMaxOutputTokens(model, provider);
+}
+
+/**
+ * Resolves the effective maxTokens value for a model request with precedence:
+ * 1. Explicit override (turn / CLI / session / global settings) — uncapped
+ * 2. Provider connection config override — uncapped
+ * 3. Known model maxOutputTokens (provider-reported or catalog), capped at
+ *    `defaultCap` (65,536 by default) so reasoning models get ample output
+ *    budget without exceeding smaller models' limits or over-reserving TPM
+ * 4. `undefined` when unknown so callers/providers keep their safe fallback
+ */
+export function resolveMaxTokens(options: ResolveMaxTokensOptions): number | undefined {
+    const explicit = parsePositiveTokenLimit(options.explicitMaxTokens);
+    if (explicit !== undefined) return explicit;
+
+    const providerOverride = parsePositiveTokenLimit(options.providerMaxTokens);
+    if (providerOverride !== undefined) return providerOverride;
+
+    const modelMax =
+        parsePositiveTokenLimit(options.modelMaxOutputTokens) ??
+        resolveModelMaxOutputTokens(options.model, options.provider);
+    if (modelMax === undefined) return undefined;
+
+    const cap = parsePositiveTokenLimit(options.defaultCap) ?? DEFAULT_MAX_OUTPUT_TOKENS_CAP;
+    return Math.min(modelMax, cap);
 }
 
 /**
@@ -646,6 +768,7 @@ export function getNextEffort(supportedEfforts: readonly string[], currentEffort
 export function resolveModel(model: string): ResolvedModel {
     const spec = resolveModelReasoning(model);
     const contextLength = spec.contextLength ?? resolveModelContextLength(model);
+    const maxOutputTokens = parsePositiveTokenLimit(spec.maxOutputTokens) ?? resolveModelMaxOutputTokens(model);
     const effortOption = getEffortOption(spec);
     const supportedEfforts = effortOption ? [...effortOption.values] : [];
     const defaultEffort = resolveDefaultEffort(effortOption);
@@ -653,6 +776,7 @@ export function resolveModel(model: string): ResolvedModel {
     return {
         name: model,
         contextLength,
+        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
         reasoning: spec.reasoning,
         reasoningOptions: spec.reasoning_options ?? [],
         supportsEffort: supportedEfforts.length > 0,
