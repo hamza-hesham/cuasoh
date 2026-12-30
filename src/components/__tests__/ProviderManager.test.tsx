@@ -313,7 +313,13 @@ describe("ProviderManager", () => {
 
         // Press '/' to enter search mode
         await view.send("/");
-        expect(view.frame()).toContain("/ █");
+        const enterSearchText = view.frame();
+        expect(enterSearchText).toContain("/ █");
+        expect(enterSearchText).toContain("↑↓ move");
+        expect(enterSearchText).toContain("Enter done");
+        expect(enterSearchText).toContain("Esc clear");
+        expect(enterSearchText).not.toContain("t test");
+        expect(enterSearchText).not.toContain("n add");
 
         // Typing 'a' and 'n' (which are activate/add hotkeys when not searching) filters instead of firing hotkeys
         await view.send("a");
@@ -322,16 +328,25 @@ describe("ProviderManager", () => {
         expect(searchingText).toContain("/ an█");
         expect(searchingText).toContain("1/5");
         expect(searchingText).toContain("› Anthropic");
+        expect(searchingText).toContain("Enter done");
+        expect(searchingText).toContain("Esc clear");
+        expect(searchingText).not.toContain("t test");
+        expect(searchingText).not.toContain("n add");
         expect(searchingText).not.toContain("Add Provider");
 
         // Return exits search editing while keeping filter applied
         await view.send("\r");
-        expect(view.frame()).toContain("/ an");
-        expect(view.frame()).toContain("› Anthropic");
+        const afterReturnText = view.frame();
+        expect(afterReturnText).toContain("/ an");
+        expect(afterReturnText).toContain("› Anthropic");
+        expect(afterReturnText).toContain("Enter edit");
+        expect(afterReturnText).toContain("Esc clear");
 
         // First Esc clears query and restores full list; second Esc closes manager
         await view.esc();
-        expect(view.frame()).toContain("5");
+        const clearedText = view.frame();
+        expect(clearedText).toContain("5");
+        expect(clearedText).toContain("Esc close");
         expect(view.onClose).not.toHaveBeenCalled();
 
         await view.esc();

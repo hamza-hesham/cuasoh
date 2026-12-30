@@ -508,21 +508,27 @@ export function ProviderManager({
     );
     const footerBudget = Math.max(10, mainLayout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
 
-    const prioritizedHints: PrioritizedHint[] = filteredProviders.length > 0
+    const prioritizedHints: PrioritizedHint[] = providerSearch.isSearching
         ? [
-            { hint: { key: '↑↓', label: 'move' }, priority: 5 },
-            { hint: { key: 'Enter', label: 'edit' }, priority: 6 },
-            { hint: { key: 't', label: 'test' }, priority: 3 },
-            { hint: { key: 'a', label: 'activate' }, priority: 4 },
-            { hint: { key: 'n', label: 'add' }, priority: 2 },
-            { hint: { key: 'd', label: 'delete' }, priority: 1 },
-            { hint: { key: '/', label: 'filter' }, priority: 1 },
-            { hint: { key: 'Esc', label: hasQuery ? 'clear' : 'close' }, priority: 10 },
+            ...(filteredProviders.length > 0 ? [{ hint: { key: '↑↓', label: 'move' }, priority: 5 }] : []),
+            { hint: { key: 'Enter', label: 'done' }, priority: 6 },
+            { hint: { key: 'Esc', label: 'clear' }, priority: 10 },
         ]
-        : [
-            { hint: { key: 'n', label: 'add' }, priority: 4 },
-            { hint: { key: 'Esc', label: hasQuery ? 'clear' : 'close' }, priority: 10 },
-        ];
+        : filteredProviders.length > 0
+            ? [
+                { hint: { key: '↑↓', label: 'move' }, priority: 5 },
+                { hint: { key: 'Enter', label: 'edit' }, priority: 6 },
+                { hint: { key: 't', label: 'test' }, priority: 3 },
+                { hint: { key: 'a', label: 'activate' }, priority: 4 },
+                { hint: { key: 'n', label: 'add' }, priority: 2 },
+                { hint: { key: 'd', label: 'delete' }, priority: 1 },
+                { hint: { key: '/', label: 'filter' }, priority: 1 },
+                { hint: { key: 'Esc', label: hasQuery ? 'clear' : 'close' }, priority: 10 },
+            ]
+            : [
+                { hint: { key: 'n', label: 'add' }, priority: 4 },
+                { hint: { key: 'Esc', label: hasQuery ? 'clear' : 'close' }, priority: 10 },
+            ];
     const footerHints = selectFooterHints(prioritizedHints, footerBudget);
 
     const inspector = selectedProvider ? formatInspectorLines(selectedProvider) : null;
