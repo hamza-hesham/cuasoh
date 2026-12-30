@@ -1,12 +1,20 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import TextInput from './TextInput.js';
 import { AddProviderWizard } from './AddProviderWizard.js';
 import { ModelSelector } from './ModelSelector.js';
 import { useProviderManager, type ManagedProvider } from '../hooks/useProviderManager.js';
 import { useListSearch } from '../hooks/useListSearch.js';
-import { SearchField } from './ui/SearchField.js';
+import { handleListNavKey, useListCursor } from '../hooks/useListCursor.js';
+import {
+    clipText,
+    computeViewLayout,
+    computeVisibleRowWindow,
+    formatScrollPosition,
+    HighlightedText,
+    ViewFrame,
+    type FooterHint,
+} from './ui/ViewFrame.js';
 import type { ModelInfo } from '../providers/types.js';
 import { COLORS } from '../constants/theme.js';
 
@@ -31,11 +39,105 @@ interface ActivationErrorState {
     message: string;
 }
 
+interface PrioritizedHint {
+    hint: FooterHint;
+    /** Lower values are dropped first when horizontal footer space is tight. */
+    priority: number;
+}
+
 const providerSearchTerms = (p: ManagedProvider): readonly (string | undefined)[] => [
     p.displayName,
     p.name,
     p.config.baseUrl,
 ];
+
+function hintsDisplayWidth(items: readonly FooterHint[]): number {
+    return items.reduce((sum, item, idx) => sum + (idx > 0 ? 3 : 0) + item.key.length + 1 + item.label.length, 0);
+}
+
+/**
+ * Drops lowest-priority middle hints first when `maxWidth` is tight so primary
+ * actions and the trailing `Esc` hint remain visible on narrow terminals.
+ */
+function selectFooterHints(items: readonly PrioritizedHint[], maxWidth: number): FooterHint[] {
+    const remaining = [...items];
+    while (remaining.length > 1 && hintsDisplayWidth(remaining.map((entry) => entry.hint)) > maxWidth) {
+        let lowestIdx = -1;
+        let lowestPriority = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < remaining.length; i++) {
+            const p = remaining[i]!.priority;
+            if (p < lowestPriority) {
+                lowestPriority = p;
+                lowestIdx = i;
+            }
+        }
+        if (lowestIdx < 0) break;
+        remaining.splice(lowestIdx, 1);
+    }
+    return remaining.map((entry) => entry.hint);
+}
+
+function ProviderRow({
+    provider,
+    isSelected,
+    isTesting,
+    isEditing,
+    highlightTokens,
+    innerWidth,
+}: {
+    provider: ManagedProvider;
+    isSelected: boolean;
+    isTesting: boolean;
+    isEditing: boolean;
+    highlightTokens: readonly string[];
+    innerWidth: number;
+}) {
+    const statusText = isTesting
+        ? 'testing…'
+        : isEditing
+            ? 'editing'
+            : provider.isActive
+                ? 'active'
+                : provider.isConfigured
+                    ? 'configured'
+                    : 'not configured';
+    const statusColor = isTesting ? COLORS.focus : provider.isActive ? COLORS.plan : COLORS.muted;
+    const activeBadge = provider.isActive ? ' ●' : '';
+    const maxNameLen = Math.max(8, innerWidth - (2 + activeBadge.length) - (statusText.length + 1));
+    const clippedName = clipText(provider.displayName, maxNameLen);
+
+    return (
+        <Box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
+            <Box flexDirection="row" flexShrink={1}>
+                <Text color={isSelected ? COLORS.focus : COLORS.muted} bold={isSelected}>
+                    {isSelected ? '› ' : '  '}
+                </Text>
+                <HighlightedText text={clippedName} tokens={highlightTokens} selected={isSelected} />
+                {activeBadge ? <Text color={COLORS.plan}>{activeBadge}</Text> : null}
+            </Box>
+            <Box flexDirection="row" flexShrink={0}>
+                <Text bold={provider.isActive} color={statusColor}>
+                    {statusText}
+                </Text>
+            </Box>
+        </Box>
+    );
+}
+
+function formatInspectorLines(provider: ManagedProvider): { line1: string; line2: string } {
+    const kind = provider.isBuiltIn ? 'built-in' : 'custom';
+    const baseUrl = provider.config.baseUrl || provider.builtInConfig?.baseUrl;
+    const line1 = [kind, provider.name, baseUrl].filter(Boolean).join(' · ');
+
+    const effectiveKey = provider.config.apiKey || provider.builtInConfig?.apiKey;
+    const effectiveModels = provider.config.customModels || provider.builtInConfig?.customModels;
+    const line2Parts: string[] = [];
+    if (effectiveKey) line2Parts.push(`key ••••${effectiveKey.slice(-4)}`);
+    if (effectiveModels) line2Parts.push(`models: ${effectiveModels}`);
+    const line2 = line2Parts.length > 0 ? line2Parts.join(' · ') : ' ';
+
+    return { line1, line2 };
+}
 
 export function ProviderManager({
     activeProvider,
@@ -48,8 +150,6 @@ export function ProviderManager({
 }: ProviderManagerProps) {
     const {
         providers,
-        selectedIndex,
-        setSelectedIndex,
         editingProvider,
         setEditingProvider,
         testingProvider,
@@ -73,51 +173,84 @@ export function ProviderManager({
 
     const termHeight = terminalHeight;
     const termWidth = terminalWidth;
-    const scrollRef = useRef<ScrollViewRef>(null);
-    const [scrollOffset, setScrollOffset] = useState(0);
-    const [contentHeight, setContentHeight] = useState(0);
-    const [viewportHeight, setViewportHeight] = useState(0);
     const [activation, setActivation] = useState<ActivationState | null>(null);
     const [activationLoading, setActivationLoading] = useState<string | null>(null);
     const [activationError, setActivationError] = useState<ActivationErrorState | null>(null);
 
     const providerSearch = useListSearch<ManagedProvider>(providers, providerSearchTerms, { exitOnReturn: true });
     const filteredProviders = providerSearch.filteredItems;
+    const hasQuery = providerSearch.query.trim().length > 0;
+    const highlightTokens = useMemo(
+        () => providerSearch.query.trim().toLowerCase().split(/\s+/).filter(Boolean),
+        [providerSearch.query],
+    );
 
-    // The selection always points at an entry of the filtered list.
-    const selectedProvider = filteredProviders[selectedIndex];
+    const cursor = useListCursor({
+        items: filteredProviders,
+        getKey: (p) => p.name,
+        isActive: (p) => p.isActive,
+        followActive: !hasQuery,
+    });
+    const selectedProvider = cursor.item;
 
-    // Re-measure on terminal resize
-    useEffect(() => {
-        scrollRef.current?.remeasure();
-    }, [terminalHeight, terminalWidth]);
+    const hasInspectorTray = Boolean(selectedProvider);
+    const mainLayout = computeViewLayout({
+        terminalWidth: termWidth,
+        terminalHeight: termHeight,
+        hasSearch: true,
+        hasFooter: true,
+        extraChromeRows: hasInspectorTray ? 3 : 0,
+    });
 
-    // Keep the selected provider in view when selection changes
-    useEffect(() => {
-        const ref = scrollRef.current;
-        if (!ref) return;
-        const pos = ref.getItemPosition(selectedIndex);
-        if (!pos) return;
-        const vh = ref.getViewportHeight();
-        const current = ref.getScrollOffset();
-        if (pos.top < current) {
-            ref.scrollTo(pos.top);
-        } else if (pos.top + pos.height > current + vh) {
-            ref.scrollTo(pos.top + pos.height - vh);
+    const startActivation = async (provider: ManagedProvider) => {
+        setActivationLoading(provider.name);
+        setActivationError(null);
+        try {
+            let models: ModelInfo[] = [];
+            let fetchError: string | null = null;
+            try {
+                const { getProvider } = await import('../providers/registry.js');
+                models = await getProvider(provider.name).listModels(provider.config, { purpose: 'chat' });
+            } catch (err: any) {
+                fetchError = err?.message || String(err);
+            }
+            if (models.length === 0 && provider.config.customModels) {
+                models = provider.config.customModels
+                    .split(',')
+                    .map((m) => m.trim())
+                    .filter(Boolean)
+                    .map((name) => ({ name }));
+            }
+            if (models.length === 0) {
+                const { getRegistryProviderModels } = await import('../helpers/providerRegistry.js');
+                const regModels = getRegistryProviderModels(provider.name, 'chat');
+                if (regModels.length > 0) {
+                    models = regModels.map((name) => ({ name }));
+                }
+            }
+            // Duplicate ids break React keys and make rows vanish
+            const seen = new Set<string>();
+            models = models.filter((m) => m.name && !seen.has(m.name) && seen.add(m.name));
+            if (models.length === 0) {
+                // Surface the failure instead of silently activating
+                setActivationError({
+                    provider,
+                    message: fetchError ?? 'The endpoint returned no models and no custom models are configured.',
+                });
+                return;
+            }
+            setActivation({ provider, models, fetchFailed: !!fetchError });
+        } finally {
+            setActivationLoading(null);
         }
-    }, [selectedIndex, filteredProviders.length]);
-
-    // Keep the selection valid when the provider filter changes.
-    useEffect(() => {
-        setSelectedIndex((prev) => Math.min(prev, Math.max(0, filteredProviders.length - 1)));
-    }, [filteredProviders.length, setSelectedIndex]);
+    };
 
     // Handle keyboard input
     useInput((input, key) => {
         if (editingProvider || showAddProvider || activation) return; // Sub-views handle their own input
         if (deleteConfirm) {
             if (input === 'y' || input === 'Y') {
-                deleteProvider(deleteConfirm);
+                void deleteProvider(deleteConfirm);
             } else if (input === 'n' || input === 'N' || key.escape) {
                 setDeleteConfirm(null);
             }
@@ -142,89 +275,57 @@ export function ProviderManager({
             // Fetch in progress — swallow keys until the picker opens
             return;
         }
-        // The search field swallows its own keys so hotkeys stay inert while typing.
+
         const outcome = providerSearch.handleSearchKey(input, key);
         if (outcome === 'query_changed') {
-            setSelectedIndex(0);
+            cursor.reset();
             return;
         }
         if (outcome === 'handled') {
             return;
         }
+
+        if (handleListNavKey(input, key, cursor, Math.max(1, mainLayout.bodyMaxRows - 2))) {
+            return;
+        }
+
+        // Keep hotkeys inert while typing a search query.
+        if (providerSearch.isSearching) {
+            return;
+        }
+
+        if (key.escape) {
+            onClose();
+            return;
+        }
+        if (key.return && selectedProvider) {
+            setEditingProvider(selectedProvider.name);
+            return;
+        }
+        if (key.ctrl || key.meta) {
+            return;
+        }
+
         if (input === 'n') {
             setShowAddProvider(true);
             return;
         }
-
-        if (key.upArrow && selectedIndex > 0) {
-            setSelectedIndex(selectedIndex - 1);
-        }
-        if (key.downArrow && selectedIndex < filteredProviders.length - 1) {
-            setSelectedIndex(selectedIndex + 1);
-        }
-        if (key.return && selectedProvider) {
-            setEditingProvider(selectedProvider.name);
-        }
-        if (key.escape) {
-            onClose();
-        }
-        // Hotkeys - use input for character keys
         if (input === 't' && selectedProvider) {
-            testProvider(selectedProvider.name);
+            void testProvider(selectedProvider.name);
+            return;
         }
         if (input === 'a' && selectedProvider) {
             void startActivation(selectedProvider);
+            return;
         }
         if (input === 'd' && selectedProvider && !selectedProvider.isBuiltIn) {
             setDeleteConfirm(selectedProvider.name);
+            return;
         }
         if (input === 'e' && selectedProvider) {
             setEditingProvider(selectedProvider.name);
         }
     }, { isActive: !editingProvider && !showAddProvider && !activation });
-
-    const startActivation = async (provider: ManagedProvider) => {
-        setActivationLoading(provider.name);
-        setActivationError(null);
-        try {
-            let models: ModelInfo[] = [];
-            let fetchError: string | null = null;
-            try {
-                const { getProvider } = await import('../providers/registry.js');
-                models = await getProvider(provider.name).listModels(provider.config, { purpose: 'chat' });
-            } catch (err: any) {
-                fetchError = err?.message || String(err);
-            }
-            if (models.length === 0 && provider.config.customModels) {
-                models = provider.config.customModels
-                    .split(',')
-                    .map(m => m.trim())
-                    .filter(Boolean)
-                    .map(name => ({ name }));
-            }
-            if (models.length === 0) {
-                const { getRegistryProviderModels } = await import('../helpers/providerRegistry.js');
-                const regModels = getRegistryProviderModels(provider.name, 'chat');
-                if (regModels.length > 0) {
-                    models = regModels.map(name => ({ name }));
-                }
-            }
-            // Duplicate ids break React keys and make rows vanish
-            const seen = new Set<string>();
-            models = models.filter(m => m.name && !seen.has(m.name) && seen.add(m.name));
-            if (models.length === 0) {
-                // Surface the failure instead of silently activating
-                setActivationError({
-                    provider,
-                    message: fetchError ?? 'The endpoint returned no models and no custom models are configured.',
-                });
-                return;
-            }
-            setActivation({ provider, models, fetchFailed: !!fetchError });
-        } finally {
-            setActivationLoading(null);
-        }
-    };
 
     // Render add-provider wizard as a separate full-viewport view
     if (showAddProvider) {
@@ -250,7 +351,7 @@ export function ProviderManager({
 
     // Render provider edit as a separate full-viewport view
     if (editingProvider) {
-        const editingP = providers.find(p => p.name === editingProvider);
+        const editingP = providers.find((p) => p.name === editingProvider);
         if (!editingP) return null;
         return (
             <ProviderConfigView
@@ -266,28 +367,37 @@ export function ProviderManager({
         );
     }
 
-    const canScrollUp = scrollOffset > 0;
-    const canScrollDown = contentHeight - scrollOffset > viewportHeight;
-
-    // Render activation fetch state — manager sub-view style, but fluid height
+    // Render activation fetch state
     if (activationLoading) {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={2} paddingY={1}>
-                <Text bold color={COLORS.focus}>Activate: {activationLoading}</Text>
+            <ViewFrame
+                title={`Activate ${activationLoading}`}
+                maxWidth={72}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+            >
                 <Text color={COLORS.focus}>Fetching models…</Text>
-            </Box>
+            </ViewFrame>
         );
     }
 
     // Render activation fetch failure — explicit, with opt-in activation
     if (activationError) {
         return (
-            <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.danger} paddingX={2} paddingY={1}>
-                <Text bold color={COLORS.danger}>Failed to fetch models from "{activationError.provider.displayName}"</Text>
-                <Text color="gray">{activationError.message}</Text>
-                <Text> </Text>
-                <Text color={COLORS.muted}><Text bold>Enter</Text> activate anyway (model unchanged) · <Text bold>Esc</Text> cancel</Text>
-            </Box>
+            <ViewFrame
+                title={`Activation failed: ${activationError.provider.displayName}`}
+                titleColor={COLORS.danger}
+                borderColor={COLORS.danger}
+                maxWidth={76}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                footerHints={[
+                    { key: 'Enter', label: 'activate anyway' },
+                    { key: 'Esc', label: 'cancel' },
+                ]}
+            >
+                <Text color={COLORS.muted} wrap="wrap">{activationError.message}</Text>
+            </ViewFrame>
         );
     }
 
@@ -314,123 +424,161 @@ export function ProviderManager({
         );
     }
 
-    // Render test result modal
-    if (testResult) {
+    // Render delete confirmation card
+    if (deleteConfirm) {
+        const target = providers.find((p) => p.name === deleteConfirm);
+        const label = target && target.displayName !== deleteConfirm
+            ? `${target.displayName} (${deleteConfirm})`
+            : deleteConfirm;
         return (
-            <Box flexDirection="column" width={termWidth - 4} height={termHeight - 4} paddingX={2} paddingY={2} borderStyle="single" borderLeft={false} borderRight={false} borderColor={testResult.success ? COLORS.plan : COLORS.danger}>
-                <Text bold color={testResult.success ? COLORS.plan : COLORS.danger}>
-                    {testResult.success ? 'Connection Successful' : 'Connection Failed'}
+            <ViewFrame
+                title="Delete provider"
+                titleColor={COLORS.danger}
+                borderColor={COLORS.danger}
+                maxWidth={72}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                footerHints={[
+                    { key: 'y', label: 'delete' },
+                    { key: 'n', label: 'cancel' },
+                    { key: 'Esc', label: 'cancel' },
+                ]}
+            >
+                <Text wrap="wrap">Delete provider "{label}"?</Text>
+                <Text color={COLORS.muted} wrap="wrap">
+                    This removes it from config and registry. Built-in providers cannot be deleted.
                 </Text>
-                <Text>{testResult.message}</Text>
-                {testResult.models && testResult.models.length > 0 && (
-                    <Box flexDirection="column">
-                        <Text bold>Models:</Text>
-                        {(() => {
-                            const maxModelWidth = Math.max(16, termWidth - 16);
-                            return testResult.models.slice(0, 10).map((m, idx) => {
-                                const s = m.displayName || m.name;
-                                const label = s.length > maxModelWidth ? s.slice(0, maxModelWidth - 1) + '…' : s;
-                                return (
-                                    <Text key={`${idx}-${m.name}`} color="gray">  - {label}</Text>
-                                );
-                            });
-                        })()}
-                        {testResult.models.length > 10 && <Text color="gray">  ... and {testResult.models.length - 10} more</Text>}
-                    </Box>
-                )}
-                <Text color="gray">Press any key to dismiss</Text>
-            </Box>
+            </ViewFrame>
         );
     }
 
+    // Render test result modal
+    if (testResult) {
+        const borderAndTitleColor = testResult.success ? COLORS.plan : COLORS.danger;
+        return (
+            <ViewFrame
+                title={testResult.success ? 'Connection Successful' : 'Connection Failed'}
+                titleColor={borderAndTitleColor}
+                borderColor={borderAndTitleColor}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                footerHints={[{ key: 'any key', label: 'dismiss' }]}
+            >
+                {(layout) => {
+                    const models = testResult.models ?? [];
+                    if (models.length === 0) {
+                        return <Text wrap="wrap">{testResult.message}</Text>;
+                    }
+                    const modelListBudget = Math.max(1, layout.bodyMaxRows - 2);
+                    const hasOverflow = models.length > modelListBudget;
+                    const shownCount = hasOverflow ? Math.max(1, modelListBudget - 1) : models.length;
+                    const overflowCount = models.length - shownCount;
+                    return (
+                        <Box flexDirection="column">
+                            <Text wrap="truncate-end">{clipText(testResult.message, layout.innerWidth)}</Text>
+                            <Text bold color={COLORS.muted}>Models:</Text>
+                            {models.slice(0, shownCount).map((m, idx) => (
+                                <Text key={`${idx}-${m.name}`} color={COLORS.muted} wrap="truncate-end">
+                                    {clipText(`  - ${m.displayName || m.name}`, layout.innerWidth)}
+                                </Text>
+                            ))}
+                            {overflowCount > 0 ? (
+                                <Text color={COLORS.muted} wrap="truncate-end">
+                                    {clipText(`  … and ${overflowCount} more`, layout.innerWidth)}
+                                </Text>
+                            ) : null}
+                        </Box>
+                    );
+                }}
+            </ViewFrame>
+        );
+    }
+
+    const { startRow, endRow } = computeVisibleRowWindow(
+        filteredProviders,
+        cursor.index,
+        mainLayout.bodyMaxRows,
+    );
+    const visibleProviders = filteredProviders.slice(startRow, endRow);
+    const footerRight = formatScrollPosition(
+        cursor.index,
+        filteredProviders.length,
+        startRow > 0,
+        endRow < filteredProviders.length,
+    );
+    const footerBudget = Math.max(10, mainLayout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+
+    const prioritizedHints: PrioritizedHint[] = filteredProviders.length > 0
+        ? [
+            { hint: { key: '↑↓', label: 'move' }, priority: 5 },
+            { hint: { key: 'Enter', label: 'edit' }, priority: 6 },
+            { hint: { key: 't', label: 'test' }, priority: 3 },
+            { hint: { key: 'a', label: 'activate' }, priority: 4 },
+            { hint: { key: 'n', label: 'add' }, priority: 2 },
+            { hint: { key: 'd', label: 'delete' }, priority: 1 },
+            { hint: { key: '/', label: 'filter' }, priority: 1 },
+            { hint: { key: 'Esc', label: hasQuery ? 'clear' : 'close' }, priority: 10 },
+        ]
+        : [
+            { hint: { key: 'n', label: 'add' }, priority: 4 },
+            { hint: { key: 'Esc', label: hasQuery ? 'clear' : 'close' }, priority: 10 },
+        ];
+    const footerHints = selectFooterHints(prioritizedHints, footerBudget);
+
+    const inspector = selectedProvider ? formatInspectorLines(selectedProvider) : null;
+
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between">
-                <Text bold>Provider Manager ({providers.length})</Text>
-                <Box>
-                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
-                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
-                </Box>
-            </Box>
-
-            <SearchField
-                query={providerSearch.query}
-                isSearching={providerSearch.isSearching}
-                placeholder="search providers"
-                matchCount={filteredProviders.length}
-                totalCount={providers.length}
-            />
-
-            <Box flexDirection="column" overflow="hidden" height={Math.max(5, termHeight - 12)}>
-                <ScrollView
-                    ref={scrollRef}
-                    onScroll={setScrollOffset}
-                    onContentHeightChange={(h) => setContentHeight(h)}
-                    onViewportSizeChange={(s) => setViewportHeight(s.height)}
-                >
+        <ViewFrame
+            title="Provider Manager"
+            search={{
+                query: providerSearch.query,
+                active: providerSearch.isSearching,
+                placeholder: 'press / to filter providers…',
+                countText: hasQuery ? `${filteredProviders.length}/${providers.length}` : `${providers.length}`,
+            }}
+            footerHints={footerHints}
+            footerRight={footerRight}
+            terminalWidth={termWidth}
+            terminalHeight={termHeight}
+            extraChromeRows={hasInspectorTray ? 3 : 0}
+        >
+            {(layout) => (
+                <>
                     {providers.length === 0 ? (
                         <Text color={COLORS.muted}>No providers found.</Text>
                     ) : filteredProviders.length === 0 ? (
-                        <Text color={COLORS.muted}>No providers match "{providerSearch.query}".</Text>
+                        <Text color={COLORS.muted} wrap="truncate-end">
+                            {clipText(`No providers match "${providerSearch.query.trim()}".`, layout.innerWidth)}
+                        </Text>
                     ) : (
-                        filteredProviders.map((p, idx) => {
-                            const isSelected = idx === selectedIndex;
-                            const testing = testingProvider === p.name;
-                            const editing = editingProvider === p.name;
-
-                            const nameColWidth = Math.min(28, Math.max(12, termWidth - 26));
-                            const maxDetailWidth = Math.max(20, termWidth - 8);
-                            const clip = (s: string) => s.length > maxDetailWidth ? s.slice(0, maxDetailWidth - 3) + '...' : s;
-
-                            return (
-                                <Box key={p.name} flexDirection="column">
-                                    <Box flexDirection="row">
-                                        <Text color={isSelected ? COLORS.focus : 'gray'}>{isSelected ? '› ' : '  '}</Text>
-                                        <Box width={nameColWidth}>
-                                            <Text bold={isSelected || p.isActive} {...(isSelected ? { color: COLORS.focus } : {})}>
-                                                {p.displayName.length > nameColWidth ? p.displayName.slice(0, nameColWidth - 1) + '…' : p.displayName}
-                                            </Text>
-                                        </Box>
-                                        <Text bold={p.isActive} color={testing ? COLORS.focus : p.isActive ? COLORS.plan : COLORS.muted}>
-                                            {testing ? 'testing…' : editing ? 'editing' : p.isActive ? '● active' : p.isConfigured ? 'configured' : 'not configured'}
-                                        </Text>
-                                        {testing && <Text color={COLORS.muted}> ⋯</Text>}
-                                    </Box>
-                                    {isSelected && (
-                                        <Box flexDirection="column" paddingLeft={2} paddingBottom={1}>
-                                            {(!p.isBuiltIn || p.name !== p.displayName) && (
-                                                <Text color="gray">{clip(`${p.isBuiltIn ? 'built-in' : 'custom'} · ${p.name}`)}</Text>
-                                            )}
-                                            {p.config.baseUrl && <Text color="gray">{clip(p.config.baseUrl)}</Text>}
-                                            {(p.config.apiKey || p.builtInConfig?.apiKey) && (
-                                                <Text color="gray">key ••••{(p.config.apiKey ?? p.builtInConfig?.apiKey ?? '').slice(-4)}</Text>
-                                            )}
-                                            {p.config.customModels && <Text color="gray">{clip(`models: ${p.config.customModels}`)}</Text>}
-                                        </Box>
-                                    )}
-                                </Box>
-                            );
-                        })
+                        visibleProviders.map((p) => (
+                            <ProviderRow
+                                key={p.name}
+                                provider={p}
+                                isSelected={p.name === selectedProvider?.name}
+                                isTesting={testingProvider === p.name}
+                                isEditing={editingProvider === p.name}
+                                highlightTokens={highlightTokens}
+                                innerWidth={layout.innerWidth}
+                            />
+                        ))
                     )}
-                </ScrollView>
-            </Box>
-
-            {/* Delete confirmation */}
-            {deleteConfirm && (
-                <Box flexDirection="column" borderStyle="round" borderColor={COLORS.danger} paddingX={1}>
-                    <Text bold color={COLORS.danger}>Delete provider "{deleteConfirm}"?</Text>
-                    <Text color="gray">This will remove it from config and registry. Built-in providers cannot be deleted.</Text>
-                    <Box flexDirection="row">
-                        <Text bold>[y] Yes</Text>
-                        <Text color={COLORS.muted}>  [n] No</Text>
-                    </Box>
-                </Box>
+                    {inspector ? (
+                        <Box flexDirection="column" flexShrink={0}>
+                            <Text color={COLORS.border} dimColor wrap="truncate-end">
+                                {'─'.repeat(layout.innerWidth)}
+                            </Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText(inspector.line1, layout.innerWidth)}
+                            </Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText(inspector.line2, layout.innerWidth)}
+                            </Text>
+                        </Box>
+                    ) : null}
+                </>
             )}
-
-            <Box flexDirection="row">
-                <Text color={COLORS.muted} wrap="truncate-end">↑↓ navigate · <Text bold>Enter</Text> edit · <Text bold>t</Text> test · <Text bold>a</Text> activate · <Text bold>n</Text> add · <Text bold>d</Text> delete · <Text bold>/</Text> search · <Text bold>Esc</Text> close</Text>
-            </Box>
-        </Box>
+        </ViewFrame>
     );
 }
 
@@ -443,7 +591,13 @@ interface ProviderConfigViewProps {
     terminalWidth: number;
 }
 
-export function ProviderConfigView({ provider, onDone, onClose, terminalHeight }: ProviderConfigViewProps) {
+export function ProviderConfigView({
+    provider,
+    onDone,
+    onClose,
+    terminalHeight,
+    terminalWidth,
+}: ProviderConfigViewProps) {
     const [apiKey, setApiKey] = useState(provider.config.apiKey || '');
     const [baseUrl, setBaseUrl] = useState(provider.config.baseUrl || '');
     const [customModels, setCustomModels] = useState(provider.config.customModels || '');
@@ -473,7 +627,7 @@ export function ProviderConfigView({ provider, onDone, onClose, terminalHeight }
         };
         setSaving(true);
         setSaveError(null);
-        onDone(cfg).catch(err => {
+        onDone(cfg).catch((err) => {
             setSaving(false);
             setSaveError(err.message || String(err));
         });
@@ -492,32 +646,47 @@ export function ProviderConfigView({ provider, onDone, onClose, terminalHeight }
         }
     });
 
+    const subtitle = saveError ? (
+        <Text color={COLORS.danger} wrap="truncate-end">{saveError}</Text>
+    ) : saving ? (
+        <Text color={COLORS.muted}>Saving…</Text>
+    ) : undefined;
+
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} width="100%" height={Math.max(10, terminalHeight - 4)} paddingX={1} paddingY={1}>
-            <Text bold color={COLORS.focus}>Edit: {provider.displayName} ({provider.name})</Text>
-            <Text color={saveError ? COLORS.danger : COLORS.muted} wrap="truncate-end">
-                {saveError || (saving ? 'Saving…' : 'Tab/↑↓ switch fields · Enter save · Esc cancel')}
-            </Text>
-            {fields.map((f, i) => (
-                <Box key={f} flexDirection="column" marginTop={i === 0 ? 1 : 0}>
-                    <Text color={i === field ? COLORS.focus : 'gray'} bold={i === field}>
-                        {i === field ? '› ' : '  '}{labels[i]}:
-                    </Text>
-                    <Box paddingLeft={2} flexDirection="row">
-                        <TextInput
-                            value={values[i]!}
-                            onChange={(next) => {
-                                setters[i]!(next);
-                                setSaveError(null);
-                            }}
-                            onSubmit={(val) => handleSave(i, val)}
-                            placeholder={placeholders[i]!}
-                            focus={i === field && !saving}
-                            showCursor={i === field && !saving}
-                        />
+        <ViewFrame
+            title={`Edit: ${provider.displayName} (${provider.name})`}
+            subtitle={subtitle}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            footerHints={[
+                { key: 'Tab/↑↓', label: 'switch' },
+                { key: 'Enter', label: 'save' },
+                { key: 'Esc', label: 'cancel' },
+            ]}
+        >
+            {fields.map((f, i) => {
+                const focused = i === field;
+                return (
+                    <Box key={f} flexDirection="column" marginTop={i === 0 ? 0 : 1}>
+                        <Text color={focused ? COLORS.focus : COLORS.muted} bold={focused}>
+                            {focused ? '› ' : '  '}{labels[i]}:
+                        </Text>
+                        <Box paddingLeft={2} flexDirection="row">
+                            <TextInput
+                                value={values[i]!}
+                                onChange={(next) => {
+                                    setters[i]!(next);
+                                    setSaveError(null);
+                                }}
+                                onSubmit={(val) => handleSave(i, val)}
+                                placeholder={placeholders[i]!}
+                                focus={focused && !saving}
+                                showCursor={focused && !saving}
+                            />
+                        </Box>
                     </Box>
-                </Box>
-            ))}
-        </Box>
+                );
+            })}
+        </ViewFrame>
     );
 }
