@@ -22,6 +22,67 @@ describe('sanitizeOutput', () => {
         expect(cleaned).toBe('Downloading: 100%\nDone!');
     });
 
+    it('preserves CRLF line endings', () => {
+        expect(sanitizeOutput('a\r\nb')).toBe('a\r\nb');
+        expect(sanitizeOutput('a\r\n')).toBe('a\r\n');
+    });
+
+    it('collapses bare CR overwrites while preserving CRLF', () => {
+        expect(sanitizeOutput('a\rb\r\nc')).toBe('b\r\nc');
+        expect(sanitizeOutput('a\r\r\nb')).toBe('\r\nb');
+    });
+
+    it('removes a trailing bare CR at EOF', () => {
+        expect(sanitizeOutput('a\r')).toBe('');
+    });
+
+    it('leaves multi-line strings without carriage returns unchanged', () => {
+        const text = 'line one\nline two\nline three';
+        expect(sanitizeOutput(text)).toBe(text);
+    });
+
+    it('handles a 1,000,000-char line without CR in linear time', () => {
+        const longLine = 'a'.repeat(1_000_000);
+        const started = performance.now();
+        const cleaned = sanitizeOutput(longLine);
+        const elapsed = performance.now() - started;
+
+        expect(cleaned).toBe(longLine);
+        expect(elapsed).toBeLessThan(500);
+    });
+
+    it('handles a 1,000,000-char CRLF line in linear time', () => {
+        const line = 'a'.repeat(1_000_000) + '\r\n';
+        const started = performance.now();
+        const cleaned = sanitizeOutput(line);
+        const elapsed = performance.now() - started;
+
+        expect(cleaned).toBe(line);
+        expect(elapsed).toBeLessThan(500);
+    });
+
+    it('strips charset selection sequences', () => {
+        expect(sanitizeOutput('a\x1b(Ab\x1b)0c')).toBe('abc');
+    });
+
+    it('strips OSC sequences and leaves unclosed ones intact', () => {
+        expect(sanitizeOutput('a\x1b]0;title\x07b')).toBe('ab');
+        expect(sanitizeOutput('\x1b]unclosed\x1b[31mred\x1b[0m')).toBe('\x1b]unclosedred');
+        expect(sanitizeOutput('a\x1b]closed\x07b\x1b]unclosed\x1b]still')).toBe(
+            'ab\x1b]unclosed\x1b]still'
+        );
+    });
+
+    it('does not rescan unclosed OSC sequences quadratically', () => {
+        const input = '\x1b]'.repeat(500_000);
+        const started = performance.now();
+        const cleaned = sanitizeOutput(input);
+        const elapsed = performance.now() - started;
+
+        expect(cleaned).toBe(input);
+        expect(elapsed).toBeLessThan(500);
+    });
+
     it('deduplicates consecutive identical lines with repeat count', () => {
         const noisy = [
             'Normal line',

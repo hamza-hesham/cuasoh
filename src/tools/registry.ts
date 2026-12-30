@@ -194,11 +194,13 @@ export class ToolRegistry {
         const startTime = Date.now();
         const result = await this.run(name, args, ctx, confirm);
         const finalized = await this.finalize(name, result, ctx);
+        const durationMs = Date.now() - startTime;
+        // Keep telemetry and returned metadata aligned on total dispatch time (including finalize).
+        finalized.metadata = { ...finalized.metadata, durationMs };
 
         const session = sessionStore.getSnapshot();
         const sessionId = ctx.sessionId ?? session?.id;
         const projectPath = session?.rootPath;
-        const durationMs = finalized.metadata?.durationMs ?? (Date.now() - startTime);
         const guardVerdict = finalized.metadata?.guardVerdict;
         const classifierTier = finalized.metadata?.classifierTier ?? guardVerdict?.tier;
         const classifierCategory = finalized.metadata?.classifierCategory ?? guardVerdict?.category;
@@ -237,8 +239,6 @@ export class ToolRegistry {
             };
         }
 
-        const startTime = Date.now();
-
         // 1. Parse / coerce arguments
         let coercedArgs: Record<string, any>;
         if (spec.parse) {
@@ -266,7 +266,6 @@ export class ToolRegistry {
                 content: verdict.reason,
                 status: "denied",
                 metadata: {
-                    durationMs: Date.now() - startTime,
                     ...guardMetadata,
                 },
             };
@@ -293,7 +292,6 @@ export class ToolRegistry {
                             content: `Tool execution cancelled by user${reasonDetail}`,
                             status: "denied",
                             metadata: {
-                                durationMs: Date.now() - startTime,
                                 ...guardMetadata,
                             },
                         };
@@ -303,7 +301,6 @@ export class ToolRegistry {
                         content: verdict.reason,
                         status: "denied",
                         metadata: {
-                            durationMs: Date.now() - startTime,
                             ...guardMetadata,
                         },
                     };
@@ -325,10 +322,9 @@ export class ToolRegistry {
         try {
             const result = await spec.handler(coercedArgs, handlerCtx);
 
-            // Attach timing and guard verdict
+            // Attach guard verdict; dispatch() stamps total duration after finalize.
             result.metadata = {
                 ...result.metadata,
-                durationMs: Date.now() - startTime,
                 ...guardMetadata,
             };
 
@@ -343,7 +339,6 @@ export class ToolRegistry {
                 content,
                 status: "error",
                 metadata: {
-                    durationMs: Date.now() - startTime,
                     ...guardMetadata,
                 },
             };

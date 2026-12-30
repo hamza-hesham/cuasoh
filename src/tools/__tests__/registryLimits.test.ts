@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ToolRegistry } from '../registry.js';
 import { ToolError } from '../types.js';
 
@@ -94,6 +94,36 @@ describe('ToolRegistry Limits & Finalize', () => {
 
         const result = await registry.dispatch('verbatim_tool', {}, {});
         expect(result.content).toBe('\x1b[31mred\x1b[0m\nfoo\rbar\nsame\nsame\nbad\uFFFDsurrogate');
+    });
+
+    it('includes finalize time in returned result metadata duration', async () => {
+        let now = 1_000;
+        const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+        try {
+            registry.setGlobalPolicy({ maxChars: 500, spill: false });
+            registry.register({
+                name: 'slow_finalize_tool',
+                description: 'Advances clock during sanitization',
+                parameters: { type: 'object', properties: {} },
+                output: { maxChars: 500, spill: false },
+                handler: () => ({
+                    // Simulate time spent inside finalize()/sanitizeOutput().
+                    content: {
+                        toWellFormed: () => {
+                            now += 500;
+                            return 'ok';
+                        },
+                    } as unknown as string,
+                    status: 'success',
+                }),
+            });
+
+            const result = await registry.dispatch('slow_finalize_tool', {}, {});
+            expect(result.content).toBe('ok');
+            expect(result.metadata?.durationMs).toBe(500);
+        } finally {
+            nowSpy.mockRestore();
+        }
     });
 
     it('omits empty numeric strings instead of coercing them to 0', async () => {
