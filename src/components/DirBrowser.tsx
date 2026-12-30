@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as path from 'path';
-import { Box, Text, useInput } from 'ink';
-import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import { SearchField } from './ui/SearchField.js';
-import { filterBySearch } from '../helpers/search.js';
+import { Box, Text, useInput, type Key } from 'ink';
 import { COLORS } from '../constants/theme.js';
+import { filterBySearch } from '../helpers/search.js';
 import {
     formatPath,
     homeDir,
@@ -13,6 +11,17 @@ import {
     startSystemDirSearch,
     type DirEntry,
 } from '../hooks/useDirectoryBrowser.js';
+import { handleListNavKey, useListCursor } from '../hooks/useListCursor.js';
+import { isTerminalControlInput, stripTerminalEscapes } from './TextInput.js';
+import {
+    clipText,
+    computeViewLayout,
+    computeVisibleRowWindow,
+    formatScrollPosition,
+    HighlightedText,
+    ViewFrame,
+    type FooterHint,
+} from './ui/ViewFrame.js';
 
 interface DirBrowserProps {
     /** Directory the browser starts in — the project root is the relevant neighborhood. */
@@ -27,6 +36,41 @@ interface DirBrowserProps {
 }
 
 const entryTerms = (e: DirEntry): readonly (string | undefined)[] => [e.name, e.absolutePath];
+const getEntryKey = (e: DirEntry): string => e.absolutePath;
+
+/**
+ * Drops lowest-priority (highest priority number) hints from right to left
+ * until the rendered footer fits within `maxWidth`, preserving display order
+ * and priority-0 hints (such as primary actions and `Esc`).
+ */
+export function fitPrioritizedFooterHints(
+    items: ReadonlyArray<{ hint: FooterHint; priority: number }>,
+    maxWidth: number,
+): FooterHint[] {
+    const kept = items.map(() => true);
+    const calcWidth = () => {
+        let width = 0;
+        let count = 0;
+        for (let i = 0; i < items.length; i++) {
+            if (!kept[i]) continue;
+            const h = items[i]!.hint;
+            width += (count > 0 ? 3 : 0) + h.key.length + 1 + h.label.length;
+            count++;
+        }
+        return width;
+    };
+
+    const dropOrder = items
+        .map((item, idx) => ({ idx, priority: item.priority }))
+        .filter((x) => x.priority > 0)
+        .sort((a, b) => b.priority - a.priority || b.idx - a.idx);
+
+    for (const candidate of dropOrder) {
+        if (calcWidth() <= maxWidth) break;
+        kept[candidate.idx] = false;
+    }
+    return items.filter((_, i) => kept[i]).map((item) => item.hint);
+}
 
 /**
  * Filesystem browser for picking a directory to allow — any directory on the
@@ -45,16 +89,10 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
     const [showHidden, setShowHidden] = useState(false);
     const [entries, setEntries] = useState<DirEntry[]>(() => listDirEntries(startPath, showHidden));
     const [error, setError] = useState<string | undefined>(undefined);
-    const [cursor, setCursor] = useState(0);
     const [query, setQuery] = useState('');
     const [isSearching, setIsSearching] = useState(false);
     const [mode, setMode] = useState<'browse' | 'path'>('browse');
     const [pathInput, setPathInput] = useState('');
-
-    const scrollRef = useRef<ScrollViewRef>(null);
-    const [scrollOffset, setScrollOffset] = useState(0);
-    const [contentHeight, setContentHeight] = useState(0);
-    const [viewportHeight, setViewportHeight] = useState(0);
 
     const searching = query.length > 0;
     // Debounced query — the filesystem walk only kicks off after typing pauses,
@@ -80,8 +118,8 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
     useEffect(() => {
         if (!debouncedSearching) {
             searchRef.current?.cancel();
-            setSystemDirs([]);
-            setSearchLoading(false);
+            setSystemDirs(prev => (prev.length === 0 ? prev : []));
+            setSearchLoading(prev => (prev ? false : prev));
             return;
         }
         let disposed = false;
@@ -108,46 +146,45 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
         [searching, systemResults, entries, query],
     );
 
-    useEffect(() => {
-        setCursor(prev => Math.min(prev, Math.max(0, visibleEntries.length - 1)));
-    }, [visibleEntries.length]);
+    const cursor = useListCursor({
+        items: visibleEntries,
+        getKey: getEntryKey,
+    });
 
-    useEffect(() => {
-        setCursor(0);
-    }, [currentPath, query]);
+    const showBottomError = mode === 'browse' && Boolean(error) && visibleEntries.length > 0;
+    const extraChromeRows = mode === 'path'
+        ? 2 + (status ? 1 : 0) // path prompt + hairline + optional status
+        : (showBottomError ? 1 : 0) + (status ? 1 : 0);
 
-    useEffect(() => {
-        scrollRef.current?.remeasure();
-    }, [terminalHeight, terminalWidth, currentPath, query]);
+    const layout = computeViewLayout({
+        terminalWidth,
+        terminalHeight,
+        hasSubtitle: true,
+        hasSearch: mode === 'browse',
+        hasFooter: true,
+        extraChromeRows,
+    });
 
-    useEffect(() => {
-        if (mode !== 'browse') return;
-        const ref = scrollRef.current;
-        if (!ref) return;
-        const pos = ref.getItemPosition(cursor);
-        if (!pos) return;
-        const vh = ref.getViewportHeight();
-        const current = ref.getScrollOffset();
-        if (pos.top < current) {
-            ref.scrollTo(pos.top);
-        } else if (pos.top + pos.height > current + vh) {
-            ref.scrollTo(pos.top + pos.height - vh);
-        }
-    }, [cursor, visibleEntries.length, mode]);
+    const clearQuery = useCallback(() => {
+        setQuery('');
+        setDebouncedQuery('');
+        setIsSearching(false);
+        cursor.reset();
+    }, [cursor]);
 
     const navigateTo = useCallback((target: string) => {
         const resolved = path.isAbsolute(target) ? target : path.resolve(currentPath, target);
         const listed = listDirEntries(resolved, showHidden);
         setCurrentPath(resolved);
         setEntries(listed);
-        setCursor(0);
         setQuery('');
         setDebouncedQuery('');
         setIsSearching(false);
+        cursor.reset();
         // A directory that cannot be read is entered but empty — surfacing that is
         // better than silently showing the previous directory's contents.
         setError(listed.length === 0 ? `Nothing readable in ${resolved}` : undefined);
-    }, [currentPath, showHidden]);
+    }, [currentPath, showHidden, cursor]);
 
     const goUp = useCallback(() => {
         const parent = path.dirname(currentPath);
@@ -155,22 +192,22 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
     }, [currentPath, navigateTo]);
 
     const addHighlighted = useCallback(() => {
-        const entry = visibleEntries[cursor];
+        const entry = cursor.item;
         if (!entry) {
             onSelect(currentPath);
             return;
         }
         // A file is allowed as its parent directory, matching the guard's behavior.
         onSelect(entry.isDirectory ? entry.absolutePath : path.dirname(entry.absolutePath));
-    }, [cursor, currentPath, onSelect, visibleEntries]);
+    }, [cursor.item, currentPath, onSelect]);
 
     const drillIn = useCallback(() => {
-        const entry = visibleEntries[cursor];
+        const entry = cursor.item;
         if (!entry) return;
         if (entry.isDirectory) navigateTo(entry.absolutePath);
         // A file is allowed as its parent directory, matching Enter and the guard.
         else onSelect(path.dirname(entry.absolutePath));
-    }, [cursor, navigateTo, onSelect, visibleEntries]);
+    }, [cursor.item, navigateTo, onSelect]);
 
     const resolvePathInput = (trimmed: string): string => {
         if (trimmed === '~') return homeDir();
@@ -254,7 +291,7 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
         return `${dirPrefix}${candidates[0]!}`;
     };
 
-    const handlePathKey = (input: string, key: any) => {
+    const handlePathKey = (input: string, key: Key) => {
         if (key.tab) {
             const completed = tabComplete(pathInput);
             if (completed) setPathInput(completed);
@@ -274,9 +311,10 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
             setPathInput(prev => prev.slice(0, -1));
             return;
         }
-        if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return;
-        if (!input || key.ctrl || key.meta) return;
-        setPathInput(prev => prev + input);
+        if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow || key.pageUp || key.pageDown) return;
+        if (!input || key.ctrl || key.meta || isTerminalControlInput(input)) return;
+        const cleaned = stripTerminalEscapes(input);
+        if (cleaned) setPathInput(prev => prev + cleaned);
     };
 
     useInput((input, key) => {
@@ -285,7 +323,7 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
             return;
         }
 
-        // Mode shortcuts (p / ~ / / .) must be checked before generic printable
+        // Mode shortcuts (p / ~ / / / .) must be checked before generic printable
         // characters become search query text — otherwise typing the first
         // character flips into search mode and the shortcuts become unreachable.
         if (!isSearching && !query && !key.ctrl && !key.meta) {
@@ -317,12 +355,10 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
         }
 
         // Search keys: printable characters build the query, Backspace shrinks it,
-        // Escape clears it. Arrow navigation stays available while a query is set.
+        // Escape clears it. Arrow / Ctrl+P/N / PgUp/PgDn navigation stays active.
         if (key.escape) {
             if (query || isSearching) {
-                setQuery('');
-                setDebouncedQuery('');
-                setIsSearching(false);
+                clearQuery();
             } else {
                 onBack();
             }
@@ -330,26 +366,28 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
         }
         if (key.backspace || key.delete) {
             if (query.length <= 1) {
-                setQuery('');
-                setDebouncedQuery('');
-                setIsSearching(false);
+                clearQuery();
             } else {
                 setQuery(prev => prev.slice(0, -1));
+                cursor.reset();
             }
             return;
         }
-        if (input && !key.ctrl && !key.meta && !key.return && !key.tab
-            && !key.upArrow && !key.downArrow && !key.leftArrow && !key.rightArrow) {
-            setQuery(prev => prev + input);
-            setIsSearching(true);
+        const lower = input.toLowerCase();
+        if (key.ctrl && lower === 'u' && (query || isSearching)) {
+            clearQuery();
             return;
         }
-        if (key.upArrow && cursor > 0) {
-            setCursor(cursor - 1);
+        if (key.ctrl && lower === 'w' && query) {
+            const next = query.replace(/\s*\S+\s*$/, '');
+            if (!next) clearQuery();
+            else {
+                setQuery(next);
+                cursor.reset();
+            }
             return;
         }
-        if (key.downArrow && cursor < visibleEntries.length - 1) {
-            setCursor(cursor + 1);
+        if (handleListNavKey(input, key, cursor, Math.max(1, layout.bodyMaxRows - 2))) {
             return;
         }
         if (key.rightArrow) {
@@ -364,96 +402,152 @@ export function DirBrowser({ startPath, onSelect, onBack, status, terminalHeight
             addHighlighted();
             return;
         }
+        if (
+            input &&
+            !key.ctrl &&
+            !key.meta &&
+            !key.tab &&
+            !key.pageUp &&
+            !key.pageDown &&
+            !isTerminalControlInput(input)
+        ) {
+            const cleaned = stripTerminalEscapes(input);
+            if (!cleaned) return;
+            setQuery(prev => prev + cleaned);
+            setIsSearching(true);
+            cursor.reset();
+        }
     });
 
-    const canScrollUp = scrollOffset > 0;
-    const canScrollDown = contentHeight - scrollOffset > viewportHeight;
-    const clip = (s: string) => {
-        const maxW = Math.max(20, terminalWidth - 10);
-        return s.length > maxW ? s.slice(0, maxW - 1) + '…' : s;
-    };
+    const highlightTokens = useMemo(
+        () => query.trim().split(/\s+/).filter(Boolean),
+        [query],
+    );
 
-    const listHeight = Math.max(5, terminalHeight - (mode === 'path' ? 15 : 13));
+    const activeList = mode === 'path' ? entries : visibleEntries;
+    const activeCursorIdx = mode === 'path' ? 0 : cursor.index;
+    const { startRow, endRow } = computeVisibleRowWindow(activeList, activeCursorIdx, layout.bodyMaxRows);
+    const windowedEntries = activeList.slice(startRow, endRow);
+
+    const footerRight = mode === 'browse'
+        ? formatScrollPosition(cursor.index, visibleEntries.length, startRow > 0, endRow < visibleEntries.length)
+        : '';
+
+    const hintBudget = Math.max(16, layout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+    const footerHints: FooterHint[] = mode === 'path'
+        ? [
+            { key: 'Tab', label: 'complete' },
+            { key: 'Enter', label: 'allow' },
+            { key: 'Esc', label: 'back' },
+        ]
+        : fitPrioritizedFooterHints([
+            ...(visibleEntries.length > 0 ? [{ hint: { key: '↑↓', label: 'move' }, priority: 1 }] : []),
+            { hint: { key: 'Enter', label: 'allow' }, priority: 0 },
+            ...(!searching ? [
+                ...(visibleEntries.length > 0 ? [{ hint: { key: '→', label: 'into' }, priority: 3 }] : []),
+                { hint: { key: '←', label: 'up' }, priority: 4 },
+                { hint: { key: 'p', label: 'path' }, priority: 2 },
+                { hint: { key: '.', label: showHidden ? 'hidden(on)' : 'hidden' }, priority: 5 },
+                { hint: { key: '~', label: 'home' }, priority: 6 },
+                { hint: { key: '/', label: 'root' }, priority: 7 },
+            ] : []),
+            { hint: { key: 'Esc', label: query || isSearching ? 'clear' : 'back' }, priority: 0 },
+        ], hintBudget);
+
+    const isSuccessStatus = Boolean(status && (status.startsWith('Added') || status.startsWith('Allowed')));
+    const hairline = '─'.repeat(layout.innerWidth);
+    const maxInputLen = Math.max(4, layout.innerWidth - 3);
+    const visiblePathInput = pathInput.length > maxInputLen
+        ? `…${pathInput.slice(-Math.max(1, maxInputLen - 1))}`
+        : pathInput;
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1} width="100%">
-            <Box flexDirection="row" justifyContent="space-between">
-                <Text bold>Add Allowed Directory</Text>
-                <Box>
-                    {canScrollUp && <Text color={COLORS.muted}>↑ </Text>}
-                    {canScrollDown && <Text color={COLORS.muted}>↓ </Text>}
-                </Box>
-            </Box>
-
-            <Text color={COLORS.muted} wrap="truncate-end">  {formatPath(currentPath)}</Text>
-
+        <ViewFrame
+            title="Add Allowed Directory"
+            titleMeta={searchLoading ? '(searching…)' : undefined}
+            subtitle={<Text color={COLORS.muted} wrap="truncate-end">{clipText(formatPath(currentPath), layout.innerWidth)}</Text>}
+            search={mode === 'browse' ? {
+                query,
+                active: isSearching || searching,
+                placeholder: 'type to search · p path · . hidden',
+                countText: searching ? `${visibleEntries.length}/${systemResults.length}` : `${entries.length}`,
+            } : undefined}
+            footerHints={footerHints}
+            footerRight={footerRight}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            extraChromeRows={extraChromeRows}
+        >
             {mode === 'path' ? (
-                <Box flexDirection="row">
-                    <Text color={COLORS.focus} bold>{'  › '}</Text>
-                    <Text>{pathInput}</Text>
-                    <Text color={COLORS.focus}>█</Text>
-                </Box>
-            ) : (
-                <SearchField
-                    query={query}
-                    isSearching={isSearching}
-                    placeholder={searching
-                        ? (searchLoading ? 'searching filesystem…' : `filesystem matches for "${query}"`)
-                        : 'type to search all directories · Enter allow · p path · . hidden'}
-                    matchCount={visibleEntries.length}
-                    totalCount={searching ? systemResults.length : entries.length}
-                />
-            )}
-
-            <Box flexDirection="column" overflow="hidden" height={listHeight}>
-                <ScrollView
-                    ref={scrollRef}
-                    onScroll={setScrollOffset}
-                    onContentHeightChange={(h) => setContentHeight(h)}
-                    onViewportSizeChange={(s) => setViewportHeight(s.height)}
-                >
-                    {visibleEntries.length === 0 ? (
-                        <Text color="gray">
-                            {searching
-                                ? `No directories match "${query}".`
-                                : (error ?? 'No entries.')}
+                <>
+                    <Box flexDirection="row" width="100%" flexShrink={0}>
+                        <Text color={COLORS.focus} bold>{'› '}</Text>
+                        <Text>{visiblePathInput}</Text>
+                        <Text color={COLORS.focus}>█</Text>
+                    </Box>
+                    <Text color={COLORS.border} dimColor wrap="truncate-end">{hairline}</Text>
+                    {windowedEntries.length === 0 ? (
+                        <Text color={COLORS.muted} wrap="truncate-end">
+                            {clipText(error ?? 'Type an absolute, relative, or ~ path.', layout.innerWidth)}
                         </Text>
                     ) : (
-                        visibleEntries.map((e, idx) => {
-                            const isSel = idx === cursor;
-                            const display = searching
-                                ? formatPath(e.absolutePath)
-                                : `${e.isDirectory ? '\u25B8' : ' '} ${e.name}${e.isDirectory ? '/' : ''}`;
-                            // Keyed by position: two subtree results can render the same
-                            // clipped string (e.g. two `dist/` under different parents),
-                            // so the path is not a safe key here.
+                        windowedEntries.map((e, idx) => {
+                            const display = `${e.isDirectory ? '\u25B8' : ' '} ${e.name}${e.isDirectory ? '/' : ''}`;
                             return (
-                                <Text key={idx} {...(isSel ? { color: COLORS.focus } : e.isDirectory ? {} : { color: 'gray' })} bold={isSel}>
-                                    {isSel ? '› ' : '  '}{clip(display)}
+                                <Text key={`${e.absolutePath}:${startRow + idx}`} color={COLORS.muted} wrap="truncate-end">
+                                    {'  '}{clipText(display, Math.max(4, layout.innerWidth - 2))}
                                 </Text>
                             );
                         })
                     )}
-                </ScrollView>
-            </Box>
-
-            {mode === 'path' ? (
+                </>
+            ) : visibleEntries.length === 0 ? (
                 <Text color={COLORS.muted} wrap="truncate-end">
-                    Absolute or ~ path · <Text bold>Tab</Text> complete · <Text bold>Enter</Text> allow · <Text bold>Esc</Text> back
+                    {clipText(
+                        searching ? `No directories match "${query}".` : (error ?? 'No entries.'),
+                        layout.innerWidth,
+                    )}
                 </Text>
             ) : (
+                windowedEntries.map((e, idx) => {
+                    const rowIdx = startRow + idx;
+                    const isSel = rowIdx === cursor.index;
+                    const rawDisplay = searching
+                        ? formatPath(e.absolutePath)
+                        : `${e.isDirectory ? '\u25B8' : ' '} ${e.name}${e.isDirectory ? '/' : ''}`;
+                    const clipped = clipText(rawDisplay, Math.max(4, layout.innerWidth - 2));
+                    return (
+                        <Box key={`${e.absolutePath}:${rowIdx}`} flexDirection="row" width="100%" flexShrink={0}>
+                            <Text color={isSel ? COLORS.focus : COLORS.muted} bold={isSel}>
+                                {isSel ? '› ' : '  '}
+                            </Text>
+                            {searching ? (
+                                <HighlightedText text={clipped} tokens={highlightTokens} selected={isSel} />
+                            ) : (
+                                <Text
+                                    {...(isSel ? { color: COLORS.focus } : e.isDirectory ? {} : { color: COLORS.muted })}
+                                    bold={isSel}
+                                    wrap="truncate-end"
+                                >
+                                    {clipped}
+                                </Text>
+                            )}
+                        </Box>
+                    );
+                })
+            )}
+
+            {showBottomError && error ? (
                 <Text color={COLORS.muted} wrap="truncate-end">
-                    ↑↓ navigate · <Text bold>Enter</Text> allow highlighted · <Text bold>→</Text> into · <Text bold>←</Text> up · <Text bold>p</Text> path · <Text bold>.</Text> hidden{showHidden ? ' (on)' : ''} · <Text bold>~</Text> home · <Text bold>/</Text> root · <Text bold>Esc</Text> back
+                    {clipText(error, layout.innerWidth)}
                 </Text>
-            )}
+            ) : null}
 
-            {error && mode === 'browse' && (
-                <Text color={COLORS.muted} wrap="truncate-end">{error}</Text>
-            )}
-
-            {status && (
-                <Text color={status.startsWith('Added') || status.startsWith('Allowed') ? COLORS.plan : COLORS.focus}>{status}</Text>
-            )}
-        </Box>
+            {status ? (
+                <Text color={isSuccessStatus ? COLORS.plan : COLORS.focus} wrap="truncate-end">
+                    {clipText(status, layout.innerWidth)}
+                </Text>
+            ) : null}
+        </ViewFrame>
     );
 }

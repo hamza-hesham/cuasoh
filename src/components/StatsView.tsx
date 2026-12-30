@@ -27,8 +27,9 @@ import { formatCost } from '../helpers/pricing.js';
 import { formatHomePath } from '../helpers/settings.js';
 import { formatTokenCount } from './Footer.js';
 import { COLORS, getActiveTheme, isAnsi16Color } from '../constants/theme.js';
+import { clipText, computeViewLayout, ViewFrame, type FooterHint } from './ui/ViewFrame.js';
 
-interface StatsViewProps {
+export interface StatsViewProps {
     activeSessionId: string;
     initialTimeframe?: StatsTimeframe | undefined;
     onClose: () => void;
@@ -63,13 +64,31 @@ const SOURCE_LABELS: Record<UsageSource, string> = {
     title: 'Title Agent',
 };
 
-function clip(text: string, maxWidth: number): string {
-    if (maxWidth <= 1) return text.slice(0, Math.max(0, maxWidth));
-    return text.length > maxWidth ? text.slice(0, maxWidth - 1) + '…' : text;
+const ALL_FOOTER_HINTS: readonly FooterHint[] = [
+    { key: '←→/Tab', label: 'section' },
+    { key: '1-5/t', label: 'range' },
+    { key: '↑↓', label: 'scroll' },
+    { key: 'r', label: 'refresh' },
+    { key: 'e', label: 'export' },
+    { key: 'Esc', label: 'close' },
+];
+
+const FOOTER_DROP_PRIORITY = ['r', 'e', '↑↓', '1-5/t', '←→/Tab'] as const;
+
+function selectStatsFooterHints(maxWidth: number): FooterHint[] {
+    const hintsWidth = (items: readonly FooterHint[]) =>
+        items.reduce((sum, item, idx) => sum + (idx > 0 ? 3 : 0) + item.key.length + 1 + item.label.length, 0);
+
+    let current = [...ALL_FOOTER_HINTS];
+    for (const dropKey of FOOTER_DROP_PRIORITY) {
+        if (hintsWidth(current) <= maxWidth) break;
+        current = current.filter((item) => item.key !== dropKey);
+    }
+    return current;
 }
 
 function padLabel(text: string, width: number): string {
-    return clip(text, width).padEnd(width);
+    return clipText(text, width).padEnd(width);
 }
 
 function formatMs(ms: number | undefined): string {
@@ -130,7 +149,7 @@ function ProgressBar({
         <>
             {filled.length > 0 && <Text color={color}>{filled}</Text>}
             {empty.length > 0 && (
-                <Text dimColor color="gray">
+                <Text dimColor color={COLORS.muted}>
                     {empty}
                 </Text>
             )}
@@ -176,12 +195,12 @@ function UsageHeatmap({
 
     return (
         <Box flexDirection="column" width="100%">
-            <Text dimColor color="gray" wrap="truncate-end">
+            <Text dimColor color={COLORS.muted} wrap="truncate-end">
                 {' '.repeat(4)}{monthRuler}
             </Text>
             {grid.map((cells, weekday) => (
                 <Text key={WEEKDAY_LABELS[weekday]} wrap="truncate-end">
-                    <Text dimColor color="gray">{WEEKDAY_LABELS[weekday] ?? ''}{' '.repeat(Math.max(1, 4 - (WEEKDAY_LABELS[weekday]?.length ?? 3)))}</Text>
+                    <Text dimColor color={COLORS.muted}>{WEEKDAY_LABELS[weekday] ?? ''}{' '.repeat(Math.max(1, 4 - (WEEKDAY_LABELS[weekday]?.length ?? 3)))}</Text>
                     {cells.map((cell) => {
                         const outside =
                             range !== undefined && (cell.date < range.start || cell.date > range.end);
@@ -204,7 +223,7 @@ function UsageHeatmap({
             ))}
             <Text wrap="truncate-end">
                 {' '.repeat(4)}
-                <Text color="gray">Less </Text>
+                <Text color={COLORS.muted}>Less </Text>
                 {[1, 2, 3, 4].map((level) => {
                     const swatch = heatmapRamp[level] ?? heatmapRamp[0];
                     return (
@@ -213,15 +232,15 @@ function UsageHeatmap({
                         </Text>
                     );
                 })}
-                <Text color="gray">More</Text>
+                <Text color={COLORS.muted}>More</Text>
                 {!compact && (
                     <>
-                        <Text color="gray">{'   '}</Text>
+                        <Text color={COLORS.muted}>{'   '}</Text>
                         <Text dimColor={heatmapRamp[0].dimColor} color={heatmapRamp[0].color}>·</Text>
-                        <Text color="gray"> none</Text>
+                        <Text color={COLORS.muted}> none</Text>
                         {maxMetric > 0 && (
                             <>
-                                <Text color="gray"> · peak </Text>
+                                <Text color={COLORS.muted}> · peak </Text>
                                 <Text color={heatmapRamp[4].color}>{peakLabel}</Text>
                             </>
                         )}
@@ -258,9 +277,17 @@ export function StatsView({
     const [viewportHeight, setViewportHeight] = useState(0);
     const scrollRef = useRef<ScrollViewRef>(null);
 
-    const isNarrow = terminalWidth < 80;
-    const isVeryNarrow = terminalWidth < 60;
-    const maxLineWidth = Math.max(20, terminalWidth - 4);
+    const layout = computeViewLayout({
+        terminalWidth,
+        terminalHeight,
+        hasSubtitle: true,
+        hasFooter: true,
+        maxBodyRowsCap: null,
+        extraChromeRows: exportNote ? 1 : 0,
+    });
+    const isNarrow = layout.innerWidth < 74;
+    const isVeryNarrow = layout.innerWidth < 54;
+    const maxLineWidth = layout.innerWidth;
 
     useEffect(() => {
         let cancelled = false;
@@ -314,17 +341,39 @@ export function StatsView({
         [events, timeframe, activeSessionId],
     );
 
+    const effectiveViewportHeight = viewportHeight > 0 ? Math.min(viewportHeight, layout.bodyMaxRows) : layout.bodyMaxRows;
+
     useEffect(() => {
-        scrollRef.current?.remeasure();
-    }, [terminalHeight, terminalWidth, tabIndex, timeframe, stats]);
+        const ref = scrollRef.current;
+        if (!ref) return;
+        ref.remeasure();
+        const ch = ref.getContentHeight() || contentHeight;
+        const measuredVh = ref.getViewportHeight() || viewportHeight;
+        const vh = measuredVh > 0 ? Math.min(measuredVh, layout.bodyMaxRows) : layout.bodyMaxRows;
+        const maxOffset = Math.max(0, ch - vh);
+        if (ref.getScrollOffset() > maxOffset) {
+            ref.scrollTo(maxOffset);
+        }
+    }, [terminalHeight, terminalWidth, tabIndex, timeframe, stats, exportNote, contentHeight, viewportHeight, layout.bodyMaxRows]);
 
     useEffect(() => {
         scrollRef.current?.scrollTo(0);
         setScrollOffset(0);
     }, [tabIndex, timeframe]);
 
-    const scrollHeight = Math.max(6, terminalHeight - 11);
     const activeTab: StatsTabId = TABS[tabIndex]?.id ?? 'overview';
+
+    const scrollByClamped = useCallback((delta: number) => {
+        const ref = scrollRef.current;
+        if (!ref) return;
+        const current = ref.getScrollOffset();
+        const ch = ref.getContentHeight() || contentHeight;
+        const measuredVh = ref.getViewportHeight() || viewportHeight;
+        const vh = measuredVh > 0 ? Math.min(measuredVh, layout.bodyMaxRows) : layout.bodyMaxRows;
+        const maxOffset = Math.max(0, ch - vh);
+        const nextOffset = Math.max(0, Math.min(current + delta, maxOffset));
+        ref.scrollTo(nextOffset);
+    }, [contentHeight, viewportHeight, layout.bodyMaxRows]);
 
     const handleExport = useCallback(async () => {
         try {
@@ -354,19 +403,19 @@ export function StatsView({
             return;
         }
         if (key.upArrow) {
-            scrollRef.current?.scrollBy(-1);
+            scrollByClamped(-1);
             return;
         }
         if (key.downArrow) {
-            scrollRef.current?.scrollBy(1);
+            scrollByClamped(1);
             return;
         }
         if (key.pageUp) {
-            scrollRef.current?.scrollBy(-Math.max(1, Math.floor(scrollHeight / 2)));
+            scrollByClamped(-Math.max(1, Math.floor(layout.bodyMaxRows / 2)));
             return;
         }
         if (key.pageDown) {
-            scrollRef.current?.scrollBy(Math.max(1, Math.floor(scrollHeight / 2)));
+            scrollByClamped(Math.max(1, Math.floor(layout.bodyMaxRows / 2)));
             return;
         }
         if (input === '1' || input === '2' || input === '3' || input === '4' || input === '5') {
@@ -396,118 +445,109 @@ export function StatsView({
     });
 
     const canScrollUp = scrollOffset > 0;
-    const canScrollDown = contentHeight - scrollOffset > viewportHeight;
+    const canScrollDown = contentHeight - scrollOffset > effectiveViewportHeight;
     const barWidth = isVeryNarrow ? 10 : isNarrow ? 14 : 20;
+    const footerRight = `${canScrollUp ? '↑' : ''}${canScrollDown ? '↓' : ''}`;
+    const footerMaxWidth = Math.max(10, layout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+    const footerHints = selectStatsFooterHints(footerMaxWidth);
 
-    return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1} width="100%">
-            {/* Header + Timeframes */}
-            <Box flexDirection="row" justifyContent="space-between" width="100%">
-                <Box flexDirection="row" flexShrink={1}>
-                    <Text bold wrap="truncate-end">
-                        {isVeryNarrow ? 'Stats' : 'Usage & Stats'}
-                    </Text>
-                </Box>
-                <Box flexDirection="row" flexShrink={0} marginLeft={1}>
-                    {STATS_TIMEFRAMES.map((tf, idx) => {
-                        const active = tf === timeframe;
-                        const label = isVeryNarrow ? TIMEFRAME_LABELS[tf] : `${idx + 1}:${TIMEFRAME_LABELS[tf]}`;
-                        return (
-                            <Text key={tf} bold={active} color={active ? COLORS.focus : COLORS.muted}>
-                                {idx > 0 ? ' ' : ''}
-                                {active ? `[${label}]` : label}
-                            </Text>
-                        );
-                    })}
-                    {canScrollUp && <Text color={COLORS.muted}> ↑</Text>}
-                    {canScrollDown && <Text color={COLORS.muted}> ↓</Text>}
-                </Box>
-            </Box>
-
-            {/* Tabs */}
-            <Box flexDirection="row" paddingY={1} width="100%">
-                {TABS.map((tab, idx) => {
-                    const active = idx === tabIndex;
+    const subtitle = (
+        <Box flexDirection="row" width="100%">
+            <Text wrap="truncate-end">
+                {STATS_TIMEFRAMES.map((tf, idx) => {
+                    const active = tf === timeframe;
+                    const label = isVeryNarrow ? TIMEFRAME_LABELS[tf] : `${idx + 1}:${TIMEFRAME_LABELS[tf]}`;
                     return (
-                        <Box key={tab.id} marginRight={isVeryNarrow ? 1 : 2}>
-                            <Text bold={active} color={active ? COLORS.focus : COLORS.muted}>
-                                {active ? `[${tab.label}]` : tab.label}
+                        <React.Fragment key={tf}>
+                            {idx > 0 ? <Text color={COLORS.muted}>{'  '}</Text> : null}
+                            <Text color={active ? COLORS.focus : COLORS.muted} bold={active} underline={active}>
+                                {label}
                             </Text>
-                        </Box>
+                        </React.Fragment>
                     );
                 })}
-            </Box>
-
-            {/* Body */}
-            <Box flexDirection="column" overflow="hidden" height={scrollHeight} width="100%">
-                <ScrollView
-                    ref={scrollRef}
-                    onScroll={setScrollOffset}
-                    onContentHeightChange={setContentHeight}
-                    onViewportSizeChange={(s) => setViewportHeight(s.height)}
-                >
-                    {loading ? (
-                        <Text color={COLORS.muted}>Loading usage stats…</Text>
-                    ) : (
-                        <>
-                            {activeTab === 'overview' && (
-                                <OverviewTab
-                                    stats={stats}
-                                    barWidth={barWidth}
-                                    maxLineWidth={maxLineWidth}
-                                    isNarrow={isNarrow}
-                                />
-                            )}
-                            {activeTab === 'models' && (
-                                <ModelsTab
-                                    stats={stats}
-                                    barWidth={barWidth}
-                                    maxLineWidth={maxLineWidth}
-                                    isNarrow={isNarrow}
-                                />
-                            )}
-                            {activeTab === 'sources' && (
-                                <SourcesTab
-                                    stats={stats}
-                                    barWidth={barWidth}
-                                    maxLineWidth={maxLineWidth}
-                                    isNarrow={isNarrow}
-                                />
-                            )}
-                            {activeTab === 'projects' && (
-                                <ProjectsTab
-                                    stats={stats}
-                                    barWidth={barWidth}
-                                    maxLineWidth={maxLineWidth}
-                                    isNarrow={isNarrow}
-                                />
-                            )}
-                            {activeTab === 'tools' && (
-                                <ToolsTab
-                                    stats={stats}
-                                    barWidth={barWidth}
-                                    maxLineWidth={maxLineWidth}
-                                />
-                            )}
-                        </>
-                    )}
-                </ScrollView>
-            </Box>
-
-            {exportNote && (
-                <Box width="100%">
-                    <Text color={COLORS.plan} wrap="truncate-end">{clip(exportNote, maxLineWidth)}</Text>
-                </Box>
-            )}
-
-            <Box flexDirection="row" width="100%">
-                <Text color="gray" wrap="truncate-end">
-                    {isVeryNarrow
-                        ? '←→ tab · 1-5 range · ↑↓ scroll · e export · Esc close'
-                        : '←→/Tab section · 1-5/t timeframe · ↑↓ scroll · r refresh · e export · Esc close'}
-                </Text>
-            </Box>
+            </Text>
         </Box>
+    );
+
+    return (
+        <ViewFrame
+            title={isVeryNarrow ? 'Stats' : 'Usage & Stats'}
+            tabs={TABS}
+            activeTabId={activeTab}
+            tabHintKey="Tab"
+            maxInlineTabs={5}
+            subtitle={subtitle}
+            footerHints={footerHints}
+            footerRight={footerRight || undefined}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            maxBodyRowsCap={null}
+            extraChromeRows={exportNote ? 1 : 0}
+        >
+            <Box flexDirection="column" width="100%">
+                <Box flexDirection="column" overflow="hidden" height={layout.bodyMaxRows} width="100%">
+                    <ScrollView
+                        ref={scrollRef}
+                        onScroll={setScrollOffset}
+                        onContentHeightChange={setContentHeight}
+                        onViewportSizeChange={(s) => setViewportHeight(s.height)}
+                    >
+                        {loading ? (
+                            <Text color={COLORS.muted}>Loading usage stats…</Text>
+                        ) : (
+                            <>
+                                {activeTab === 'overview' && (
+                                    <OverviewTab
+                                        stats={stats}
+                                        barWidth={barWidth}
+                                        maxLineWidth={maxLineWidth}
+                                        isNarrow={isNarrow}
+                                    />
+                                )}
+                                {activeTab === 'models' && (
+                                    <ModelsTab
+                                        stats={stats}
+                                        barWidth={barWidth}
+                                        maxLineWidth={maxLineWidth}
+                                        isNarrow={isNarrow}
+                                    />
+                                )}
+                                {activeTab === 'sources' && (
+                                    <SourcesTab
+                                        stats={stats}
+                                        barWidth={barWidth}
+                                        maxLineWidth={maxLineWidth}
+                                        isNarrow={isNarrow}
+                                    />
+                                )}
+                                {activeTab === 'projects' && (
+                                    <ProjectsTab
+                                        stats={stats}
+                                        barWidth={barWidth}
+                                        maxLineWidth={maxLineWidth}
+                                        isNarrow={isNarrow}
+                                    />
+                                )}
+                                {activeTab === 'tools' && (
+                                    <ToolsTab
+                                        stats={stats}
+                                        barWidth={barWidth}
+                                        maxLineWidth={maxLineWidth}
+                                    />
+                                )}
+                            </>
+                        )}
+                    </ScrollView>
+                </Box>
+
+                {exportNote && (
+                    <Box width="100%">
+                        <Text color={COLORS.plan} wrap="truncate-end">{clipText(exportNote, layout.innerWidth)}</Text>
+                    </Box>
+                )}
+            </Box>
+        </ViewFrame>
     );
 }
 
@@ -525,7 +565,7 @@ function OverviewTab({
     const { totals, byModel, bySource, daily, tools } = stats;
 
     if (totals.requests === 0 && tools.totalCalls === 0) {
-        return <Text color="gray">No usage events recorded for this timeframe yet.</Text>;
+        return <Text color={COLORS.muted} wrap="truncate-end">No usage events recorded for this timeframe yet.</Text>;
     }
 
     const pricedText = totals.requests === totals.unpricedRequests && totals.requests > 0
@@ -571,21 +611,21 @@ function OverviewTab({
                 <Text color={COLORS.muted}>)</Text>
                 <Text> ↓ {formatTokenCount(totals.tokensOut)}</Text>
                 {totals.tokensReasoning > 0 && !isNarrow && (
-                    <Text color="gray"> (R: {formatTokenCount(totals.tokensReasoning)})</Text>
+                    <Text color={COLORS.muted}> (R: {formatTokenCount(totals.tokensReasoning)})</Text>
                 )}
-                <Text color="gray"> · Hit {formatPct(totals.cacheHitRate)}</Text>
+                <Text color={COLORS.muted}> · Hit {formatPct(totals.cacheHitRate)}</Text>
             </Text>
             <Text wrap="truncate-end">
-                <Text color="gray">  Activity: </Text>
+                <Text color={COLORS.muted}>  Activity: </Text>
                 <Text>{totals.requests} reqs</Text>
-                <Text color="gray"> · {totals.sessions} sess · {totals.activeDays}d · {tools.totalCalls} tools</Text>
+                <Text color={COLORS.muted}> · {totals.sessions} sess · {totals.activeDays}d · {tools.totalCalls} tools</Text>
             </Text>
             <Text wrap="truncate-end">
-                <Text color="gray">  Perf: </Text>
+                <Text color={COLORS.muted}>  Perf: </Text>
                 <Text>avg {formatMs(totals.avgDurationMs)}</Text>
-                <Text color="gray"> · TTFT {formatMs(totals.avgTtftMs)}</Text>
+                <Text color={COLORS.muted}> · TTFT {formatMs(totals.avgTtftMs)}</Text>
                 {totals.avgTokPerSec !== undefined && (
-                    <Text color="gray"> · {totals.avgTokPerSec.toFixed(1)} tok/s</Text>
+                    <Text color={COLORS.muted}> · {totals.avgTokPerSec.toFixed(1)} tok/s</Text>
                 )}
             </Text>
 
@@ -626,7 +666,7 @@ function OverviewTab({
                                 <Text key={row.key} wrap="truncate-end">
                                     <Text>{`  ${label} `}</Text>
                                     <ProgressBar ratio={metric / maxModelMetric} width={inlineBarWidth} />
-                                    <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                                    <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                                 </Text>
                             );
                         })}
@@ -651,7 +691,7 @@ function OverviewTab({
                             return (
                                 <Text key={row.source} wrap="truncate-end">
                                     <Text>{`  ${label}`}</Text>
-                                    <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                                    <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                                 </Text>
                             );
                         })}
@@ -674,7 +714,7 @@ function ModelsTab({
     isNarrow: boolean;
 }) {
     if (stats.byModel.length === 0) {
-        return <Text color="gray">No model requests recorded for this timeframe.</Text>;
+        return <Text color={COLORS.muted} wrap="truncate-end">No model requests recorded for this timeframe.</Text>;
     }
 
     const useCost = stats.totals.costUsd > 0;
@@ -697,11 +737,11 @@ function ModelsTab({
                 const suffixBudget = Math.max(0, maxLineWidth - 4 - barWidth);
                 return (
                     <Box key={row.key} flexDirection="column" marginBottom={1} width="100%">
-                        <Text bold wrap="truncate-end">{clip(head, maxLineWidth)}</Text>
+                        <Text bold wrap="truncate-end">{clipText(head, maxLineWidth)}</Text>
                         <Text wrap="truncate-end">
                             <Text>{'    '}</Text>
                             <ProgressBar ratio={metric / maxMetric} width={barWidth} />
-                            <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                            <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                         </Text>
                     </Box>
                 );
@@ -721,7 +761,7 @@ function ModelsTab({
                         <Text key={prov.provider} wrap="truncate-end">
                             <Text>{`  ${label} `}</Text>
                             <ProgressBar ratio={metric / maxProvMetric} width={inlineBarWidth} />
-                            <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                            <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                         </Text>
                     );
                 });
@@ -742,7 +782,7 @@ function SourcesTab({
     isNarrow: boolean;
 }) {
     if (stats.bySource.length === 0) {
-        return <Text color="gray">No LLM source activity recorded for this timeframe.</Text>;
+        return <Text color={COLORS.muted} wrap="truncate-end">No LLM source activity recorded for this timeframe.</Text>;
     }
 
     const useCost = stats.totals.costUsd > 0;
@@ -767,11 +807,11 @@ function SourcesTab({
                 const suffixBudget = Math.max(0, maxLineWidth - 4 - barWidth);
                 return (
                     <Box key={row.source} flexDirection="column" marginBottom={1} width="100%">
-                        <Text bold wrap="truncate-end">{clip(head, maxLineWidth)}</Text>
+                        <Text bold wrap="truncate-end">{clipText(head, maxLineWidth)}</Text>
                         <Text wrap="truncate-end">
                             <Text>{'    '}</Text>
                             <ProgressBar ratio={share / maxShare} width={barWidth} />
-                            <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                            <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                         </Text>
                     </Box>
                 );
@@ -792,7 +832,7 @@ function ProjectsTab({
     isNarrow: boolean;
 }) {
     if (stats.byProject.length === 0) {
-        return <Text color="gray">No project usage recorded for this timeframe.</Text>;
+        return <Text color={COLORS.muted} wrap="truncate-end">No project usage recorded for this timeframe.</Text>;
     }
 
     const useCost = stats.totals.costUsd > 0;
@@ -810,11 +850,11 @@ function ProjectsTab({
                 const suffixBudget = Math.max(0, maxLineWidth - 4 - barWidth);
                 return (
                     <Box key={row.projectPath} flexDirection="column" marginBottom={1} width="100%">
-                        <Text bold wrap="truncate-end">{clip(head, maxLineWidth)}</Text>
+                        <Text bold wrap="truncate-end">{clipText(head, maxLineWidth)}</Text>
                         <Text wrap="truncate-end">
                             <Text>{'    '}</Text>
                             <ProgressBar ratio={metric / maxMetric} width={barWidth} />
-                            <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                            <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                         </Text>
                     </Box>
                 );
@@ -834,7 +874,7 @@ function ToolsTab({
 }) {
     const { tools } = stats;
     if (tools.totalCalls === 0) {
-        return <Text color="gray">No tool calls recorded for this timeframe.</Text>;
+        return <Text color={COLORS.muted} wrap="truncate-end">No tool calls recorded for this timeframe.</Text>;
     }
 
     const maxCalls = Math.max(...tools.byTool.map((t) => t.calls), 1);
@@ -871,7 +911,7 @@ function ToolsTab({
                             <Text key={row.toolName} wrap="truncate-end">
                                 <Text>{`  ${label} `}</Text>
                                 <ProgressBar ratio={row.calls / maxCalls} width={inlineBarWidth} />
-                                <Text color="gray">{clip(suffix, suffixBudget)}</Text>
+                                <Text color={COLORS.muted}>{clipText(suffix, suffixBudget)}</Text>
                             </Text>
                         );
                     });
@@ -883,24 +923,24 @@ function ToolsTab({
                     Shell Classifier ({tools.classifier.total} guarded calls)
                 </Text>
                 {tools.classifier.total === 0 ? (
-                    <Text color="gray">  No guarded shell classifier events recorded.</Text>
+                    <Text color={COLORS.muted} wrap="truncate-end">  No guarded shell classifier events recorded.</Text>
                 ) : (
                     <>
-                        <Text color="gray" wrap="truncate-end">
-                            {clip(
+                        <Text color={COLORS.muted} wrap="truncate-end">
+                            {clipText(
                                 `  Tiers: static ${tools.classifier.tiers.static} · sys1 ${tools.classifier.tiers.system_one} · llm ${tools.classifier.tiers.llm} · skip ${tools.classifier.tiers['skip-permission']}`,
                                 maxLineWidth,
                             )}
                         </Text>
-                        <Text color="gray" wrap="truncate-end">
-                            {clip(
+                        <Text color={COLORS.muted} wrap="truncate-end">
+                            {clipText(
                                 `  Verdicts: allow ${tools.classifier.actions.allow} · confirm ${tools.classifier.actions.confirm} · deny ${tools.classifier.actions.deny}`,
                                 maxLineWidth,
                             )}
                         </Text>
                         {tools.classifier.topCategories.length > 0 && (
-                            <Text color="gray" wrap="truncate-end">
-                                {clip(
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText(
                                     `  Categories: ${tools.classifier.topCategories
                                         .slice(0, 4)
                                         .map((c) => `${c.category}:${c.count}`)

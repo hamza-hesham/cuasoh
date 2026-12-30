@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { COLORS } from '../../constants/theme.js';
+import { CroissantBackdrop } from './CroissantBackdrop.js';
 
 export const DEFAULT_VIEW_MAX_WIDTH = 96;
 export const DEFAULT_VIEW_MAX_BODY_ROWS = 16;
@@ -65,6 +66,8 @@ export interface ViewFrameProps extends Omit<ViewLayoutOptions, 'hasSubtitle' | 
     footerHints?: readonly FooterHint[] | undefined;
     footerRight?: string | undefined;
     borderColor?: string | undefined;
+    /** Render dimmed croissant ASCII art in free space around standalone cards (default true). */
+    backdrop?: boolean | undefined;
     children: React.ReactNode | ((layout: ViewFrameLayout) => React.ReactNode);
 }
 
@@ -274,11 +277,12 @@ function SearchBar({ search, innerWidth }: { search: ViewSearchProps; innerWidth
         ? `…${search.query.slice(-Math.max(1, maxLeftLen - 2))}`
         : search.query;
     const showCursor = search.active ?? search.query.length > 0;
+    const isIdle = search.active === false && search.query.length === 0;
 
     return (
         <Box flexDirection="row" justifyContent="space-between" width="100%">
             <Box flexDirection="row" flexShrink={1}>
-                <Text color={COLORS.focus} bold>{'/'}</Text>
+                <Text color={isIdle ? COLORS.muted : COLORS.focus} bold={!isIdle}>{'/'}</Text>
                 <Text>{' '}</Text>
                 {search.query.length > 0 ? (
                     <>
@@ -329,6 +333,7 @@ export function ViewFrame({
     bodyPaddingY = 0,
     extraChromeRows = 0,
     embedded = false,
+    backdrop = true,
     children,
 }: ViewFrameProps) {
     const hasFooter = footerHints !== undefined || Boolean(footerRight);
@@ -410,6 +415,20 @@ export function ViewFrame({
     );
 
     if (embedded) return card;
+
+    if (backdrop) {
+        const canvasWidth = terminalWidth || 80;
+        const canvasHeight = Math.max(1, (terminalHeight || 24) - 1);
+        return (
+            <CroissantBackdrop
+                canvasWidth={canvasWidth}
+                canvasHeight={canvasHeight}
+                cardWidth={layout.cardWidth}
+            >
+                {card}
+            </CroissantBackdrop>
+        );
+    }
 
     return (
         <Box flexDirection="column" width="100%" flexGrow={1} alignItems="center" justifyContent="center">

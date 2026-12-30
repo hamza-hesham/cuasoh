@@ -37,11 +37,12 @@ export interface ListSearch<T> {
 }
 
 /**
- * Search state shared by the provider and model list views.
+ * Search state shared by slash-activated list views.
  *
  * `/` opens the search field, printable characters extend the query, Backspace
- * removes the last character and Escape cancels the search (restoring the full
- * list). The list stays navigable with the arrow keys while searching.
+ * removes the last character, Ctrl+W deletes the last word, Ctrl+U clears the
+ * query, and Escape cancels the search (restoring the full list). The list
+ * stays navigable with the arrow keys while searching.
  */
 export function useListSearch<T>(
     items: readonly T[],
@@ -73,7 +74,7 @@ export function useListSearch<T>(
         }
 
         if (!isSearching) {
-            if (input === '/') {
+            if (input === '/' && !key.ctrl && !key.meta) {
                 setIsSearching(true);
                 return 'handled';
             }
@@ -83,6 +84,21 @@ export function useListSearch<T>(
         if (key.return) {
             setIsSearching(false);
             return exitOnReturn ? 'handled' : 'ignored';
+        }
+        const lower = input.toLowerCase();
+        if (key.ctrl && lower === 'u') {
+            if (query.length > 0) {
+                setQuery('');
+                return 'query_changed';
+            }
+            return 'handled';
+        }
+        if (key.ctrl && lower === 'w') {
+            if (query.length > 0) {
+                setQuery((prev) => prev.replace(/\s*\S+\s*$/, ''));
+                return 'query_changed';
+            }
+            return 'handled';
         }
         if (key.backspace || key.delete) {
             if (query.length > 0) {
