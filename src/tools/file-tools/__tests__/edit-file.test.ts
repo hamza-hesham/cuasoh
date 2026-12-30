@@ -168,32 +168,56 @@ describe("editFile", () => {
 
         expect(res).toEqual({
             status: "error",
-            content: `Error: Diff not found in file (diff item 2). Ensure the content matches exactly:\n${"m".repeat(80)}...`,
+            content: `Error: Diff not found in file (diff item 2). No changes were written — re-read the file before retrying:\n${"m".repeat(80)}...`,
         });
         await expect(fs.readFile(filePath, "utf-8")).resolves.toBe("alpha\nbeta\n");
     });
 
-    it("rejects overlapping diffs atomically while allowing adjacent non-overlapping edits", async () => {
-        const filePath = path.join(tempDir, "overlap.txt");
-        await fs.writeFile(filePath, "alpha\nbeta\ngamma\n", "utf-8");
+    it("applies chained sequential diffs atomically and rolls back when a later edit misses", async () => {
+        // Later items see earlier items' replacements (Claude MultiEdit semantics)
+        const chained = await editAndRead("chained.txt", "alpha\nbeta\ngamma\n", [
+            { oldContent: "alpha\nbeta", newContent: "A\nB" },
+            { oldContent: "B\ngamma", newContent: "B2\nG" },
+        ]);
+        expect(chained.res.status).toBe("success");
+        expect(chained.res.metadata?.editsApplied).toBe(2);
+        expect(chained.after).toBe("A\nB2\nG\n");
 
-        const overlapRes = await editFile(filePath, [
+        // Adding then revising/removing in the same diff[] call succeeds
+        const addThenRevise = await editAndRead("revise.txt", 'import (\n\t"sync"\n)\n', [
+            { oldContent: 'import (\n\t"sync"\n)', newContent: 'import (\n\t"sync"\n\t"extra"\n)' },
+            { oldContent: '\t"extra"\n', newContent: "" },
+        ]);
+        expect(addThenRevise.res.status).toBe("success");
+        expect(addThenRevise.after).toBe('import (\n\t"sync"\n)\n');
+
+        // If item 1 removes text that item 2 expects, the entire batch fails atomically
+        const stale = await editAndRead("stale.txt", "alpha\nbeta\ngamma\n", [
             { oldContent: "alpha\nbeta", newContent: "A" },
             { oldContent: "beta\ngamma", newContent: "B" },
         ]);
-        expect(overlapRes).toEqual({
-            status: "error",
-            content: "Error: Diff item 1 and diff item 2 overlap in the file.",
-        });
-        await expect(fs.readFile(filePath, "utf-8")).resolves.toBe("alpha\nbeta\ngamma\n");
+        expect(stale.res.status).toBe("error");
+        expect(stale.res.content).toContain("Diff not found in file (diff item 2)");
+        expect(stale.after).toBe("alpha\nbeta\ngamma\n");
 
-        await fs.writeFile(filePath, "alphabeta", "utf-8");
-        const adjacentRes = await editFile(filePath, [
+        // Adjacent non-overlapping edits still work identically
+        const adjacent = await editAndRead("adjacent.txt", "alphabeta", [
             { oldContent: "alpha", newContent: "A" },
             { oldContent: "beta", newContent: "B" },
         ]);
-        expect(adjacentRes.status).toBe("success");
-        await expect(fs.readFile(filePath, "utf-8")).resolves.toBe("AB");
+        expect(adjacent.res.status).toBe("success");
+        expect(adjacent.after).toBe("AB");
+
+        // Ambiguous match on item 2+ clarifies that line numbers reflect earlier in-call edits
+        const shiftedAmbig = await editAndRead("shifted-ambig.txt", "top\ndup\nmid\ndup\n", [
+            { oldContent: "top", newContent: "t1\nt2\nt3" },
+            { oldContent: "dup", newContent: "x" },
+        ]);
+        expect(shiftedAmbig.res.status).toBe("error");
+        expect(shiftedAmbig.res.content).toContain(
+            "Found 2 occurrences of oldContent in file (diff item 2) at lines 4, 6 (after earlier edits in this call)."
+        );
+        expect(shiftedAmbig.after).toBe("top\ndup\nmid\ndup\n");
     });
 
     it("reports exact multi-match line numbers and deduplicates same-line hits", async () => {
@@ -377,6 +401,176 @@ describe("editFile", () => {
             ]);
             expect(crlf.res.status).toBe("success");
             expect(crlf.after).toBe("alpha\r\nBETA\r\nGAMMA\r\n");
+        });
+    });
+
+    describe("indentation-tolerant and collapsed-whitespace fallbacks", () => {
+        it("matches uniformly over-indented blocks and re-indents newContent to match the file", async () => {
+            const initial = [
+                "func test() {",
+                "\t\twriteMem(a)",
+                "\t\twriteMem(b)",
+                "",
+                "\t\trestore()",
+                "}",
+                "",
+            ].join("\n");
+            const { res, after } = await editAndRead("reindent.go", initial, [
+                {
+                    oldContent: [
+                        "\t\t\twriteMem(a)",
+                        "\t\t\twriteMem(b)",
+                        "",
+                        "\t\t\trestore()",
+                    ].join("\n"),
+                    newContent: [
+                        "\t\t\twriteMem(A)",
+                        "\t\t\tif ok {",
+                        "\t\t\t\twriteMem(b)",
+                        "\t\t\t}",
+                        "",
+                        "\t\t\trestore()",
+                    ].join("\n"),
+                },
+            ]);
+            expect(res.status).toBe("success");
+            expect(after).toBe(
+                [
+                    "func test() {",
+                    "\t\twriteMem(A)",
+                    "\t\tif ok {",
+                    "\t\t\twriteMem(b)",
+                    "\t\t}",
+                    "",
+                    "\t\trestore()",
+                    "}",
+                    "",
+                ].join("\n")
+            );
+        });
+
+        it("matches unindented oldContent against an indented block and preserves relative indent + CRLF + BOM", async () => {
+            const initial = "\uFEFFfunc f() {\r\n\t\tfoo()\r\n\t\tbar()\r\n}\r\n";
+            const { res, after } = await editAndRead("unindented.go", initial, [
+                {
+                    oldContent: "foo()\nbar()",
+                    newContent: "foo()\nif ok {\n\tbaz()\n}",
+                },
+            ]);
+            expect(res.status).toBe("success");
+            expect(after).toBe("\uFEFFfunc f() {\r\n\t\tfoo()\r\n\t\tif ok {\r\n\t\t\tbaz()\r\n\t\t}\r\n}\r\n");
+        });
+
+        it("does not flatten nested lines or double-indent when newContent already matches file indent", async () => {
+            // Over-indented oldContent (8 sp) with newContent already at file indent (4 sp + nested 8 sp)
+            const overIndented = await editAndRead("flatten.py", "def f():\n    a = 1\n    b = 2\n", [
+                {
+                    oldContent: "        a = 1\n        b = 2",
+                    newContent: "    a = 1\n    if True:\n        b = 2",
+                },
+            ]);
+            expect(overIndented.res.status).toBe("success");
+            expect(overIndented.after).toBe("def f():\n    a = 1\n    if True:\n        b = 2\n");
+
+            // Unindented oldContent (0 sp) with newContent already at file indent (4 sp)
+            const unindented = await editAndRead("double-indent-0.py", "def f():\n    foo()\n    bar()\n", [
+                {
+                    oldContent: "foo()\nbar()",
+                    newContent: "    foo()\n    if ok:\n        baz()\n    bar()",
+                },
+            ]);
+            expect(unindented.res.status).toBe("success");
+            expect(unindented.after).toBe("def f():\n    foo()\n    if ok:\n        baz()\n    bar()\n");
+
+            // Partially under-indented oldContent (2 sp) with newContent already at file indent (4 sp)
+            const partialUnder = await editAndRead("double-indent-2.py", "def f():\n    foo()\n    bar()\n", [
+                {
+                    oldContent: "  foo()\n  bar()",
+                    newContent: "    foo()\n    if ok:\n        baz()\n    bar()",
+                },
+            ]);
+            expect(partialUnder.res.status).toBe("success");
+            expect(partialUnder.after).toBe("def f():\n    foo()\n    if ok:\n        baz()\n    bar()\n");
+
+            // Space-indented oldContent in tab file: keeps tab-indented newContent, shifts space-indented newContent
+            const tabKeep = await editAndRead("tab-keep.go", "func f() {\n\tfoo()\n\tbar()\n}\n", [
+                {
+                    oldContent: "    foo()\n    bar()",
+                    newContent: "\tfoo()\n\tif ok {\n\t\tbaz()\n\t}\n\tbar()",
+                },
+            ]);
+            expect(tabKeep.res.status).toBe("success");
+            expect(tabKeep.after).toBe("func f() {\n\tfoo()\n\tif ok {\n\t\tbaz()\n\t}\n\tbar()\n}\n");
+
+            const tabShift = await editAndRead("tab-shift.go", "func f() {\n\tfoo()\n\tbar()\n}\n", [
+                {
+                    oldContent: "    foo()\n    bar()",
+                    newContent: "    foo()\n    baz()\n    bar()",
+                },
+            ]);
+            expect(tabShift.res.status).toBe("success");
+            expect(tabShift.after).toBe("func f() {\n\tfoo()\n\tbaz()\n\tbar()\n}\n");
+        });
+
+        it("matches single-line leading-indent mismatch and supports deletion", async () => {
+            const { res, after } = await editAndRead("single-indent.go", "func f() {\n\tkeep()\n\tdrop()\n}\n", [
+                { oldContent: "\t\tdrop()\n", newContent: "" },
+            ]);
+            expect(res.status).toBe("success");
+            expect(after).toBe("func f() {\n\tkeep()\n}\n");
+        });
+
+        it("matches a block with a single over-indented first line without corrupting surrounding lines", async () => {
+            const initial = "func Build() {\n\tp.typeNodes[p.rootType] = rootNode\n\tp.setCaseInsensitiveTokens()\n\treturn p, nil\n}\n";
+            const { res, after } = await editAndRead("parser.go", initial, [
+                {
+                    oldContent: "\t\tp.typeNodes[p.rootType] = rootNode\n\tp.setCaseInsensitiveTokens()\n\treturn p, nil\n}",
+                    newContent: "\tp.typeNodes[p.rootType] = rootNode\n\tp.setCaseInsensitiveTokens()\n\tif err := p.check(); err != nil {\n\t\treturn nil, err\n\t}\n\treturn p, nil\n}",
+                },
+            ]);
+            expect(res.status).toBe("success");
+            expect(after).toContain("\tif err := p.check(); err != nil {\n\t\treturn nil, err\n\t}\n\treturn p, nil\n}\n");
+        });
+
+        it("matches collapsed internal horizontal whitespace (e.g. Go struct alignment padding)", async () => {
+            const initial = "\t\tLocation:       loc,\n\t\tSuggestion: \"reorder alternatives\",\n";
+            const { res, after } = await editAndRead("struct-align.go", initial, [
+                {
+                    oldContent: "\t\tLocation:       loc,\n\t\tSuggestion:     \"reorder alternatives\",",
+                    newContent: "\t\tLocation:       loc,\n\t\tSuggestion:     \"factor prefix\",",
+                },
+            ]);
+            expect(res.status).toBe("success");
+            expect(after).toBe("\t\tLocation:       loc,\n\t\tSuggestion:     \"factor prefix\",\n");
+        });
+
+        it("rejects ambiguous matches across indentation levels and collapsed whitespace with line numbers", async () => {
+            const indentDup = await editAndRead("indent-dup.go", "func f() {\n\treturn x\n\tif ok {\n\t\treturn x\n\t}\n}\n", [
+                { oldContent: "\t\t\treturn x", newContent: "\t\t\treturn y" },
+            ]);
+            expect(indentDup.res.status).toBe("error");
+            expect(indentDup.res.content).toContain("Found 2 occurrences of oldContent in file (diff item 1) at lines 2, 4.");
+            expect(indentDup.after).toContain("\treturn x\n\tif ok {\n\t\treturn x\n");
+
+            const collapsedDup = await editAndRead("collapse-dup.go", "a:  1\nb:  2\na:    1\n", [
+                { oldContent: "a: 1", newContent: "a: 9" },
+            ]);
+            expect(collapsedDup.res.status).toBe("error");
+            expect(collapsedDup.res.content).toContain("Found 2 occurrences of oldContent in file (diff item 1) at lines 1, 3.");
+        });
+
+        it("does not treat NBSP as horizontal whitespace or match partial lines in trimmed fallbacks", async () => {
+            const nbsp = await editAndRead("nbsp-lead.txt", "hello\n", [
+                { oldContent: "\u00A0hello", newContent: "world" },
+            ]);
+            expect(nbsp.res.status).toBe("error");
+            expect(nbsp.res.content).toContain("Diff not found");
+
+            const partial = await editAndRead("partial.txt", "\tconst foobar = 1;\n", [
+                { oldContent: "  foo", newContent: "  baz" },
+            ]);
+            expect(partial.res.status).toBe("error");
+            expect(partial.res.content).toContain("Diff not found");
         });
     });
 
