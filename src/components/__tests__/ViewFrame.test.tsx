@@ -161,4 +161,48 @@ describe("ViewFrame component", () => {
         expect(custom.text).toContain("7d");
         expect(custom.text).toContain("Token usage");
     });
+
+    it("dims idle search slash when active is false and query is empty, but highlights when active or filtered", async () => {
+        const idle = await renderFrame({
+            title: "Sessions",
+            search: { query: "", active: false, placeholder: "press / to filter…", countText: "3" },
+            terminalWidth: 60,
+            terminalHeight: 20,
+            children: <Text>Item</Text>,
+        });
+        const active = await renderFrame({
+            title: "Sessions",
+            search: { query: "", active: true, placeholder: "press / to filter…", countText: "3" },
+            terminalWidth: 60,
+            terminalHeight: 20,
+            children: <Text>Item</Text>,
+        });
+        const filtered = await renderFrame({
+            title: "Sessions",
+            search: { query: "auth", active: false, placeholder: "press / to filter…", countText: "1/3" },
+            terminalWidth: 60,
+            terminalHeight: 20,
+            children: <Text>Item</Text>,
+        });
+
+        expect(idle.text).toContain("/ press / to filter…");
+        expect(idle.text).not.toContain("█");
+        expect(active.text).toContain("/ █");
+        expect(filtered.text).toContain("/ auth");
+        expect(filtered.text).not.toContain("█");
+
+        // When ANSI styling is emitted, idle '/' must not be bold while active/filtered '/' are bold.
+        const idleSlashLine = idle.raw.split("\n").find((l) => l.includes("press / to filter")) ?? "";
+        const activeSlashLine = active.raw.split("\n").find((l) => l.includes("█")) ?? "";
+        const filteredSlashLine = filtered.raw.split("\n").find((l) => l.includes("auth")) ?? "";
+        if (idle.raw !== idle.text) {
+            const idlePrefix = idleSlashLine.slice(0, idleSlashLine.indexOf("/"));
+            const activePrefix = activeSlashLine.slice(0, activeSlashLine.indexOf("/"));
+            const filteredPrefix = filteredSlashLine.slice(0, filteredSlashLine.indexOf("/"));
+            expect(idlePrefix).not.toMatch(/\u001b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m/);
+            expect(activePrefix).toMatch(/\u001b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m/);
+            expect(filteredPrefix).toMatch(/\u001b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m/);
+            expect(idlePrefix).not.toBe(activePrefix);
+        }
+    });
 });

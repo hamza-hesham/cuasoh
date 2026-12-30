@@ -274,11 +274,12 @@ function SearchBar({ search, innerWidth }: { search: ViewSearchProps; innerWidth
         ? `…${search.query.slice(-Math.max(1, maxLeftLen - 2))}`
         : search.query;
     const showCursor = search.active ?? search.query.length > 0;
+    const isIdle = search.active === false && search.query.length === 0;
 
     return (
         <Box flexDirection="row" justifyContent="space-between" width="100%">
             <Box flexDirection="row" flexShrink={1}>
-                <Text color={COLORS.focus} bold>{'/'}</Text>
+                <Text color={isIdle ? COLORS.muted : COLORS.focus} bold={!isIdle}>{'/'}</Text>
                 <Text>{' '}</Text>
                 {search.query.length > 0 ? (
                     <>
