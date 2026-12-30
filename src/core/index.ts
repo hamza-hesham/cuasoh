@@ -1,4 +1,5 @@
 export {
+    MAX_TRUNCATION_RECOVERIES,
     runAgentLoop,
     type AgentChunkDelta,
     type AgentEvent,

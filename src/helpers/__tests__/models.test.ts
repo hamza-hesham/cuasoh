@@ -1,10 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+    DEFAULT_MAX_OUTPUT_TOKENS_CAP,
     normalizeModelName,
     getInterleavedField,
     resolveModelReasoning,
     resolveModelContextLength,
     getModelContextLength,
+    resolveModelMaxOutputTokens,
+    getModelMaxOutputTokens,
+    resolveMaxTokens,
     resolveModel,
     supportsThinking,
     supportsReasoningEffort,
@@ -389,6 +393,164 @@ describe('helpers/models', () => {
             expect(m27.reasoning).toBe(true);
             expect(m27.supportsEffort).toBe(false);
             expect(getInterleavedField(m27.interleaved)).toBe('reasoning_content');
+        });
+    });
+
+    describe('maxOutputTokens parsing and resolveMaxTokens', () => {
+        it('parses valid limit.output from models.dev and ignores non-positive or invalid values', () => {
+            updateDynamicModelCatalog({
+                deepinfra: {
+                    models: {
+                        'Qwen/Qwen4-35B-A3B': {
+                            reasoning: true,
+                            limit: { context: 262144, output: 65536 },
+                        },
+                        'output-only-model': {
+                            limit: { output: 24576 },
+                        },
+                        'zero-output-model': {
+                            limit: { context: 32768, output: 0 },
+                        },
+                        'negative-output-model': {
+                            limit: { context: 32768, output: -1024 },
+                        },
+                        'nan-output-model': {
+                            limit: { context: 32768, output: Number.NaN },
+                        },
+                    },
+                },
+            });
+
+            expect(resolveModelMaxOutputTokens('Qwen/Qwen4-35B-A3B')).toBe(65536);
+            expect(getModelMaxOutputTokens('Qwen/Qwen4-35B-A3B')).toBe(65536);
+            expect(resolveModel('Qwen/Qwen4-35B-A3B').maxOutputTokens).toBe(65536);
+            expect(resolveModelMaxOutputTokens('deepinfra/Qwen/Qwen4-35B-A3B')).toBe(65536);
+            expect(resolveModelMaxOutputTokens('custom-proxy/Qwen/Qwen4-35B-A3B')).toBe(65536);
+            expect(resolveModelMaxOutputTokens('output-only-model')).toBe(24576);
+            expect(resolveModelMaxOutputTokens('zero-output-model')).toBeUndefined();
+            expect(resolveModelMaxOutputTokens('negative-output-model')).toBeUndefined();
+            expect(resolveModelMaxOutputTokens('nan-output-model')).toBeUndefined();
+        });
+
+        it('preserves canonical provider maxOutputTokens regardless of iteration order', () => {
+            updateDynamicModelCatalog({
+                anthropic: {
+                    models: {
+                        'claude-sonnet-4-5': {
+                            reasoning: true,
+                            limit: { context: 1000000, output: 64000 },
+                        },
+                    },
+                },
+                'snowflake-cortex': {
+                    models: {
+                        'claude-sonnet-4-5': {
+                            reasoning: true,
+                            limit: { context: 200000, output: 16384 },
+                        },
+                    },
+                },
+                'proxy-before-openai': {
+                    models: {
+                        'gpt-4o': {
+                            limit: { context: 128000, output: 8192 },
+                        },
+                    },
+                },
+                openai: {
+                    models: {
+                        'gpt-4o': {
+                            limit: { context: 128000, output: 16384 },
+                        },
+                    },
+                },
+            });
+
+            expect(resolveModelMaxOutputTokens('claude-sonnet-4-5')).toBe(64000);
+            expect(resolveModelMaxOutputTokens('claude-sonnet-4-5', 'snowflake-cortex')).toBe(16384);
+            expect(resolveModelMaxOutputTokens('gpt-4o')).toBe(16384);
+            expect(resolveModelMaxOutputTokens('gpt-4o', 'proxy-before-openai')).toBe(8192);
+        });
+
+        it('resolves bundled baseline maxOutputTokens even when dynamic catalog is empty', () => {
+            expect(resolveModelMaxOutputTokens('gpt-5.1')).toBe(128000);
+            expect(resolveModel('gpt-5.1').maxOutputTokens).toBe(128000);
+            expect(resolveModelMaxOutputTokens('claude-sonnet-4-5')).toBe(64000);
+            expect(resolveModelMaxOutputTokens('gemini-2.5-pro')).toBe(65536);
+            expect(resolveModelMaxOutputTokens('completely-unknown-model-xyz')).toBeUndefined();
+        });
+
+        it('caps automatic defaults at DEFAULT_MAX_OUTPUT_TOKENS_CAP while respecting smaller limits and uncapped overrides', () => {
+            updateDynamicModelCatalog({
+                openai: {
+                    models: {
+                        'gpt-4o': { limit: { context: 128000, output: 16384 } },
+                        'gpt-5.1': { reasoning: true, limit: { context: 400000, output: 128000 } },
+                    },
+                },
+                deepinfra: {
+                    models: {
+                        'Qwen/Qwen4-35B-A3B': { reasoning: true, limit: { context: 262144, output: 65536 } },
+                        'Qwen/Qwen4-Big': { reasoning: true, limit: { context: 262144, output: 131072 } },
+                    },
+                },
+            });
+
+            expect(DEFAULT_MAX_OUTPUT_TOKENS_CAP).toBe(65_536);
+
+            // Smaller model limit is never inflated
+            expect(resolveMaxTokens({ model: 'gpt-4o' })).toBe(16384);
+
+            // Exact cap match
+            expect(resolveMaxTokens({ model: 'Qwen/Qwen4-35B-A3B' })).toBe(65536);
+
+            // Larger model limits are capped at 65536 by default
+            expect(resolveMaxTokens({ model: 'gpt-5.1' })).toBe(65536);
+            expect(resolveMaxTokens({ model: 'Qwen/Qwen4-Big' })).toBe(65536);
+
+            // Unknown model returns undefined (no arbitrary hardcoded cap)
+            expect(resolveMaxTokens({ model: 'unknown-custom-model' })).toBeUndefined();
+
+            // Precedence: explicit > provider > modelMaxOutputTokens > catalog
+            expect(
+                resolveMaxTokens({
+                    model: 'gpt-4o',
+                    explicitMaxTokens: 100_000,
+                    providerMaxTokens: 32_768,
+                    modelMaxOutputTokens: 20_000,
+                })
+            ).toBe(100_000);
+
+            expect(
+                resolveMaxTokens({
+                    model: 'gpt-4o',
+                    providerMaxTokens: 32_768,
+                    modelMaxOutputTokens: 20_000,
+                })
+            ).toBe(32_768);
+
+            expect(
+                resolveMaxTokens({
+                    model: 'unknown-custom-model',
+                    modelMaxOutputTokens: 96_000,
+                })
+            ).toBe(65_536);
+
+            expect(
+                resolveMaxTokens({
+                    model: 'unknown-custom-model',
+                    modelMaxOutputTokens: 12_000,
+                })
+            ).toBe(12_000);
+
+            // Invalid overrides are ignored and fall through
+            expect(
+                resolveMaxTokens({
+                    model: 'gpt-4o',
+                    explicitMaxTokens: 0,
+                    providerMaxTokens: -10,
+                })
+            ).toBe(16384);
         });
     });
 });

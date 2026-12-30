@@ -10,7 +10,7 @@ import { getProvider } from "../../providers/registry.js";
 import { sessionStore } from "../../state/sessionStore.js";
 import { recordLlmUsage } from "../../state/usageStore.js";
 import { getSessionDir } from "../../state/paths.js";
-import { getResolvedSettings } from "../../helpers/settings.js";
+import { getGlobalSettings, getResolvedSettings, sanitizeSettings } from "../../helpers/settings.js";
 import * as fs from "fs/promises";
 import * as path from "path";
 import os from "os";
@@ -68,6 +68,12 @@ export async function executeSubAgent(
 
     const session = sessionStore.getSnapshot();
     const resolvedSettings = getResolvedSettings(session?.settings);
+    const sessionMaxTokens = sanitizeSettings(session?.settings).maxTokens;
+    const globalMaxTokens = getGlobalSettings().maxTokens;
+    const effectiveMaxTokens =
+        sessionMaxTokens ??
+        resolvedProviderConfig?.maxTokens ??
+        globalMaxTokens;
     const rootPath = session?.rootPath ?? process.cwd();
     const confirmCallback = runtimeOverrides?.requestToolConfirmation;
 
@@ -97,6 +103,7 @@ export async function executeSubAgent(
             compactionBudget: resolvedSettings.compactionBudget,
             autoCompact: resolvedSettings.autoCompact,
             contextWindow: resolvedSettings.contextWindow,
+            maxTokens: effectiveMaxTokens,
             dispatchContext: {
                 agentId: id,
                 agentRole: role,

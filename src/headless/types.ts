@@ -141,6 +141,8 @@ export interface HeadlessRunnerOptions {
     systemPrompt?: string | undefined;
     /** Whether to load Lite Code's default system prompt (including project instructions/skills). Defaults to true. */
     useDefaultSystemPrompt?: boolean | undefined;
+    /** Maximum output tokens per model response (overrides model-derived default). */
+    maxTokens?: number | undefined;
     /** Maximum number of LLM loop iterations per run. */
     maxSteps?: number | undefined;
     /** Wall-clock timeout in milliseconds per run. */

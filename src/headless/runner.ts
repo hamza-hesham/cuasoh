@@ -32,7 +32,7 @@ import { initializeModelCache } from "../helpers/modelsSync.js";
 import { resolveModel, reconcileEffort } from "../helpers/models.js";
 import { getSystemPrompt } from "../constants/prompts.js";
 import { addAllowedDir } from "../tools/guards/path-safety.js";
-import { getResolvedSettings } from "../helpers/settings.js";
+import { getGlobalSettings, getResolvedSettings, sanitizeSettings } from "../helpers/settings.js";
 import { taskManager } from "../tools/shell/ShellTaskManager.js";
 import { subAgentManager } from "../tools/subagent/manager.js";
 import {
@@ -112,6 +112,7 @@ export class HeadlessRunner {
     private provider: AIProvider | null = null;
     private model: string = "";
     private providerConfig: ProviderConnectionConfig | undefined = undefined;
+    private modelMaxOutputTokens: number | undefined = undefined;
     private tools: ToolDefinition[] = [];
     private recordedConfirmations: RecordedConfirmation[] = [];
     private recordedUserQuestions: RecordedUserQuestion[] = [];
@@ -228,6 +229,9 @@ export class HeadlessRunner {
                 const info = await this.provider.getModelInfo(this.model, this.providerConfig);
                 if (info?.contextLength !== undefined) {
                     resolvedContextLength = info.contextLength;
+                }
+                if (info?.maxOutputTokens !== undefined && info.maxOutputTokensSource !== 'catalog') {
+                    this.modelMaxOutputTokens = info.maxOutputTokens;
                 }
             } catch {
                 // Keep default fallback when model metadata endpoint is unreachable
@@ -865,6 +869,18 @@ export class HeadlessRunner {
 
         const effectiveMaxSteps = turnOptions?.maxSteps ?? this.options.maxSteps;
         const effectiveTimeoutMs = turnOptions?.timeoutMs ?? this.options.timeoutMs;
+        const sessionMaxTokens = sanitizeSettings(session.settings).maxTokens;
+        const globalMaxTokens = getGlobalSettings().maxTokens;
+        const effectiveMaxTokens =
+            turnOptions?.maxTokens ??
+            this.options.maxTokens ??
+            sessionMaxTokens ??
+            activeProviderConfig?.maxTokens ??
+            globalMaxTokens;
+        const effectiveModelMaxOutputTokens =
+            activeProvider === this.provider && activeModel === this.model
+                ? this.modelMaxOutputTokens
+                : undefined;
 
         let timedOut = false;
         let timeoutHandle: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -895,6 +911,8 @@ export class HeadlessRunner {
                 compactionBudget: resolvedSettings.compactionBudget,
                 autoCompact: resolvedSettings.autoCompact,
                 contextWindow: resolvedSettings.contextWindow,
+                maxTokens: effectiveMaxTokens,
+                maxOutputTokens: effectiveModelMaxOutputTokens,
                 maxSteps: effectiveMaxSteps,
                 tools: effectiveTools,
                 signal: turnController.signal,

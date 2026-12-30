@@ -23,6 +23,7 @@ export interface AppConfig {
             apiKey?: string;
             baseUrl?: string;
             customModels?: string;
+            maxTokens?: number;
         }
     };
     settings?: GlobalSettings & {

@@ -3,6 +3,10 @@ import type { Config as OllamaConfig } from "ollama";
 import type { AIProvider, ChatMessage, ChatChunk, ImageAttachment, ModelInfo, ToolDefinition, ToolChoice, ProviderConnectionConfig, ResponseFormat, ListModelsOptions } from "./types.js";
 import { filterModelsByPurpose, inferModelType } from "../helpers/modelTypes.js";
 import { getRegistryProviderModelType } from "../helpers/providerRegistry.js";
+import { resolveMaxTokens, resolveModelMaxOutputTokens } from "../helpers/models.js";
+import { normalizeStopReason } from "./stopReason.js";
+
+export const DEFAULT_OLLAMA_FALLBACK_MAX_TOKENS = 16384;
 
 function mapTools(tools?: ToolDefinition[]) {
     if (!tools || tools.length === 0) return undefined;
@@ -212,10 +216,13 @@ export class OllamaProvider implements AIProvider {
             }
         }
 
+        const maxOutputTokens = resolveModelMaxOutputTokens(model, this.name);
+
         return {
             name: res.model_info?.name || model,
             contextLength: contextLength,
             ...(contextLength !== undefined ? { contextLengthSource: 'provider' as const } : {}),
+            ...(maxOutputTokens !== undefined ? { maxOutputTokens, maxOutputTokensSource: 'catalog' as const } : {}),
         };
     }
 
@@ -234,10 +241,14 @@ export class OllamaProvider implements AIProvider {
         const mappedTools = options.toolChoice === "none" ? undefined : mapTools(options.tools);
 
         let numCtx = 131_072;
+        let modelMaxOutputTokens: number | undefined = undefined;
         try {
             const info = await this.getModelInfo(options.model, options.config, options.signal);
             if (info.contextLength) {
                 numCtx = info.contextLength;
+            }
+            if (info.maxOutputTokens !== undefined && info.maxOutputTokensSource !== 'catalog') {
+                modelMaxOutputTokens = info.maxOutputTokens;
             }
         } catch (e) {
             // Ignore
@@ -246,6 +257,15 @@ export class OllamaProvider implements AIProvider {
         if (options.signal?.aborted) {
             return;
         }
+
+        const numPredict =
+            resolveMaxTokens({
+                model: options.model,
+                provider: this.name,
+                explicitMaxTokens: options.maxTokens,
+                providerMaxTokens: options.config?.maxTokens,
+                modelMaxOutputTokens,
+            }) ?? DEFAULT_OLLAMA_FALLBACK_MAX_TOKENS;
 
         const chatOptions: any = {
             model: options.model,
@@ -256,7 +276,7 @@ export class OllamaProvider implements AIProvider {
             // thinking: true,
             options: {
                 num_ctx: numCtx,
-                num_predict: options.maxTokens ?? 16384
+                num_predict: numPredict
             }
         };
         if (options.responseFormat?.type === "json_object") {
@@ -281,8 +301,8 @@ export class OllamaProvider implements AIProvider {
             for await (const part of response) {
                 if (options.signal?.aborted) break;
                 const chunk: ChatChunk = {};
-                if (part.done && typeof part.done_reason === "string") {
-                    chunk.stopReason = part.done_reason === "stop" ? "end_turn" : part.done_reason;
+                if (part.done && typeof part.done_reason === "string" && part.done_reason.length > 0) {
+                    chunk.stopReason = normalizeStopReason(part.done_reason);
                 }
                 if (part.message.thinking) {
                     chunk.thinking = part.message.thinking;

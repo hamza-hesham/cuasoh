@@ -22,3 +22,9 @@ export const APP_NAME = "Cuasoh Code";
 */
 export const TOOL_OUTPUT_LIMIT = 30_000;
 
+/**
+ * Default upper cap on model-derived per-turn output token limits when no
+ * explicit maxTokens override is configured. Avoids reserving excessive TPM on
+ * rate-limited APIs while giving reasoning models ample output budget.
+ */
+export const DEFAULT_MAX_OUTPUT_TOKENS_CAP = 65_536;

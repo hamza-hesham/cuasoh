@@ -12,6 +12,8 @@ import {
 } from './retryErrors.js';
 import { prepareEffectiveMessages, getHighestContextTokens, maybeCreateContextLevelFlag } from './compaction.js';
 import { COMPACTION_BUDGET, COMPACTION_THRESHOLD } from '../constants/defaults.js';
+import { resolveMaxTokens } from '../helpers/models.js';
+import { isLengthStopReason } from '../providers/stopReason.js';
 import { truncate } from '../tools/output/truncate.js';
 
 export interface AgentChunkDelta {
@@ -62,6 +64,10 @@ export interface RunAgentLoopOptions {
     autoCompact?: boolean | undefined;
     /** Resolved context window override (session → global → default). */
     contextWindow?: number | undefined;
+    /** Optional explicit per-turn output token limit override. */
+    maxTokens?: number | undefined;
+    /** Optional model-advertised maximum output token limit (e.g. from provider.getModelInfo). */
+    maxOutputTokens?: number | undefined;
     /** Optional cap on LLM iteration steps before aborting with an error event. */
     maxSteps?: number | undefined;
 
@@ -75,6 +81,18 @@ export interface RunAgentLoopOptions {
 const MAX_RETRIES = 5;
 const INITIAL_DELAY_MS = 1000;
 const MAX_DELAY_MS = 60000;
+export const MAX_TRUNCATION_RECOVERIES = 2;
+
+function buildTruncationRecoveryNudge(attempt: number, hadThinking: boolean): string {
+    if (attempt <= 1) {
+        return hadThinking
+            ? 'Your previous response hit the output token limit while reasoning and produced no visible answer or tool call. Do not re-derive from scratch; briefly conclude and immediately emit your next tool call or final answer.'
+            : 'Your previous response hit the output token limit and produced no visible answer or tool call. Immediately emit your next tool call or a concise final answer.';
+    }
+    return hadThinking
+        ? 'Your response again hit the output token limit while reasoning before producing any visible output or tool call. Keep reasoning minimal and immediately emit a single tool call or a concise final answer now.'
+        : 'Your response again hit the output token limit with no visible output or tool call. Immediately emit a single tool call or a concise final answer now.';
+}
 
 /**
  * Computes an exponential backoff delay with random jitter for retry attempts.
@@ -144,6 +162,8 @@ export async function* runAgentLoop({
     compactionBudget,
     autoCompact,
     contextWindow,
+    maxTokens,
+    maxOutputTokens,
     maxSteps,
     dispatchContext = {},
     requestToolConfirmation,
@@ -154,6 +174,8 @@ export async function* runAgentLoop({
     let keepLooping = true;
     let retryCount = 0;
     let stepCount = 0;
+    let truncationRecoveryCount = 0;
+    let pendingTruncationNudge: ChatMessage | null = null;
     
     let effectiveFlags = [...(flags || [])];
     let currentUsageTokens = lastUsageTokens ?? 0;
@@ -164,6 +186,15 @@ export async function* runAgentLoop({
     let highestContextTokens = getHighestContextTokens(effectiveFlags);
 
     let effectiveMessages: ChatMessage[] = [];
+
+    const clearPendingTruncationNudge = () => {
+        if (!pendingTruncationNudge) return;
+        const idx = effectiveMessages.lastIndexOf(pendingTruncationNudge);
+        if (idx !== -1) {
+            effectiveMessages.splice(idx, 1);
+        }
+        pendingTruncationNudge = null;
+    };
 
     const compactionSessionId = dispatchContext.agentId && dispatchContext.agentId !== 'main'
         ? `${dispatchContext.sessionId ?? 'default'}:${dispatchContext.agentId}`
@@ -228,6 +259,14 @@ export async function* runAgentLoop({
         if (providerConfig) chatOptions.config = providerConfig;
         if (thinking !== undefined) chatOptions.thinking = thinking;
         if (reasoningEffort !== undefined) chatOptions.reasoningEffort = reasoningEffort;
+        const resolvedMaxTokens = resolveMaxTokens({
+            model,
+            provider: provider.name,
+            explicitMaxTokens: maxTokens,
+            providerMaxTokens: providerConfig?.maxTokens,
+            modelMaxOutputTokens: maxOutputTokens,
+        });
+        if (resolvedMaxTokens !== undefined) chatOptions.maxTokens = resolvedMaxTokens;
 
         try {
             const stream = provider.chat(chatOptions);
@@ -260,7 +299,7 @@ export async function* runAgentLoop({
                     firstTokenTime = Date.now();
                 }
 
-                if (chunk.stopReason !== undefined) {
+                if (chunk.stopReason) {
                     lastStopReason = chunk.stopReason;
                 }
 
@@ -344,6 +383,8 @@ export async function* runAgentLoop({
                 return;
             }
 
+            const isLengthTruncated = isLengthStopReason(lastStopReason);
+
             const finalizeAssistantMessage = (extra?: Partial<ChatMessage>): ChatMessage => ({
                 ...assistantMessage,
                 content: finalResponse,
@@ -353,10 +394,14 @@ export async function* runAgentLoop({
                     duration: Date.now() - startTime,
                     ...(finalReasoningField ? { reasoningField: finalReasoningField } : {}),
                     ...(finalReasoningDetails ? { reasoningDetails: finalReasoningDetails } : {}),
+                    ...(lastStopReason ? { stopReason: lastStopReason } : {}),
+                    ...(isLengthTruncated ? { truncated: true } : {}),
                 },
             });
 
             if (toolCalls.length > 0) {
+                clearPendingTruncationNudge();
+                truncationRecoveryCount = 0;
                 assistantMessage = finalizeAssistantMessage({ tool_calls: toolCalls });
                 newHistory[newHistory.length - 1] = assistantMessage;
                 effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
@@ -456,13 +501,64 @@ export async function* runAgentLoop({
                 if (!finalResponse.trim()) {
                     newHistory.pop();
                     effectiveMessages.pop();
+                    clearPendingTruncationNudge();
+
+                    if (isLengthTruncated) {
+                        if (truncationRecoveryCount < MAX_TRUNCATION_RECOVERIES) {
+                            truncationRecoveryCount++;
+                            const nudge: ChatMessage = {
+                                role: 'user',
+                                content: buildTruncationRecoveryNudge(
+                                    truncationRecoveryCount,
+                                    Boolean(finalThinking.trim())
+                                ),
+                                metadata: { time: new Date().toISOString() },
+                            };
+                            effectiveMessages.push(nudge);
+                            pendingTruncationNudge = nudge;
+                            onStatus?.(
+                                `Output limit reached; continuing (${truncationRecoveryCount}/${MAX_TRUNCATION_RECOVERIES})...`
+                            );
+                            yield { type: 'history_update', messages: [...newHistory] };
+                            stepCount++;
+                            retryCount = 0;
+                            continue;
+                        }
+
+                        const errorMsg = finalThinking.trim()
+                            ? `Model hit the output token limit (${lastStopReason}) while reasoning without producing a response or tool call after ${MAX_TRUNCATION_RECOVERIES} recovery attempts.`
+                            : `Model hit the output token limit (${lastStopReason}) without producing a response or tool call after ${MAX_TRUNCATION_RECOVERIES} recovery attempts.`;
+                        const errorMessage: ChatMessage = {
+                            role: 'command',
+                            content: `Error: ${errorMsg}`,
+                            metadata: { time: new Date().toISOString(), commandType: 'error' },
+                        };
+                        newHistory.push(errorMessage);
+                        effectiveMessages.push(errorMessage);
+                        yield { type: 'error', error: errorMsg, messages: [...newHistory] };
+                        return;
+                    }
+
+                    truncationRecoveryCount = 0;
+                    keepLooping = false;
+                    yield { type: 'done', messages: [...newHistory] };
                 } else {
+                    clearPendingTruncationNudge();
+                    truncationRecoveryCount = 0;
                     assistantMessage = finalizeAssistantMessage();
                     newHistory[newHistory.length - 1] = assistantMessage;
                     effectiveMessages[effectiveMessages.length - 1] = assistantMessage;
+                    if (isLengthTruncated) {
+                        const warningMessage: ChatMessage = {
+                            role: 'command',
+                            content: 'Response truncated: output token limit reached.',
+                            metadata: { time: new Date().toISOString(), commandType: 'warning' },
+                        };
+                        newHistory.push(warningMessage);
+                    }
+                    keepLooping = false;
+                    yield { type: 'done', messages: [...newHistory] };
                 }
-                keepLooping = false;
-                yield { type: 'done', messages: [...newHistory] };
             }
 
             // Successful iteration — count completed step and reset retry count

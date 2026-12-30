@@ -34,6 +34,7 @@ export interface HeadlessCliOptions {
     useDefaultSystemPrompt: boolean;
     reasoningEffort?: ReasoningEffortLevel | undefined;
     thinking?: boolean | undefined;
+    maxTokens?: number | undefined;
     maxSteps?: number | undefined;
     timeoutMs?: number | undefined;
     json: boolean;
@@ -80,6 +81,7 @@ export function formatHeadlessUsage(): string {
         "      --effort <level>        Set reasoning effort level",
         "      --thinking              Enable thinking/reasoning output",
         "      --no-thinking           Disable thinking/reasoning output",
+        "      --max-tokens <n>        Maximum output tokens per model response",
         "      --max-steps <n>         Maximum LLM iterations per run",
         "      --timeout <ms>          Wall-clock timeout in milliseconds",
         "      --json                  Print final HeadlessRunResult as JSON",
@@ -117,6 +119,7 @@ export function parseHeadlessCliArgs(argv: string[]): HeadlessCliParseResult {
     let useDefaultSystemPrompt = true;
     let reasoningEffort: ReasoningEffortLevel | undefined = undefined;
     let thinking: boolean | undefined = undefined;
+    let maxTokens: number | undefined = undefined;
     let maxSteps: number | undefined = undefined;
     let timeoutMs: number | undefined = undefined;
     let json = false;
@@ -136,6 +139,7 @@ export function parseHeadlessCliArgs(argv: string[]): HeadlessCliParseResult {
         "--allowed-dir",
         "--system-prompt",
         "--effort",
+        "--max-tokens",
         "--max-steps",
         "--timeout",
     ]);
@@ -211,6 +215,14 @@ export function parseHeadlessCliArgs(argv: string[]): HeadlessCliParseResult {
                 case "--effort":
                     reasoningEffort = val as ReasoningEffortLevel;
                     break;
+                case "--max-tokens": {
+                    const parsedInt = parsePositiveInt(val, flag);
+                    if (typeof parsedInt === "string") {
+                        return { ok: false, error: parsedInt };
+                    }
+                    maxTokens = parsedInt;
+                    break;
+                }
                 case "--max-steps": {
                     const parsedInt = parsePositiveInt(val, flag);
                     if (typeof parsedInt === "string") {
@@ -325,6 +337,7 @@ export function parseHeadlessCliArgs(argv: string[]): HeadlessCliParseResult {
             useDefaultSystemPrompt,
             reasoningEffort,
             thinking,
+            maxTokens,
             maxSteps,
             timeoutMs,
             json,
@@ -419,6 +432,7 @@ export async function runHeadlessCli(
         useDefaultSystemPrompt: opts.useDefaultSystemPrompt,
         reasoningEffort: opts.reasoningEffort,
         thinking: opts.thinking,
+        maxTokens: opts.maxTokens,
         maxSteps: opts.maxSteps,
         timeoutMs: opts.timeoutMs,
         onConfirm: opts.confirmMode,
