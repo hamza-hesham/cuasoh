@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import TextInput from './TextInput.js';
 import { getProvider, registerProvider } from '../providers/registry.js';
@@ -6,26 +6,36 @@ import { OpenAIProvider } from '../providers/openai.js';
 import type { AppConfig } from '../config.js';
 import {
     defaultBaseUrlFor,
-    withProviderEntry,
     detectEnvForProvider,
-    maskKey,
-    WIZARD_PRESETS,
     getAvailablePresets,
-    type ProviderPreset,
+    maskKey,
+    withProviderEntry,
     type DetectedEnvInfo,
+    type ProviderPreset,
 } from '../helpers/providerSetup.js';
 import { getRegistryProviderModels } from '../helpers/providerRegistry.js';
+import { filterBySearch } from '../helpers/search.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
-import { useListSearch } from '../hooks/useListSearch.js';
-import { SearchField } from './ui/SearchField.js';
+import { handleListNavKey, handleSearchEditKey, useListCursor } from '../hooks/useListCursor.js';
 import { ModelSelector } from './ModelSelector.js';
 import { CroissantStatus } from './ui/CroissantStatus.js';
+import {
+    clipText,
+    computeViewLayout,
+    computeVisibleRowWindow,
+    formatScrollPosition,
+    HighlightedText,
+    ViewFrame,
+    type FooterHint,
+} from './ui/ViewFrame.js';
 import { COLORS } from '../constants/theme.js';
 
-interface SetupWizardProps {
-    existingConfig?: AppConfig | null;
+export interface SetupWizardProps {
+    existingConfig?: AppConfig | null | undefined;
     onComplete: (config: AppConfig) => void;
-    onCancel?: () => void;
+    onCancel?: (() => void) | undefined;
+    terminalWidth?: number | undefined;
+    terminalHeight?: number | undefined;
 }
 
 type Step =
@@ -49,40 +59,118 @@ const presetSearchTerms = (p: ProviderPreset): readonly (string | undefined)[] =
     p.name === 'custom' ? 'add custom provider openAI' : undefined,
 ];
 
-export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizardProps) {
+function renderStepper(stepNum: 1 | 2 | 3, innerWidth: number): React.ReactNode {
+    const compact = innerWidth < 56;
+    const segments: Array<{ text: string; color?: string | undefined; bold?: boolean | undefined }> = compact
+        ? [
+            { text: '1. Provider', color: stepNum > 1 ? COLORS.plan : undefined, bold: stepNum === 1 },
+            { text: ' · ', color: COLORS.muted },
+            { text: '2. Configure', color: stepNum > 2 ? COLORS.plan : stepNum < 2 ? COLORS.muted : undefined, bold: stepNum === 2 },
+            { text: ' · ', color: COLORS.muted },
+            { text: '3. Model', color: stepNum < 3 ? COLORS.muted : undefined, bold: stepNum === 3 },
+        ]
+        : [
+            { text: `${stepNum > 1 ? '✔' : '●'} 1. Provider`, color: stepNum > 1 ? COLORS.plan : undefined, bold: stepNum === 1 },
+            { text: ' ── ', color: COLORS.muted },
+            {
+                text: `${stepNum > 2 ? '✔' : stepNum === 2 ? '●' : '○'} 2. Configure & Auth`,
+                color: stepNum > 2 ? COLORS.plan : stepNum < 2 ? COLORS.muted : undefined,
+                bold: stepNum === 2,
+            },
+            { text: ' ── ', color: COLORS.muted },
+            { text: `${stepNum === 3 ? '●' : '○'} 3. Model`, color: stepNum < 3 ? COLORS.muted : undefined, bold: stepNum === 3 },
+        ];
+
+    let remaining = innerWidth;
+    const clipped: typeof segments = [];
+    for (const seg of segments) {
+        if (remaining <= 0) break;
+        const text = clipText(seg.text, remaining);
+        if (!text) break;
+        clipped.push({ ...seg, text });
+        remaining -= text.length;
+    }
+
+    return (
+        <Text wrap="truncate-end">
+            {clipped.map((seg, idx) => (
+                <Text
+                    key={idx}
+                    {...(seg.color ? { color: seg.color } : {})}
+                    {...(seg.bold ? { bold: true } : {})}
+                >
+                    {seg.text}
+                </Text>
+            ))}
+        </Text>
+    );
+}
+
+export function SetupWizard({
+    existingConfig,
+    onComplete,
+    onCancel,
+    terminalWidth: terminalWidthProp,
+    terminalHeight: terminalHeightProp,
+}: SetupWizardProps) {
     const [step, setStep] = useState<Step>('provider');
     const [selectedPreset, setSelectedPreset] = useState<ProviderPreset | null>(null);
     const [selectedProvider, setSelectedProvider] = useState('');
     const [providerDisplayName, setProviderDisplayName] = useState('');
-    const [providerNameInput, setProviderNameInput] = useState('');
     const [apiKey, setApiKey] = useState('');
     const [baseUrl, setBaseUrl] = useState('');
     const [customModelsInput, setCustomModelsInput] = useState('');
     const [detectedEnv, setDetectedEnv] = useState<DetectedEnvInfo | null>(null);
     const [models, setModels] = useState<SetupModel[]>([]);
-    const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [providerIndex, setProviderIndex] = useState(0);
+    const [query, setQuery] = useState('');
     const [failedOptionIndex, setFailedOptionIndex] = useState(0);
 
-    const { columns: termWidth, rows: termHeight } = useTerminalSize();
+    const fetchIdRef = useRef(0);
+    useEffect(() => () => { fetchIdRef.current += 1; }, []);
 
-    const presets = React.useMemo(() => getAvailablePresets(), []);
-    const providerSearch = useListSearch(presets, presetSearchTerms);
-    const filteredProviders = providerSearch.filteredItems;
+    const { columns: detectedWidth, rows: detectedHeight } = useTerminalSize();
+    const termWidth = terminalWidthProp ?? Math.max(1, detectedWidth - 1);
+    const termHeight = terminalHeightProp ?? detectedHeight;
 
-    // Keep the selection valid when the filter changes.
-    useEffect(() => {
-        setProviderIndex((prev) => Math.min(prev, Math.max(0, filteredProviders.length - 1)));
-    }, [filteredProviders.length]);
+    const presets = useMemo(() => getAvailablePresets(), []);
+    const filteredProviders = useMemo(
+        () => filterBySearch(presets, query, presetSearchTerms),
+        [presets, query],
+    );
+    const hasQuery = query.trim().length > 0;
+    const searchTokens = useMemo(
+        () => query.trim().toLowerCase().split(/\s+/).filter(Boolean),
+        [query],
+    );
+
+    const providerCursor = useListCursor({
+        items: filteredProviders,
+        getKey: (p) => p.name,
+    });
+
+    const providerExtraChromeRows = filteredProviders.length > 0 ? 2 : 0;
+    const providerLayout = computeViewLayout({
+        terminalWidth: termWidth,
+        terminalHeight: termHeight,
+        hasSubtitle: true,
+        hasSearch: true,
+        hasFooter: true,
+        extraChromeRows: providerExtraChromeRows,
+    });
+
+    const updateQuery = useCallback((next: string | ((prev: string) => string)) => {
+        setQuery(next);
+        providerCursor.reset();
+    }, [providerCursor]);
 
     const fetchModels = useCallback(async (providerName: string, key?: string, base?: string) => {
-        setLoading(true);
+        const requestId = ++fetchIdRef.current;
         setStep('testing');
         setError('');
         try {
             const provider = getProvider(providerName);
-            let providerConfig: any;
+            let providerConfig: { apiKey?: string; baseUrl?: string } | undefined;
             if (key || base) {
                 providerConfig = {};
                 if (key) providerConfig.apiKey = key;
@@ -92,30 +180,37 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
             const modelList = await Promise.race([
                 provider.listModels(providerConfig, { purpose: 'chat' }),
                 new Promise<never>((_, reject) =>
-                    setTimeout(() => reject(new Error('Connection timed out after 8s')), 8000)
+                    setTimeout(() => reject(new Error('Connection timed out after 8s')), 8000),
                 ),
             ]);
+            if (requestId !== fetchIdRef.current) return;
             if (!modelList || modelList.length === 0) {
                 setError('No models found. Please check your configuration or enter custom models.');
+                setFailedOptionIndex(0);
                 setStep('testFailed');
                 return;
             }
             setModels(modelList);
             setStep('model');
-        } catch (err: any) {
-            let msg = err?.message || 'Failed to connect to provider';
+        } catch (err: unknown) {
+            if (requestId !== fetchIdRef.current) return;
+            let msg = err instanceof Error ? err.message : 'Failed to connect to provider';
             if (msg.includes('ECONNREFUSED') || msg.includes('fetch failed')) {
                 msg = `Could not connect to ${base || defaultBaseUrlFor(providerName)} (${msg})`;
             }
             setError(msg);
+            setFailedOptionIndex(0);
             setStep('testFailed');
-        } finally {
-            setLoading(false);
         }
     }, []);
 
     const handleProviderSelect = useCallback((preset: ProviderPreset) => {
         setError('');
+        setQuery('');
+        setApiKey('');
+        setBaseUrl('');
+        setCustomModelsInput('');
+        setDetectedEnv(null);
         setSelectedPreset(preset);
         setSelectedProvider(preset.name);
         setProviderDisplayName(preset.displayName);
@@ -144,7 +239,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
         if (preset.name === 'ollama') {
             const url = detected?.baseUrl || preset.defaultBaseUrl || defaultBaseUrlFor('ollama');
             setBaseUrl(url);
-            fetchModels('ollama', undefined, url);
+            void fetchModels('ollama', undefined, url);
             return;
         }
 
@@ -160,8 +255,8 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
     const handleUseDetectedKey = useCallback(() => {
         if (!detectedEnv) return;
         setApiKey(detectedEnv.envKeyValue);
-        const url = detectedEnv.baseUrl || baseUrl || (selectedPreset?.defaultBaseUrl) || undefined;
-        fetchModels(selectedProvider, detectedEnv.envKeyValue, url);
+        const url = detectedEnv.baseUrl || baseUrl || selectedPreset?.defaultBaseUrl || undefined;
+        void fetchModels(selectedProvider, detectedEnv.envKeyValue, url);
     }, [detectedEnv, baseUrl, selectedPreset, selectedProvider, fetchModels]);
 
     const handleProviderNameSubmit = useCallback((value: string) => {
@@ -191,7 +286,7 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
         }
         setApiKey(trimmed);
         setError('');
-        fetchModels(selectedProvider, trimmed, baseUrl.trim() || undefined);
+        void fetchModels(selectedProvider, trimmed, baseUrl.trim() || undefined);
     }, [baseUrl, selectedProvider, fetchModels]);
 
     const handleBaseUrlSubmit = useCallback((value: string) => {
@@ -200,9 +295,9 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
         setBaseUrl(finalUrl);
         setError('');
         if (selectedProvider === 'ollama') {
-            fetchModels(selectedProvider, undefined, finalUrl);
+            void fetchModels(selectedProvider, undefined, finalUrl);
         } else if (apiKey.trim()) {
-            fetchModels(selectedProvider, apiKey.trim(), finalUrl);
+            void fetchModels(selectedProvider, apiKey.trim(), finalUrl);
         } else {
             setStep('apiKey');
         }
@@ -229,17 +324,42 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
     }, []);
 
     const handleRetry = useCallback(() => {
-        fetchModels(selectedProvider, apiKey || undefined, baseUrl || undefined);
+        void fetchModels(selectedProvider, apiKey || undefined, baseUrl || undefined);
     }, [selectedProvider, apiKey, baseUrl, fetchModels]);
 
-    useInput((input, key) => {
-        if (step === 'model') return;
+    const failedOptions = useMemo(() => {
+        const regModels = getRegistryProviderModels(selectedProvider);
+        const currentUrl = baseUrl || defaultBaseUrlFor(selectedProvider);
+        const opts: Array<{ label: string; action: () => void }> = [
+            { label: 'Retry connection', action: handleRetry },
+            { label: `Change Base URL (current: ${currentUrl})`, action: () => { setError(''); setStep('baseUrl'); } },
+        ];
+        if (regModels.length > 0) {
+            opts.push({
+                label: `Use models from public registry (${regModels.length} models)`,
+                action: () => {
+                    setModels(regModels.map((m) => ({ name: m, displayName: m })));
+                    setError('');
+                    setStep('model');
+                },
+            });
+        }
+        opts.push(
+            { label: 'Enter model names manually', action: () => { setError(''); setStep('customModels'); } },
+            { label: 'Choose a different provider', action: () => { setError(''); setStep('provider'); } },
+        );
+        return opts;
+    }, [selectedProvider, baseUrl, handleRetry]);
 
-        // Escape: universal back navigation
+    const safeFailedIndex = Math.max(0, Math.min(failedOptionIndex, failedOptions.length - 1));
+
+    useInput((input, key) => {
+        if (step === 'model' || step === 'done') return;
+
         if (key.escape) {
             if (step === 'provider') {
-                if (providerSearch.query) {
-                    providerSearch.clearSearch();
+                if (query.length > 0) {
+                    updateQuery('');
                 } else {
                     onCancel?.();
                 }
@@ -251,17 +371,13 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
                 return;
             }
             if (step === 'baseUrl') {
-                if (selectedPreset?.name === 'custom') {
-                    setStep('providerName');
-                } else {
-                    setStep('provider');
-                }
+                setStep(selectedPreset?.name === 'custom' ? 'providerName' : 'provider');
                 setError('');
                 return;
             }
             if (step === 'testing') {
+                fetchIdRef.current += 1;
                 setStep('provider');
-                setLoading(false);
                 setError('');
                 return;
             }
@@ -273,25 +389,13 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
         }
 
         if (step === 'provider') {
-            const outcome = providerSearch.handleSearchKey(input, key);
-            if (outcome === 'query_changed') {
-                setProviderIndex(0);
-                return;
-            }
-            if (outcome === 'handled') {
-                return;
-            }
-            if (key.upArrow && providerIndex > 0) {
-                setProviderIndex(providerIndex - 1);
-            }
-            if (key.downArrow && providerIndex < filteredProviders.length - 1) {
-                setProviderIndex(providerIndex + 1);
-            }
             if (key.return) {
-                const provider = filteredProviders[providerIndex];
-                if (!provider) return;
-                handleProviderSelect(provider);
+                if (providerCursor.item) handleProviderSelect(providerCursor.item);
+                return;
             }
+            if (handleListNavKey(input, key, providerCursor, providerLayout.bodyMaxRows - 2)) return;
+            handleSearchEditKey(input, key, query, updateQuery);
+            return;
         }
 
         if (step === 'envKeyConfirm') {
@@ -300,372 +404,364 @@ export function SetupWizard({ existingConfig, onComplete, onCancel }: SetupWizar
             } else if (input === '2' || key.downArrow) {
                 setStep('apiKey');
             }
+            return;
         }
 
         if (step === 'testFailed') {
-            const hasRegModels = getRegistryProviderModels(selectedProvider).length > 0;
-            if (hasRegModels) {
-                if (input === '1') handleRetry();
-                else if (input === '2') setStep('baseUrl');
-                else if (input === '3') {
-                    const regModels = getRegistryProviderModels(selectedProvider);
-                    setModels(regModels.map((m) => ({ name: m, displayName: m })));
-                    setError('');
-                    setStep('model');
-                }
-                else if (input === '4') setStep('customModels');
-                else if (input === '5') setStep('provider');
-
-                const maxIndex = 4;
-                if (key.upArrow && failedOptionIndex > 0) {
-                    setFailedOptionIndex(failedOptionIndex - 1);
-                }
-                if (key.downArrow && failedOptionIndex < maxIndex) {
-                    setFailedOptionIndex(failedOptionIndex + 1);
-                }
-                if (key.return) {
-                    if (failedOptionIndex === 0) handleRetry();
-                    else if (failedOptionIndex === 1) setStep('baseUrl');
-                    else if (failedOptionIndex === 2) {
-                        const regModels = getRegistryProviderModels(selectedProvider);
-                        setModels(regModels.map((m) => ({ name: m, displayName: m })));
-                        setError('');
-                        setStep('model');
-                    }
-                    else if (failedOptionIndex === 3) setStep('customModels');
-                    else if (failedOptionIndex === 4) setStep('provider');
-                }
-            } else {
-                if (input === '1') handleRetry();
-                else if (input === '2') setStep('baseUrl');
-                else if (input === '3') setStep('customModels');
-                else if (input === '4') setStep('provider');
-
-                const maxIndex = 3;
-                if (key.upArrow && failedOptionIndex > 0) {
-                    setFailedOptionIndex(failedOptionIndex - 1);
-                }
-                if (key.downArrow && failedOptionIndex < maxIndex) {
-                    setFailedOptionIndex(failedOptionIndex + 1);
-                }
-                if (key.return) {
-                    if (failedOptionIndex === 0) handleRetry();
-                    else if (failedOptionIndex === 1) setStep('baseUrl');
-                    else if (failedOptionIndex === 2) setStep('customModels');
-                    else if (failedOptionIndex === 3) setStep('provider');
-                }
+            const num = Number(input);
+            if (/^[1-9]$/.test(input) && num >= 1 && num <= failedOptions.length) {
+                failedOptions[num - 1]?.action();
+                return;
+            }
+            const lower = input.toLowerCase();
+            if (key.upArrow || (key.ctrl && lower === 'p')) {
+                setFailedOptionIndex((prev) => Math.max(0, prev - 1));
+                return;
+            }
+            if (key.downArrow || (key.ctrl && lower === 'n')) {
+                setFailedOptionIndex((prev) => Math.min(failedOptions.length - 1, prev + 1));
+                return;
+            }
+            if (key.return) {
+                failedOptions[safeFailedIndex]?.action();
             }
         }
-    });
+    }, { isActive: step !== 'model' && step !== 'done' });
 
-    const innerPadY = (termHeight || 24) < 28 ? 0 : 1;
-    const headerMargin = (termHeight || 24) < 24 ? 0 : 1;
-    const footerMargin = (termHeight || 24) < 26 ? 0 : 1;
+    const stepNum: 1 | 2 | 3 =
+        step === 'provider' ? 1
+        : step === 'model' || step === 'done' ? 3
+        : 2;
+    const stepperNode = renderStepper(stepNum, providerLayout.innerWidth);
 
-    // Keep width within terminal bounds (avoiding line wrapping that multiplies vertical height)
-    const availableWidth = (termWidth || 80) - 2;
-    const width = Math.min(76, Math.max(36, availableWidth));
-    const isNarrow = width < 60;
+    if (step === 'model') {
+        return (
+            <ModelSelector
+                models={models}
+                terminalHeight={termHeight}
+                terminalWidth={termWidth}
+                title={`Cuasoh Code setup · ${providerDisplayName || selectedProvider}`}
+                subtitle={stepperNode}
+                onSelect={(model) => {
+                    setStep('done');
+                    const config = withProviderEntry(existingConfig, selectedProvider);
+                    config.activeProvider = selectedProvider;
+                    config.model = model.name;
+                    config.providers[selectedProvider] = {
+                        ...config.providers[selectedProvider],
+                        ...(apiKey ? { apiKey } : {}),
+                        ...(baseUrl ? { baseUrl } : {}),
+                        ...(customModelsInput ? { customModels: customModelsInput } : {}),
+                    };
+                    onComplete(config);
+                }}
+                onCancel={() => setStep('provider')}
+            />
+        );
+    }
 
-    const getStepNumber = () => {
-        if (step === 'provider') return 1;
-        if (step === 'model' || step === 'done') return 3;
-        return 2;
-    };
+    if (step === 'provider') {
+        const { startRow, endRow } = computeVisibleRowWindow(
+            filteredProviders,
+            providerCursor.index,
+            providerLayout.bodyMaxRows,
+        );
+        const visibleProviders = filteredProviders.slice(startRow, endRow);
+        const footerHints: FooterHint[] = [
+            ...(filteredProviders.length > 0 ? [{ key: '↑↓', label: 'move' }, { key: 'Enter', label: 'select' }] : []),
+            ...(query.length > 0 ? [{ key: 'Esc', label: 'clear' }] : onCancel ? [{ key: 'Esc', label: 'exit' }] : []),
+        ];
+        const footerRight = formatScrollPosition(
+            providerCursor.index,
+            filteredProviders.length,
+            startRow > 0,
+            endRow < filteredProviders.length,
+        );
+
+        return (
+            <ViewFrame
+                title="Cuasoh Code setup"
+                headerRight={<Text color={COLORS.muted}>Step 1 of 3</Text>}
+                subtitle={stepperNode}
+                search={{
+                    query,
+                    placeholder: 'filter providers…',
+                    countText: hasQuery ? `${filteredProviders.length}/${presets.length}` : `${filteredProviders.length}`,
+                }}
+                footerHints={footerHints}
+                footerRight={footerRight}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                extraChromeRows={providerExtraChromeRows}
+            >
+                {(layout) => (
+                    filteredProviders.length === 0 ? (
+                        <Text color={COLORS.muted} wrap="truncate-end">
+                            {clipText(`No providers match "${query.trim()}".`, layout.innerWidth)}
+                        </Text>
+                    ) : (
+                        <>
+                            {visibleProviders.map((p, idx) => {
+                                const realIndex = startRow + idx;
+                                const isSelected = realIndex === providerCursor.index;
+                                const env = detectEnvForProvider(p.name);
+                                const rawBadge = env?.envKeyValue
+                                    ? `key in ${env.envKeyName}`
+                                    : p.name === 'ollama'
+                                        ? 'local default'
+                                        : '';
+                                const badgeText = rawBadge && layout.innerWidth >= 36
+                                    ? clipText(rawBadge, Math.max(8, layout.innerWidth - 18))
+                                    : '';
+                                const maxNameLen = Math.max(
+                                    8,
+                                    layout.innerWidth - 2 - (badgeText ? badgeText.length + 1 : 0),
+                                );
+                                const clippedName = clipText(p.displayName, maxNameLen);
+
+                                return (
+                                    <Box key={p.name} flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
+                                        <Box flexDirection="row" flexShrink={1}>
+                                            <Text color={isSelected ? COLORS.focus : COLORS.muted} bold={isSelected}>
+                                                {isSelected ? '› ' : '  '}
+                                            </Text>
+                                            <HighlightedText text={clippedName} tokens={searchTokens} selected={isSelected} />
+                                        </Box>
+                                        {badgeText ? (
+                                            <Box flexShrink={0}>
+                                                <Text color={COLORS.muted}>{badgeText}</Text>
+                                            </Box>
+                                        ) : null}
+                                    </Box>
+                                );
+                            })}
+                            <Text color={COLORS.border} dimColor wrap="truncate-end">
+                                {'─'.repeat(layout.innerWidth)}
+                            </Text>
+                            <Text color={COLORS.muted} wrap="truncate-end">
+                                {clipText(providerCursor.item?.description || ' ', layout.innerWidth)}
+                            </Text>
+                        </>
+                    )
+                )}
+            </ViewFrame>
+        );
+    }
+
+    const stepHeaderRight = <Text color={COLORS.muted}>Step {stepNum} of 3</Text>;
+    const stepBodyPaddingY = termHeight >= 24 ? 1 : 0;
+
+    const renderInputStep = (opts: {
+        inputKey: string;
+        prompt: string;
+        hint: string;
+        placeholder: string;
+        submitLabel: string;
+        onSubmit: (value: string) => void;
+        onChangeValue?: (value: string) => void;
+        mask?: string;
+    }) => (
+        <ViewFrame
+            title="Cuasoh Code setup"
+            headerRight={stepHeaderRight}
+            subtitle={stepperNode}
+            footerHints={[{ key: 'Enter', label: opts.submitLabel }, { key: 'Esc', label: 'back' }]}
+            terminalWidth={termWidth}
+            terminalHeight={termHeight}
+            bodyPaddingY={stepBodyPaddingY}
+        >
+            <Box flexDirection="column">
+                <Text bold wrap="truncate-end">{opts.prompt}</Text>
+                <Text color={COLORS.muted} wrap="truncate-end">{opts.hint}</Text>
+                <Box marginY={1} flexDirection="row">
+                    <Text color={COLORS.focus} bold>{'› '}</Text>
+                    <TextInput
+                        key={opts.inputKey}
+                        placeholder={opts.placeholder}
+                        {...(opts.mask ? { mask: opts.mask } : {})}
+                        onChange={(value) => {
+                            opts.onChangeValue?.(value);
+                            if (error) setError('');
+                        }}
+                        onSubmit={opts.onSubmit}
+                    />
+                </Box>
+                {error ? <Text color={COLORS.danger} wrap="truncate-end">{error}</Text> : null}
+            </Box>
+        </ViewFrame>
+    );
+
+    if (step === 'envKeyConfirm' && detectedEnv) {
+        return (
+            <ViewFrame
+                title="Cuasoh Code setup"
+                titleColor={COLORS.plan}
+                headerRight={stepHeaderRight}
+                subtitle={stepperNode}
+                footerHints={[
+                    { key: 'Enter/1', label: 'use' },
+                    { key: '2', label: 'manual' },
+                    { key: 'Esc', label: 'back' },
+                ]}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                bodyPaddingY={stepBodyPaddingY}
+            >
+                {(layout) => (
+                    <Box flexDirection="column">
+                        <Text bold color={COLORS.plan} wrap="truncate-end">API Key detected in environment</Text>
+                        <Box flexDirection="column" paddingLeft={2} marginY={1}>
+                            <Text wrap="truncate-end">
+                                {clipText(`Variable: ${detectedEnv.envKeyName}`, Math.max(8, layout.innerWidth - 2))}
+                            </Text>
+                            <Text wrap="truncate-end">
+                                Key:{'      '}
+                                <Text color={COLORS.muted}>
+                                    {clipText(maskKey(detectedEnv.envKeyValue), Math.max(8, layout.innerWidth - 12))}
+                                </Text>
+                            </Text>
+                        </Box>
+                        <Text bold wrap="truncate-end">[1] Use detected key</Text>
+                        <Text color={COLORS.muted} wrap="truncate-end">[2] Enter a different API key</Text>
+                    </Box>
+                )}
+            </ViewFrame>
+        );
+    }
+
+    if (step === 'providerName') {
+        return renderInputStep({
+            inputKey: 'providerName',
+            prompt: 'Custom Provider Name:',
+            hint: 'Enter a name for this custom provider (e.g. LocalAI, LM Studio, vLLM)',
+            placeholder: 'LocalAI',
+            submitLabel: 'continue',
+            onSubmit: handleProviderNameSubmit,
+        });
+    }
+
+    if (step === 'baseUrl') {
+        return renderInputStep({
+            inputKey: 'baseUrl',
+            prompt: 'API Base URL (optional):',
+            hint: selectedProvider === 'ollama'
+                ? 'For custom Ollama host (default: http://localhost:11434)'
+                : `Endpoint URL (default: ${defaultBaseUrlFor(selectedProvider)})`,
+            placeholder: baseUrl || defaultBaseUrlFor(selectedProvider),
+            submitLabel: 'continue',
+            onChangeValue: setBaseUrl,
+            onSubmit: handleBaseUrlSubmit,
+        });
+    }
+
+    if (step === 'apiKey') {
+        return renderInputStep({
+            inputKey: 'apiKey',
+            prompt: `API Key for ${providerDisplayName || selectedProvider}:`,
+            hint: 'Enter your API key (input is masked for security):',
+            placeholder: 'sk-...',
+            submitLabel: 'submit',
+            mask: '*',
+            onSubmit: handleApiKeySubmit,
+        });
+    }
+
+    if (step === 'testing') {
+        return (
+            <ViewFrame
+                title="Cuasoh Code setup"
+                headerRight={stepHeaderRight}
+                subtitle={stepperNode}
+                footerHints={[{ key: 'Esc', label: 'cancel' }]}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                bodyPaddingY={stepBodyPaddingY}
+            >
+                <Box flexDirection="column">
+                    <Box flexDirection="row" gap={1} alignItems="center">
+                        <CroissantStatus mode="proofing" animated />
+                        <Text bold wrap="truncate-end">
+                            Warming up connection to {providerDisplayName || selectedProvider}…
+                        </Text>
+                    </Box>
+                    <Text color={COLORS.muted} dimColor wrap="truncate-end">
+                        Fetching available models from endpoint
+                    </Text>
+                </Box>
+            </ViewFrame>
+        );
+    }
+
+    if (step === 'testFailed') {
+        return (
+            <ViewFrame
+                title="Cuasoh Code setup"
+                titleColor={COLORS.danger}
+                borderColor={COLORS.danger}
+                headerRight={stepHeaderRight}
+                subtitle={stepperNode}
+                footerHints={[
+                    { key: '↑↓/1-N', label: 'choose' },
+                    { key: 'Enter', label: 'select' },
+                    { key: 'Esc', label: 'back' },
+                ]}
+                terminalWidth={termWidth}
+                terminalHeight={termHeight}
+                bodyPaddingY={stepBodyPaddingY}
+            >
+                {(layout) => (
+                    <Box flexDirection="column">
+                        <Text color={COLORS.danger} bold wrap="truncate-end">✖ Connection failed</Text>
+                        {error ? (
+                            <Box marginBottom={1}>
+                                <Text color={COLORS.danger} wrap="wrap">
+                                    {clipText(error, layout.innerWidth * 2)}
+                                </Text>
+                            </Box>
+                        ) : null}
+                        <Text bold wrap="truncate-end">Troubleshooting options:</Text>
+                        {failedOptions.map((opt, i) => {
+                            const isSelected = i === safeFailedIndex;
+                            return (
+                                <Text
+                                    key={opt.label}
+                                    color={isSelected ? COLORS.focus : COLORS.muted}
+                                    bold={isSelected}
+                                    wrap="truncate-end"
+                                >
+                                    {clipText(`${isSelected ? '› ' : '  '}[${i + 1}] ${opt.label}`, layout.innerWidth)}
+                                </Text>
+                            );
+                        })}
+                    </Box>
+                )}
+            </ViewFrame>
+        );
+    }
+
+    if (step === 'customModels') {
+        return renderInputStep({
+            inputKey: 'customModels',
+            prompt: 'Enter Model Names:',
+            hint: 'Comma-separated list (e.g. gpt-4o, gpt-4o-mini, deepseek-chat)',
+            placeholder: 'gpt-4o, gpt-4o-mini',
+            submitLabel: 'submit',
+            onChangeValue: setCustomModelsInput,
+            onSubmit: handleCustomModelsSubmit,
+        });
+    }
 
     return (
-        <Box flexDirection="column" width={width} paddingX={1}>
-            <Box
-                flexDirection="column"
-                borderStyle="round"
-                borderColor={COLORS.border}
-                paddingX={isNarrow ? 1 : 2}
-                paddingY={innerPadY}
-            >
-                {/* Stepper Header */}
-                <Box flexDirection="column" marginBottom={headerMargin}>
-                    <Box flexDirection="row" justifyContent="space-between">
-                        <Text bold>Cuasoh Code setup</Text>
-                        <Text color={COLORS.muted}>Step {getStepNumber()} of 3</Text>
-                    </Box>
-                    <Box flexDirection="row" gap={1} marginTop={0}>
-                        <Text {...(getStepNumber() > 1 ? { color: COLORS.plan } : {})} bold={getStepNumber() === 1}>
-                            {getStepNumber() > 1 ? '✔' : '●'} 1. Provider
-                        </Text>
-                        <Text color={COLORS.muted}>──</Text>
-                        <Text
-                            {...(getStepNumber() > 2 ? { color: COLORS.plan } : getStepNumber() < 2 ? { color: COLORS.muted } : {})}
-                            bold={getStepNumber() === 2}
-                        >
-                            {getStepNumber() > 2 ? '✔' : getStepNumber() === 2 ? '●' : '○'} {isNarrow ? '2. Configure' : '2. Configure & Auth'}
-                        </Text>
-                        <Text color={COLORS.muted}>──</Text>
-                        <Text {...(getStepNumber() < 3 ? { color: COLORS.muted } : {})} bold={getStepNumber() === 3}>
-                            {getStepNumber() === 3 ? '●' : '○'} 3. Model
-                        </Text>
-                    </Box>
-                </Box>
-
-                {/* Step 1: Provider Selection */}
-                {step === 'provider' && (() => {
-                    const itemHeight = 2;
-                    // Overhead breakdown:
-                    // - Inner Box border: 2 lines (top + bottom)
-                    // - Inner Box paddingY: innerPadY * 2
-                    // - Stepper Header: 2 lines + headerMargin
-                    // - "Select your AI provider:" title: 1 line
-                    // - SearchField: 1 line
-                    // - Scroll indicators (up and/or down): 2 lines reserved
-                    // - Navigation footer: 1 line + footerMargin
-                    const providerOverhead = 2 + (innerPadY * 2) + (2 + headerMargin) + 1 + 1 + 2 + (1 + footerMargin);
-                    // Reserve 1 line buffer so total rendered lines stays strictly within terminal rows
-                    const availableLines = Math.max(itemHeight * 2, (termHeight || 24) - providerOverhead - 1);
-                    const visibleCount = Math.max(2, Math.floor(availableLines / itemHeight));
-
-                    let startIndex = 0;
-                    if (filteredProviders.length > visibleCount) {
-                        startIndex = providerIndex - Math.floor(visibleCount / 2);
-                        if (startIndex < 0) startIndex = 0;
-                        if (startIndex > filteredProviders.length - visibleCount) {
-                            startIndex = Math.max(0, filteredProviders.length - visibleCount);
-                        }
-                    }
-                    const visibleProviders = filteredProviders.slice(startIndex, startIndex + visibleCount);
-
-                    return (
-                        <Box flexDirection="column">
-                            <Text bold>Select your AI provider:</Text>
-                            <SearchField
-                                query={providerSearch.query}
-                                isSearching={providerSearch.isSearching}
-                                placeholder="search providers"
-                                matchCount={filteredProviders.length}
-                                totalCount={presets.length}
-                            />
-                            {filteredProviders.length === 0 ? (
-                                <Text color={COLORS.muted}>No providers match "{providerSearch.query}".</Text>
-                            ) : (
-                                <Box flexDirection="column">
-                                    {startIndex > 0 && (
-                                        <Text color="gray" dimColor>  ↑ {startIndex} more above...</Text>
-                                    )}
-                                    {visibleProviders.map((p, i) => {
-                                        const realIndex = startIndex + i;
-                                        const env = detectEnvForProvider(p.name);
-                                        const isSelected = realIndex === providerIndex;
-                                        return (
-                                            <Box key={p.name} flexDirection="column" marginY={0}>
-                                                <Box flexDirection="row">
-                                                    <Text {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
-                                                        {isSelected ? '› ' : '  '}{p.displayName}
-                                                    </Text>
-                                                    {env?.envKeyValue && (
-                                                        <Text color={COLORS.muted} wrap="truncate-end"> (key in {env.envKeyName})</Text>
-                                                    )}
-                                                    {p.name === 'ollama' && !env?.envKeyValue && (
-                                                        <Text color="gray" wrap="truncate-end"> (local default)</Text>
-                                                    )}
-                                                </Box>
-                                                {p.description && (
-                                                    <Box paddingLeft={4}>
-                                                        <Text color="gray" dimColor wrap="truncate-end">{p.description}</Text>
-                                                    </Box>
-                                                )}
-                                            </Box>
-                                        );
-                                    })}
-                                    {startIndex + visibleCount < filteredProviders.length && (
-                                        <Text color="gray" dimColor>  ↓ {filteredProviders.length - (startIndex + visibleCount)} more below...</Text>
-                                    )}
-                                </Box>
-                            )}
-                            <Box marginTop={footerMargin}>
-                                <Text color="gray" wrap="truncate-end">
-                                    {isNarrow
-                                        ? '↑/↓ Move · Enter Select · / Search · Esc Back'
-                                        : '↑/↓ Navigate · Enter Select · / Search · Esc Back/Clear'}
-                                </Text>
-                            </Box>
-                        </Box>
-                    );
-                })()}
-
-                {/* Step 2a: Environment Key Confirmation */}
-                {step === 'envKeyConfirm' && detectedEnv && (
-                    <Box flexDirection="column">
-                        <Text bold color={COLORS.plan}>API Key detected in environment</Text>
-                        <Box marginY={headerMargin} flexDirection="column" paddingX={1} borderStyle="single" borderColor={COLORS.border}>
-                            <Text wrap="truncate-end">
-                                Variable: <Text bold>{detectedEnv.envKeyName}</Text>
-                            </Text>
-                            <Text wrap="truncate-end">
-                                Key:      <Text color={COLORS.muted}>{maskKey(detectedEnv.envKeyValue)}</Text>
-                            </Text>
-                        </Box>
-                        <Text bold>[1] Use detected key (Press Enter)</Text>
-                        <Text>[2] Enter a different API key</Text>
-                        <Box marginTop={footerMargin}>
-                            <Text color={COLORS.muted} wrap="truncate-end">Press Enter or 1 to use · 2 to enter manually · Esc back</Text>
-                        </Box>
-                    </Box>
-                )}
-
-                {/* Step 2b: Provider Name (for custom) */}
-                {step === 'providerName' && (
-                    <Box flexDirection="column">
-                        <Text bold>Custom Provider Name:</Text>
-                        <Text color="gray">Enter a name for this custom provider (e.g. LocalAI, LM Studio, vLLM)</Text>
-                        <Box marginY={1}>
-                            <Text color={COLORS.focus} bold>{'› '}</Text>
-                            <TextInput
-                                key="providerName"
-                                placeholder="LocalAI"
-                                onChange={(value) => setProviderNameInput(value)}
-                                onSubmit={handleProviderNameSubmit}
-                            />
-                        </Box>
-                        <Text color={COLORS.muted}>Enter to confirm · Esc back</Text>
-                    </Box>
-                )}
-
-                {/* Step 2c: Base URL */}
-                {step === 'baseUrl' && (
-                    <Box flexDirection="column">
-                        <Text bold>API Base URL (optional):</Text>
-                        <Text color="gray">
-                            {selectedProvider === 'ollama'
-                                ? 'For custom Ollama host (default: http://localhost:11434)'
-                                : `Endpoint URL (default: ${defaultBaseUrlFor(selectedProvider)})`}
-                        </Text>
-                        <Box marginY={1}>
-                            <Text color={COLORS.focus} bold>{'› '}</Text>
-                            <TextInput
-                                key="baseUrl"
-                                placeholder={baseUrl || defaultBaseUrlFor(selectedProvider)}
-                                onChange={(value) => setBaseUrl(value)}
-                                onSubmit={handleBaseUrlSubmit}
-                            />
-                        </Box>
-                        <Text color={COLORS.muted}>Enter to submit (blank uses default) · Esc back</Text>
-                    </Box>
-                )}
-
-                {/* Step 2d: API Key (Masked PasswordInput) */}
-                {step === 'apiKey' && (
-                    <Box flexDirection="column">
-                        <Text bold>API Key for {providerDisplayName || selectedProvider}:</Text>
-                        <Text color="gray">Enter your API key (input is masked for security):</Text>
-                        <Box marginY={1}>
-                            <Text color={COLORS.focus} bold>{'› '}</Text>
-                            <TextInput
-                                key="apiKey"
-                                mask="*"
-                                placeholder="sk-..."
-                                onSubmit={handleApiKeySubmit}
-                            />
-                        </Box>
-                        <Text color={COLORS.muted}>Enter to submit · Esc back</Text>
-                    </Box>
-                )}
-
-                {/* Step 2e: Testing Connection */}
-                {step === 'testing' && (
-                    <Box flexDirection="column" paddingY={1}>
-                        <Box flexDirection="row" gap={1} alignItems="center">
-                            <CroissantStatus mode="proofing" animated />
-                            <Text bold>Warming up connection to {providerDisplayName || selectedProvider}…</Text>
-                        </Box>
-                        <Text color="gray" dimColor>Fetching available models from endpoint</Text>
-                    </Box>
-                )}
-
-                {/* Step 2f: Connection Failed Diagnostic */}
-                {step === 'testFailed' && (() => {
-                    const regModels = getRegistryProviderModels(selectedProvider);
-                    const options = regModels.length > 0
-                        ? [
-                            'Retry connection',
-                            `Change Base URL (current: ${baseUrl || defaultBaseUrlFor(selectedProvider)})`,
-                            `Use models from public registry (${regModels.length} models)`,
-                            'Enter model names manually',
-                            'Choose a different provider',
-                        ]
-                        : [
-                            'Retry connection',
-                            `Change Base URL (current: ${baseUrl || defaultBaseUrlFor(selectedProvider)})`,
-                            'Enter model names manually',
-                            'Choose a different provider',
-                        ];
-
-                    return (
-                        <Box flexDirection="column">
-                            <Text color={COLORS.danger} bold>✖ Connection failed</Text>
-                            {error && (
-                                <Box marginY={headerMargin} paddingX={1} borderStyle="single" borderColor={COLORS.danger}>
-                                    <Text color={COLORS.danger} wrap="truncate-end">{error}</Text>
-                                </Box>
-                            )}
-                            <Text bold>Troubleshooting options:</Text>
-                            {options.map((opt, i) => (
-                                <Text key={i} color={failedOptionIndex === i ? COLORS.focus : 'gray'} bold={failedOptionIndex === i} wrap="truncate-end">
-                                    {failedOptionIndex === i ? '› ' : '  '}[{i + 1}] {opt}
-                                </Text>
-                            ))}
-                            <Box marginTop={footerMargin}>
-                                <Text color={COLORS.muted} wrap="truncate-end">Press 1-{options.length} or ↑/↓ and Enter · Esc to return to provider list</Text>
-                            </Box>
-                        </Box>
-                    );
-                })()}
-
-                {/* Step 2g: Custom Models Fallback */}
-                {step === 'customModels' && (
-                    <Box flexDirection="column">
-                        <Text bold>Enter Model Names:</Text>
-                        <Text color="gray">Comma-separated list (e.g. gpt-4o, gpt-4o-mini, deepseek-chat)</Text>
-                        <Box marginY={1}>
-                            <Text color={COLORS.focus} bold>{'› '}</Text>
-                            <TextInput
-                                placeholder="gpt-4o, gpt-4o-mini"
-                                onChange={(value) => setCustomModelsInput(value)}
-                                onSubmit={handleCustomModelsSubmit}
-                            />
-                        </Box>
-                        <Text color={COLORS.muted}>Enter to confirm · Esc back</Text>
-                    </Box>
-                )}
-
-                {/* Step 3: Model Selection */}
-                {step === 'model' && (() => {
-                    const modelOverhead = 2 + (innerPadY * 2) + (2 + headerMargin) + 5;
-                    const maxModelCount = Math.max(3, (termHeight || 24) - modelOverhead - 1);
-                    return (
-                        <ModelSelector
-                            models={models}
-                            terminalHeight={termHeight}
-                            terminalWidth={width - (isNarrow ? 6 : 8)}
-                            maxVisibleCount={maxModelCount}
-                            listPaddingY={0}
-                            title={`Select a model for ${providerDisplayName || selectedProvider}:`}
-                            embedded
-                            onSelect={(model) => {
-                                setStep('done');
-                                const config = withProviderEntry(existingConfig, selectedProvider);
-                                config.activeProvider = selectedProvider;
-                                config.model = model.name;
-                                config.providers[selectedProvider] = {
-                                    ...config.providers[selectedProvider],
-                                    ...(apiKey ? { apiKey } : {}),
-                                    ...(baseUrl ? { baseUrl } : {}),
-                                    ...(customModelsInput ? { customModels: customModelsInput } : {}),
-                                };
-                                onComplete(config);
-                            }}
-                            onCancel={() => setStep('provider')}
-                        />
-                    );
-                })()}
-            </Box>
-        </Box>
+        <ViewFrame
+            title="Cuasoh Code setup"
+            titleColor={COLORS.plan}
+            headerRight={stepHeaderRight}
+            subtitle={stepperNode}
+            terminalWidth={termWidth}
+            terminalHeight={termHeight}
+            bodyPaddingY={stepBodyPaddingY}
+        >
+            <Text color={COLORS.plan}>Setup complete.</Text>
+        </ViewFrame>
     );
 }
