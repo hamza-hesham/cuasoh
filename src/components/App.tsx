@@ -635,7 +635,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                         }}
                         onClose={() => setShowSessionsManager(false)}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
                     />
                 ) : statsTimeframe ? (
                     <StatsView
@@ -643,7 +643,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                         initialTimeframe={statsTimeframe}
                         onClose={() => setStatsTimeframe(null)}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
                     />
                 ) : settingsScope ? (
                     <SettingsScreen
@@ -661,7 +661,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                     <DirsManager
                         onClose={() => setShowDirsManager(false)}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
                     />
                 ) : modelPicker ? (
                     <ModelSelector
@@ -836,7 +836,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                         options={resolvedModel.supportedEfforts}
                         currentEffort={activeEffort}
                         terminalHeight={terminalHeight}
-                        terminalWidth={terminalWidth}
+                        terminalWidth={Math.max(1, terminalWidth - 1)}
                         onSelect={(effort) => {
                             setShowEffortSelector(false);
                             setValue('');
