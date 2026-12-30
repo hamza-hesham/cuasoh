@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import TextInput from './TextInput.js';
 import type { ShellApprovalRule } from '../tools/guards/shell-classifier/types.js';
@@ -6,6 +6,15 @@ import { addAllowedDir, clearAllowedDirs, removeAllowedDir } from '../tools/guar
 import { clearShellApprovalRules, removeShellApprovalRule } from '../tools/guards/shell-classifier.js';
 import { formatHomePath } from '../helpers/settings.js';
 import { COLORS } from '../constants/theme.js';
+import {
+    clipText,
+    computeViewLayout,
+    computeVisibleRowWindow,
+    formatScrollPosition,
+    ViewFrame,
+    type FooterHint,
+} from './ui/ViewFrame.js';
+import { handleListNavKey, useListCursor } from '../hooks/useListCursor.js';
 
 export interface VisibleWindow {
     start: number;
@@ -24,19 +33,91 @@ export function computeVisibleWindow(total: number, selectedIndex: number, maxVi
     return { start, end: start + size };
 }
 
+export interface PrioritizedFooterHint extends FooterHint {
+    /** Higher numbers are trimmed first when footer width is tight (0 = keep). */
+    priority?: number | undefined;
+}
+
+/**
+ * Trims lower-priority middle footer hints first so primary actions and the trailing
+ * Esc hint remain visible on narrow terminals (e.g. 60 columns).
+ */
+export function fitPriorityFooterHints(
+    hints: readonly PrioritizedFooterHint[],
+    maxWidth: number,
+): FooterHint[] {
+    const items = hints.map((hint, idx) => ({ hint, idx, priority: hint.priority ?? 1 }));
+    const measure = (list: typeof items) =>
+        list.reduce(
+            (sum, entry, i) => sum + (i > 0 ? 3 : 0) + entry.hint.key.length + 1 + entry.hint.label.length,
+            0,
+        );
+
+    while (items.length > 1 && measure(items) > maxWidth) {
+        let dropPos = -1;
+        let highestPriority = 0;
+        for (let i = items.length - 1; i >= 0; i--) {
+            const p = items[i]!.priority;
+            if (p > highestPriority) {
+                highestPriority = p;
+                dropPos = i;
+            }
+        }
+        if (dropPos === -1) break;
+        items.splice(dropPos, 1);
+    }
+
+    return items.map(({ hint: { key, label, bold } }) => ({
+        key,
+        label,
+        ...(bold !== undefined ? { bold } : {}),
+    }));
+}
+
 interface AllowedDirsViewProps {
     dirs: string[];
     terminalHeight: number;
+    terminalWidth?: number | undefined;
     onBack: () => void;
 }
 
-export function AllowedDirsView({ dirs, terminalHeight, onBack }: AllowedDirsViewProps) {
-    const [selectedIndex, setSelectedIndex] = useState(0);
+export function AllowedDirsView({
+    dirs,
+    terminalHeight,
+    terminalWidth = 80,
+    onBack,
+}: AllowedDirsViewProps) {
     const [adding, setAdding] = useState(false);
     const [newDir, setNewDir] = useState('');
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-    const clampedIndex = Math.min(selectedIndex, Math.max(0, dirs.length - 1));
+    const dirItems = useMemo(() => {
+        const counts = new Map<string, number>();
+        return dirs.map((dir, index) => {
+            const count = counts.get(dir) ?? 0;
+            counts.set(dir, count + 1);
+            return { dir, index, key: `${dir}#${count}` };
+        });
+    }, [dirs]);
+
+    const cursor = useListCursor({
+        items: dirItems,
+        getKey: (item) => item.key,
+    });
+
+    const extraChromeRows = !adding && statusMessage ? 2 : 0;
+    const layout = computeViewLayout({
+        terminalWidth,
+        terminalHeight,
+        hasFooter: true,
+        extraChromeRows,
+    });
+
+    const { startRow, endRow } = computeVisibleRowWindow(dirItems, cursor.index, layout.bodyMaxRows);
+    const visibleDirs = dirItems.slice(startRow, endRow);
+    const footerRight = !adding
+        ? formatScrollPosition(cursor.index, dirItems.length, startRow > 0, endRow < dirItems.length)
+        : '';
 
     useInput((input, key) => {
         if (adding) {
@@ -55,44 +136,67 @@ export function AllowedDirsView({ dirs, terminalHeight, onBack }: AllowedDirsVie
             setStatusMessage(null);
             return;
         }
-        if (key.upArrow && dirs.length > 0) {
-            setSelectedIndex(Math.max(0, clampedIndex - 1));
+        if (handleListNavKey(input, key, cursor, Math.max(1, layout.bodyMaxRows - 2))) {
             return;
         }
-        if (key.downArrow && dirs.length > 0) {
-            setSelectedIndex(Math.min(dirs.length - 1, clampedIndex + 1));
-            return;
-        }
-        if ((input === 'd' || key.backspace || key.delete || key.return) && dirs.length > 0) {
-            const result = removeAllowedDir(String(clampedIndex + 1));
+        if ((input === 'd' || key.backspace || key.delete || key.return) && dirItems.length > 0) {
+            const result = removeAllowedDir(String(cursor.index + 1));
             if (result.removed) {
                 setStatusMessage(`Removed ${formatHomePath(result.path ?? '')}`);
-                setSelectedIndex(Math.max(0, Math.min(clampedIndex, dirs.length - 2)));
+                cursor.anchorTo(null, Math.max(0, Math.min(cursor.index, dirItems.length - 2)));
             }
             return;
         }
-        if (input === 'c' && dirs.length > 0) {
+        if (input === 'c' && dirItems.length > 0) {
             clearAllowedDirs();
-            setSelectedIndex(0);
+            cursor.reset();
             setStatusMessage('Cleared all custom allowed directories.');
         }
     });
 
-    const maxVisible = Math.max(3, terminalHeight - 10);
-    const { start, end } = computeVisibleWindow(dirs.length, clampedIndex, maxVisible);
-    const visibleDirs = dirs.slice(start, end);
+    const footerBudget = Math.max(10, layout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+    const footerHints = adding
+        ? [
+            { key: 'Enter', label: 'confirm' },
+            { key: 'Esc', label: 'cancel' },
+        ]
+        : fitPriorityFooterHints(
+            [
+                ...(dirItems.length > 0 ? [{ key: '↑↓', label: 'move', priority: 0 }] : []),
+                { key: 'a', label: 'add', priority: 0 },
+                ...(dirItems.length > 0
+                    ? [
+                        { key: 'd/Enter', label: 'remove', priority: 0 },
+                        { key: 'c', label: 'clear', priority: 1 },
+                    ]
+                    : []),
+                { key: 'Esc', label: 'back', priority: 0 },
+            ],
+            footerBudget,
+        );
+
+    const hairline = '─'.repeat(layout.innerWidth);
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-                <Text bold>Allowed Directories (Session)</Text>
-                <Text color={COLORS.muted}>{dirs.length} custom {dirs.length === 1 ? 'directory' : 'directories'}</Text>
-            </Box>
-
+        <ViewFrame
+            title="Allowed Directories (Session)"
+            headerRight={
+                <Text color={COLORS.muted}>
+                    {dirs.length} custom {dirs.length === 1 ? 'directory' : 'directories'}
+                </Text>
+            }
+            footerHints={footerHints}
+            footerRight={footerRight || undefined}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            extraChromeRows={extraChromeRows}
+        >
             {adding ? (
-                <Box flexDirection="column" marginBottom={1}>
-                    <Text bold>Add directory path (Enter to confirm, Esc to cancel):</Text>
-                    <Box flexDirection="row" marginTop={1}>
+                <Box flexDirection="column">
+                    <Text bold wrap="truncate-end">
+                        {clipText('Add directory path:', layout.innerWidth)}
+                    </Text>
+                    <Box flexDirection="row" width="100%" flexShrink={0}>
                         <Text color={COLORS.focus} bold>{'› '}</Text>
                         <TextInput
                             value={newDir}
@@ -110,37 +214,41 @@ export function AllowedDirsView({ dirs, terminalHeight, onBack }: AllowedDirsVie
                         />
                     </Box>
                 </Box>
-            ) : dirs.length === 0 ? (
-                <Box flexDirection="column" marginBottom={1}>
-                    <Text color="gray">No custom allowed directories configured for this session.</Text>
-                    <Text color="gray">Project root and session directory are always allowed.</Text>
+            ) : dirItems.length === 0 ? (
+                <Box flexDirection="column">
+                    <Text color={COLORS.muted} wrap="truncate-end">
+                        {clipText('No custom allowed directories configured for this session.', layout.innerWidth)}
+                    </Text>
+                    <Text color={COLORS.muted} wrap="truncate-end">
+                        {clipText('Project root and session directory are always allowed.', layout.innerWidth)}
+                    </Text>
                 </Box>
             ) : (
-                <Box flexDirection="column" marginBottom={1}>
-                    {start > 0 && <Text color="gray">  ↑ {start} more</Text>}
-                    {visibleDirs.map((dir, i) => {
-                        const idx = start + i;
-                        const isSelected = idx === clampedIndex;
-                        return (
-                            <Text key={`${idx}-${dir}`} {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
-                                {isSelected ? '› ' : '  '}{idx + 1}. {formatHomePath(dir)}
+                visibleDirs.map((entry) => {
+                    const isSelected = entry.index === cursor.index;
+                    const label = clipText(`${entry.index + 1}. ${formatHomePath(entry.dir)}`, Math.max(4, layout.innerWidth - 2));
+                    return (
+                        <Box key={entry.key} flexDirection="row" width="100%" flexShrink={0}>
+                            <Text color={isSelected ? COLORS.focus : COLORS.muted} bold={isSelected}>
+                                {isSelected ? '› ' : '  '}
                             </Text>
-                        );
-                    })}
-                    {end < dirs.length && <Text color="gray">  ↓ {dirs.length - end} more</Text>}
-                </Box>
+                            <Text {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
+                                {label}
+                            </Text>
+                        </Box>
+                    );
+                })
             )}
 
-            {statusMessage && (
-                <Box marginBottom={1}>
-                    <Text color={COLORS.muted}>{statusMessage}</Text>
-                </Box>
-            )}
-
-            <Text color={COLORS.muted} wrap="truncate-end">
-                ↑↓ select · <Text bold>a</Text> add · <Text bold>d/Enter</Text> remove · <Text bold>c</Text> clear all · <Text bold>Esc</Text> back
-            </Text>
-        </Box>
+            {!adding && statusMessage ? (
+                <>
+                    <Text color={COLORS.border} dimColor wrap="truncate-end">{hairline}</Text>
+                    <Text color={COLORS.muted} wrap="truncate-end">
+                        {clipText(statusMessage, layout.innerWidth)}
+                    </Text>
+                </>
+            ) : null}
+        </ViewFrame>
     );
 }
 
@@ -153,95 +261,158 @@ export function formatShellRuleSummary(rule: ShellApprovalRule): string {
     return `${rule.operation} (${rule.kind})`;
 }
 
+const SHELL_RULE_TRAY_SCOPE_LINES = 3;
+
 interface ShellRulesViewProps {
     rules: ShellApprovalRule[];
     terminalHeight: number;
+    terminalWidth?: number | undefined;
     onBack: () => void;
 }
 
-export function ShellRulesView({ rules, terminalHeight, onBack }: ShellRulesViewProps) {
-    const [selectedIndex, setSelectedIndex] = useState(0);
+export function ShellRulesView({
+    rules,
+    terminalHeight,
+    terminalWidth = 80,
+    onBack,
+}: ShellRulesViewProps) {
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-    const clampedIndex = Math.min(selectedIndex, Math.max(0, rules.length - 1));
+    const ruleItems = useMemo(() => {
+        const counts = new Map<string, number>();
+        return rules.map((rule, index) => {
+            const base = `${rule.kind}:${formatShellRuleSummary(rule)}:${JSON.stringify(rule)}`;
+            const count = counts.get(base) ?? 0;
+            counts.set(base, count + 1);
+            return { rule, index, key: `${base}#${count}` };
+        });
+    }, [rules]);
+
+    const cursor = useListCursor({
+        items: ruleItems,
+        getKey: (item) => item.key,
+    });
+
+    const hasTray = ruleItems.length > 0;
+    const extraChromeRows =
+        (hasTray ? 1 + SHELL_RULE_TRAY_SCOPE_LINES : 0) +
+        (statusMessage ? (hasTray ? 1 : 2) : 0);
+
+    const layout = computeViewLayout({
+        terminalWidth,
+        terminalHeight,
+        hasFooter: true,
+        extraChromeRows,
+    });
+
+    const { startRow, endRow } = computeVisibleRowWindow(ruleItems, cursor.index, layout.bodyMaxRows);
+    const visibleRules = ruleItems.slice(startRow, endRow);
+    const selectedRule = cursor.item?.rule;
+    const footerRight = formatScrollPosition(cursor.index, ruleItems.length, startRow > 0, endRow < ruleItems.length);
 
     useInput((input, key) => {
         if (key.escape) {
             onBack();
             return;
         }
-        if (key.upArrow && rules.length > 0) {
-            setSelectedIndex(Math.max(0, clampedIndex - 1));
+        if (handleListNavKey(input, key, cursor, Math.max(1, layout.bodyMaxRows - 2))) {
             return;
         }
-        if (key.downArrow && rules.length > 0) {
-            setSelectedIndex(Math.min(rules.length - 1, clampedIndex + 1));
-            return;
-        }
-        if ((input === 'd' || key.backspace || key.delete || key.return) && rules.length > 0) {
-            const summary = formatShellRuleSummary(rules[clampedIndex]!);
-            if (removeShellApprovalRule(clampedIndex)) {
+        if ((input === 'd' || key.backspace || key.delete || key.return) && ruleItems.length > 0) {
+            const summary = formatShellRuleSummary(ruleItems[cursor.index]!.rule);
+            if (removeShellApprovalRule(cursor.index)) {
                 setStatusMessage(`Revoked rule: ${summary}`);
-                setSelectedIndex(Math.max(0, Math.min(clampedIndex, rules.length - 2)));
+                cursor.anchorTo(null, Math.max(0, Math.min(cursor.index, ruleItems.length - 2)));
             }
             return;
         }
-        if (input === 'c' && rules.length > 0) {
+        if (input === 'c' && ruleItems.length > 0) {
             clearShellApprovalRules();
-            setSelectedIndex(0);
+            cursor.reset();
             setStatusMessage('Cleared all session shell approval rules.');
         }
     });
 
-    const maxVisible = Math.max(2, terminalHeight - 12);
-    const { start, end } = computeVisibleWindow(rules.length, clampedIndex, maxVisible);
-    const visibleRules = rules.slice(start, end);
-    const selectedRule = rules[clampedIndex];
+    const footerBudget = Math.max(10, layout.innerWidth - (footerRight ? footerRight.length + 2 : 0));
+    const footerHints = fitPriorityFooterHints(
+        [
+            ...(ruleItems.length > 0
+                ? [
+                    { key: '↑↓', label: 'move', priority: 0 },
+                    { key: 'd/Enter', label: 'revoke', priority: 0 },
+                    { key: 'c', label: 'clear', priority: 1 },
+                ]
+                : []),
+            { key: 'Esc', label: 'back', priority: 0 },
+        ],
+        footerBudget,
+    );
+
+    const hairline = '─'.repeat(layout.innerWidth);
+    const rawScopeLines = selectedRule?.scopeDescription ?? [];
+    const trayLines = Array.from({ length: SHELL_RULE_TRAY_SCOPE_LINES }, (_, idx) => {
+        if (idx === 0 && rawScopeLines.length === 0) {
+            return clipText('No scope details.', layout.innerWidth);
+        }
+        const line = rawScopeLines[idx];
+        return line ? clipText(`• ${line}`, layout.innerWidth) : ' ';
+    });
 
     return (
-        <Box flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false} borderColor={COLORS.border} paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-                <Text bold>Shell Approval Rules (Session)</Text>
-                <Text color={COLORS.muted}>{rules.length} {rules.length === 1 ? 'rule' : 'rules'}</Text>
-            </Box>
-
-            {rules.length === 0 ? (
-                <Box marginBottom={1}>
-                    <Text color="gray">No session shell approval rules saved.</Text>
-                </Box>
+        <ViewFrame
+            title="Shell Approval Rules (Session)"
+            headerRight={
+                <Text color={COLORS.muted}>
+                    {rules.length} {rules.length === 1 ? 'rule' : 'rules'}
+                </Text>
+            }
+            footerHints={footerHints}
+            footerRight={footerRight || undefined}
+            terminalWidth={terminalWidth}
+            terminalHeight={terminalHeight}
+            extraChromeRows={extraChromeRows}
+        >
+            {ruleItems.length === 0 ? (
+                <Text color={COLORS.muted} wrap="truncate-end">
+                    {clipText('No session shell approval rules saved.', layout.innerWidth)}
+                </Text>
             ) : (
-                <Box flexDirection="column" marginBottom={1}>
-                    {start > 0 && <Text color="gray">  ↑ {start} more</Text>}
-                    {visibleRules.map((rule, i) => {
-                        const idx = start + i;
-                        const isSelected = idx === clampedIndex;
-                        return (
-                            <Text key={`${idx}-${rule.kind}-${formatShellRuleSummary(rule)}`} {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
-                                {isSelected ? '› ' : '  '}{idx + 1}. [{rule.kind}] {formatShellRuleSummary(rule)}
+                visibleRules.map((entry) => {
+                    const isSelected = entry.index === cursor.index;
+                    const label = clipText(
+                        `${entry.index + 1}. [${entry.rule.kind}] ${formatShellRuleSummary(entry.rule)}`,
+                        Math.max(4, layout.innerWidth - 2),
+                    );
+                    return (
+                        <Box key={entry.key} flexDirection="row" width="100%" flexShrink={0}>
+                            <Text color={isSelected ? COLORS.focus : COLORS.muted} bold={isSelected}>
+                                {isSelected ? '› ' : '  '}
                             </Text>
-                        );
-                    })}
-                    {end < rules.length && <Text color="gray">  ↓ {rules.length - end} more</Text>}
-
-                    {selectedRule?.scopeDescription && selectedRule.scopeDescription.length > 0 && (
-                        <Box flexDirection="column" paddingLeft={2} paddingTop={1}>
-                            {selectedRule.scopeDescription.map((line, i) => (
-                                <Text key={i} color="gray" wrap="wrap">• {line}</Text>
-                            ))}
+                            <Text {...(isSelected ? { color: COLORS.focus } : {})} bold={isSelected} wrap="truncate-end">
+                                {label}
+                            </Text>
                         </Box>
-                    )}
-                </Box>
+                    );
+                })
             )}
 
-            {statusMessage && (
-                <Box marginBottom={1}>
-                    <Text color={COLORS.muted}>{statusMessage}</Text>
-                </Box>
-            )}
+            {hasTray ? (
+                <>
+                    <Text color={COLORS.border} dimColor wrap="truncate-end">{hairline}</Text>
+                    {trayLines.map((line, i) => (
+                        <Text key={i} color={COLORS.muted} wrap="truncate-end">{line}</Text>
+                    ))}
+                </>
+            ) : null}
 
-            <Text color={COLORS.muted} wrap="truncate-end">
-                ↑↓ select · <Text bold>d/Enter</Text> revoke · <Text bold>c</Text> clear all · <Text bold>Esc</Text> back
-            </Text>
-        </Box>
+            {statusMessage ? (
+                <>
+                    {!hasTray ? <Text color={COLORS.border} dimColor wrap="truncate-end">{hairline}</Text> : null}
+                    <Text color={COLORS.muted} wrap="truncate-end">
+                        {clipText(statusMessage, layout.innerWidth)}
+                    </Text>
+                </>
+            ) : null}
+        </ViewFrame>
     );
 }
