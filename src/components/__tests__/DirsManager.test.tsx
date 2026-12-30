@@ -71,15 +71,20 @@ describe("DirsManager", () => {
         await fs.rm(tempBase, { recursive: true, force: true }).catch(() => {});
     });
 
-    async function mount() {
+    async function mount(terminalWidth = 200, terminalHeight = 30) {
         const stdout = new PassThrough();
-        Object.assign(stdout, { columns: 200, rows: 30 });
+        Object.assign(stdout, { columns: terminalWidth, rows: terminalHeight });
         let output = "";
-        stdout.on("data", (chunk) => { output += chunk.toString(); });
+        let lastFrame = "";
+        stdout.on("data", (chunk) => {
+            const text = chunk.toString();
+            output += text;
+            if (text.length > 0) lastFrame = text;
+        });
         const props = {
             onClose: vi.fn(),
-            terminalHeight: 30,
-            terminalWidth: 200,
+            terminalHeight,
+            terminalWidth,
         };
         const instance = render(<DirsManager {...props} />, { stdout, debug: true, patchConsole: false });
         cleanup.push(() => instance.unmount());
@@ -87,6 +92,7 @@ describe("DirsManager", () => {
         return {
             props,
             output: () => output.replace(/\u001b\[[0-9;]*m/g, ""),
+            frame: () => lastFrame.replace(/\u001b\[[0-9;]*m/g, ""),
             async press(inputText = "", key: Partial<Key> = {}) {
                 output = "";
                 inputHandler.current?.(inputText, key as Key);
@@ -267,5 +273,109 @@ describe("DirsManager", () => {
         // Now query is empty and isSearching should be false, so Backspace climbs up.
         await view.press("", { backspace: true });
         expect(view.output()).toContain("outside-shared");
+    });
+
+    it("supports Ctrl+P/N and PgUp/PgDn navigation, clears search on Esc before closing, and shows inspector status", async () => {
+        const thirdDir = path.join(tempBase, "third-dir");
+        const missingDir = path.join(tempBase, "missing-dir");
+        await fs.mkdir(thirdDir, { recursive: true });
+        addAllowedDir(outsideDir);
+        addAllowedDir(thirdDir);
+        addAllowedDir(missingDir);
+
+        const view = await mount(100, 28);
+        expect(view.output()).toContain("accessible");
+        expect(view.output()).toContain("missing");
+
+        await view.press("n", { ctrl: true });
+        await view.press("n", { ctrl: true });
+        expect(view.output()).toContain("missing on disk — guard will still resolve it");
+
+        await view.press("p", { ctrl: true });
+        expect(view.output()).toContain("accessible");
+
+        // Search + Enter exits search mode; first Esc clears filter, second Esc closes.
+        await view.press("/");
+        await view.press("t");
+        await view.press("h");
+        await view.press("", { return: true });
+        expect(view.output()).toContain("1/3");
+        await view.press("", { escape: true });
+        expect(view.props.onClose).not.toHaveBeenCalled();
+        expect(view.output()).toContain("3");
+        await view.press("", { escape: true });
+        expect(view.props.onClose).toHaveBeenCalledOnce();
+    });
+
+    function assertResponsiveFrame(output: string, cols: number, rows: number, expectedEsc = "Esc") {
+        expect(output).not.toContain("│");
+        expect(output).not.toContain("┌");
+        expect(output).not.toContain("╭");
+        expect(output).not.toContain("╮");
+        expect(output).toContain("─");
+        expect(output).toContain(expectedEsc);
+        const lines = output.split("\n");
+        expect(lines.length).toBeLessThanOrEqual(rows);
+        for (const line of lines) {
+            expect(line.length).toBeLessThanOrEqual(cols);
+        }
+    }
+
+    it.each([
+        [120, 35],
+        [80, 24],
+        [60, 20],
+    ])("renders DirsManager and confirmations cleanly at %dx%d", async (cols, rows) => {
+        for (let i = 1; i <= 18; i++) {
+            const dir = path.join(tempBase, `extra-allowed-directory-${String(i).padStart(2, "0")}-with-longer-name`);
+            await fs.mkdir(dir, { recursive: true });
+            addAllowedDir(dir);
+        }
+        addAllowedDir(path.join(tempBase, "gone-missing-directory"));
+
+        const view = await mount(cols, rows);
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc close");
+        expect(view.frame()).toContain("Allowed Directories (19 added)");
+
+        // Trigger delete confirm and verify responsive danger frame
+        await view.press("d");
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc cancel");
+        expect(view.frame()).toContain("Remove allowed directory");
+
+        // Confirm delete to produce a transient status line and verify frame still fits
+        await view.press("y");
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc close");
+        expect(view.frame()).toContain("Removed allowed directory");
+
+        // Trigger clear confirm and verify responsive danger frame
+        await view.press("c");
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc cancel");
+        expect(view.frame()).toContain("Remove all 18 additional");
+    });
+
+    it.each([
+        [120, 35],
+        [80, 24],
+        [60, 20],
+    ])("renders DirBrowser in browse and path modes cleanly at %dx%d", async (cols, rows) => {
+        for (let i = 1; i <= 20; i++) {
+            await fs.mkdir(path.join(projectRoot, `subdir-${String(i).padStart(2, "0")}-sample-workspace`), { recursive: true });
+        }
+
+        const view = await mount(cols, rows);
+        await view.press("n");
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc back");
+        expect(view.frame()).toContain("Add Allowed Directory");
+        expect(view.frame()).toContain("Enter allow");
+
+        // Navigate with PgDn / Ctrl+N in browse mode
+        await view.press("", { pageDown: true });
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc back");
+
+        // Switch to path mode and verify responsive frame
+        await view.press("p");
+        assertResponsiveFrame(view.frame(), cols, rows, "Esc back");
+        expect(view.frame()).toContain("Tab complete");
+        expect(view.frame()).toContain("Enter allow");
     });
 });
