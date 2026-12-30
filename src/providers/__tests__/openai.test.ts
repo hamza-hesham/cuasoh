@@ -865,6 +865,21 @@ describe('OpenAIProvider', () => {
             expect(chatModels.map(m => m.name)).toEqual(['anthropic/claude-sonnet-4']);
         });
 
+        it('returns empty for purpose=decision when an OpenAI-compatible provider only returns untyped models', async () => {
+            mockModelsList.mockResolvedValueOnce({
+                data: [
+                    { id: 'deepseek-ai/DeepSeek-R1' },
+                    { id: 'black-forest-labs/FLUX.2-klein-4B' },
+                ],
+            });
+
+            const models = await provider.listModels(
+                { baseUrl: 'https://custom-proxy.example/v1', apiKey: 'proxy-key' },
+                { purpose: 'decision' },
+            );
+            expect(models).toEqual([]);
+        });
+
         it('passes maxRetries: 0 and forwards options.signal to client.models.list', async () => {
             const controller = new AbortController();
             mockModelsList.mockResolvedValueOnce({ data: [{ id: 'gpt-4o' }] });

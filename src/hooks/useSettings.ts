@@ -13,7 +13,6 @@ import {
     type SettingsValues,
 } from "../helpers/settings.js";
 import { resolveModel } from "../helpers/models.js";
-import { withActiveModelConfig, withToggledPinnedModel } from "../helpers/modelSelection.js";
 import { withSystemOneProviderAndModel } from "../helpers/systemOne.js";
 
 export type SettingsScope = "global" | "session";
@@ -54,8 +53,6 @@ export interface UseSettingsReturn {
     sourceFor: (key: SettingKey) => SettingSource;
     setValue: (key: SettingKey, value: SettingValue) => Promise<void>;
     resetValue: (key: SettingKey) => Promise<void>;
-    setActiveProviderAndModel: (providerName: string, modelName: string) => Promise<void>;
-    togglePinnedModel: (providerName: string | undefined, modelName: string) => Promise<void>;
     setSystemOneProviderAndModel: (providerName: string | undefined, modelName: string | undefined) => Promise<void>;
     setSystemOneValue: (field: keyof SystemOneConfig, value: string | number | undefined) => Promise<void>;
     setReasoningEffort: (effort: string | undefined) => void;
@@ -195,18 +192,6 @@ export function useSettings({
         [enqueueGlobalWrite, onConfigChange],
     );
 
-    const setActiveProviderAndModel = useCallback(
-        (providerName: string, modelName: string) =>
-            updateGlobalConfig(disk => withActiveModelConfig(disk, providerName, modelName)),
-        [updateGlobalConfig],
-    );
-
-    const togglePinnedModelSetting = useCallback(
-        (providerName: string | undefined, modelName: string) =>
-            updateGlobalConfig(disk => withToggledPinnedModel(disk, providerName, modelName)),
-        [updateGlobalConfig],
-    );
-
     const setSystemOneProviderAndModel = useCallback(async (
         providerName: string | undefined,
         modelName: string | undefined,
@@ -262,8 +247,6 @@ export function useSettings({
         sourceFor,
         setValue,
         resetValue,
-        setActiveProviderAndModel,
-        togglePinnedModel: togglePinnedModelSetting,
         setSystemOneProviderAndModel,
         setSystemOneValue,
         setReasoningEffort,

@@ -536,6 +536,16 @@ describe("helpers/modelSelection", () => {
                 fetchModelsForProvider("abortable", { customModels: "fallback-model" }, "chat", { signal: controller.signal }),
             ).rejects.toThrow("Request was aborted.");
         });
+
+        it("does not leak untyped customModels into purpose=decision fetches", async () => {
+            addTestProvider(makeMockProvider("proxy", "Proxy", { models: [] }));
+            const result = await fetchModelsForProvider(
+                "proxy",
+                { customModels: "deepseek-v4-flash, gpt-5.2" },
+                "decision",
+            );
+            expect(result).toEqual([]);
+        });
     });
 
     describe("pinned and recent model helpers", () => {

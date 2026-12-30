@@ -184,7 +184,10 @@ export class OllamaProvider implements AIProvider {
         const res = await ollama.list();
         const mapped: ModelInfo[] = res.models.map((m: any) => {
             const { modelType: inferredType, outputModalities } = inferModelType(m);
-            const modelType = inferredType ?? getRegistryProviderModelType("ollama", m.name);
+            const registryType = getRegistryProviderModelType("ollama", m.name);
+            const modelType = inferredType === "decision" || registryType === "decision"
+                ? "decision"
+                : (inferredType ?? registryType);
             return {
                 name: m.name,
                 displayName: m.name,

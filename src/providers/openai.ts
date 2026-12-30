@@ -404,7 +404,10 @@ export class OpenAIProvider implements AIProvider {
                 .sort((a, b) => a.id.localeCompare(b.id))
                 .map((m) => {
                     const { modelType: inferredType, outputModalities } = inferModelType(m);
-                    const modelType = inferredType ?? getRegistryProviderModelType(this.name, m.id);
+                    const registryType = getRegistryProviderModelType(this.name, m.id);
+                    const modelType = inferredType === "decision" || registryType === "decision"
+                        ? "decision"
+                        : (inferredType ?? registryType);
                     return {
                         name: m.id,
                         displayName: m.id,
