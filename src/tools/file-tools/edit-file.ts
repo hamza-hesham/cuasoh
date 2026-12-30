@@ -12,6 +12,11 @@ export type Diff = {
 
 const MAX_REPORTED_MATCH_LINES = 20;
 
+interface IndentAdjust {
+    oldIndent: string;
+    fileIndent: string;
+}
+
 interface MatchLocation {
     index: number;
     length: number;
@@ -19,13 +24,151 @@ interface MatchLocation {
     indices?: number[] | undefined;
     /** True when oldContent matched the file byte-for-byte, without any normalization. */
     exact?: boolean | undefined;
+    /** Set when a line-trimmed fallback matched with a different common leading indentation. */
+    indentAdjust?: IndentAdjust | undefined;
 }
 
-/** Only spaces/tabs count as trailing whitespace, mirroring the `[ \t]*` used on the file side. */
+/** Only ASCII spaces/tabs count as horizontal whitespace (never NBSP or BOM). */
+const LEADING_WS = /^[ \t]+/;
 const TRAILING_WS = /[ \t]+$/;
+const HORIZONTAL_WS_RUN = /[ \t]+/g;
+
+interface FileLine {
+    start: number;
+    textEnd: number;
+    end: number;
+    text: string;
+    hasEol: boolean;
+}
 
 function escapeRegExp(str: string): string {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function trimHorizontal(line: string): string {
+    return line.replace(LEADING_WS, "").replace(TRAILING_WS, "");
+}
+
+function collapseHorizontal(line: string): string {
+    return trimHorizontal(line).replace(HORIZONTAL_WS_RUN, " ");
+}
+
+function commonIndentPrefix(lines: string[]): string {
+    let prefix: string | undefined;
+    for (const line of lines) {
+        if (trimHorizontal(line).length === 0) continue;
+        const m = LEADING_WS.exec(line);
+        const indent = m ? m[0] : "";
+        if (prefix === undefined) {
+            prefix = indent;
+        } else {
+            let i = 0;
+            const limit = Math.min(prefix.length, indent.length);
+            while (i < limit && prefix[i] === indent[i]) i++;
+            prefix = prefix.slice(0, i);
+        }
+        if (prefix.length === 0) return "";
+    }
+    return prefix ?? "";
+}
+
+function reindentReplacement(replacement: string, adjust: IndentAdjust): string {
+    if (!replacement || adjust.oldIndent === adjust.fileIndent) return replacement;
+    const lines = replacement.split("\n");
+    const newIndent = commonIndentPrefix(lines);
+    if (adjust.oldIndent && !newIndent.startsWith(adjust.oldIndent)) return replacement;
+    if (adjust.fileIndent.startsWith(adjust.oldIndent) && newIndent.startsWith(adjust.fileIndent)) return replacement;
+    return lines
+        .map((line) =>
+            trimHorizontal(line).length === 0 ? line : adjust.fileIndent + line.slice(adjust.oldIndent.length)
+        )
+        .join("\n");
+}
+
+function splitFileLines(content: string): FileLine[] {
+    const lines: FileLine[] = [];
+    let pos = content.startsWith("\uFEFF") ? 1 : 0;
+    while (pos < content.length) {
+        const nl = content.indexOf("\n", pos);
+        if (nl === -1) {
+            lines.push({
+                start: pos,
+                textEnd: content.length,
+                end: content.length,
+                text: content.slice(pos),
+                hasEol: false,
+            });
+            break;
+        }
+        const textEnd = nl > pos && content[nl - 1] === "\r" ? nl - 1 : nl;
+        lines.push({
+            start: pos,
+            textEnd,
+            end: nl + 1,
+            text: content.slice(pos, textEnd),
+            hasEol: true,
+        });
+        pos = nl + 1;
+    }
+    return lines;
+}
+
+function findLineWindowMatch(
+    fileLines: FileLine[],
+    oldContent: string,
+    normalize: (line: string) => string
+): MatchLocation {
+    const oldNorm = oldContent.replace(/\r\n/g, "\n");
+    const hasLeadingNewline = oldNorm.startsWith("\n");
+    const body = hasLeadingNewline ? oldNorm.slice(1) : oldNorm;
+    const rawOldLines = body.split("\n");
+    const hasTrailingNewline = rawOldLines.length > 1 && rawOldLines[rawOldLines.length - 1] === "";
+    const effectiveOldLines = hasTrailingNewline ? rawOldLines.slice(0, -1) : rawOldLines;
+    const m = effectiveOldLines.length;
+    if (m === 0 || fileLines.length < m) {
+        return { index: -1, length: 0, count: 0 };
+    }
+
+    const normOld = effectiveOldLines.map(normalize);
+    const normFile = fileLines.map((l) => normalize(l.text));
+    const startIdx = hasLeadingNewline ? 1 : 0;
+    const found: { lineIdx: number; index: number; length: number }[] = [];
+
+    for (let i = startIdx; i <= fileLines.length - m; i++) {
+        let matched = true;
+        for (let k = 0; k < m; k++) {
+            if (normFile[i + k] !== normOld[k]) {
+                matched = false;
+                break;
+            }
+        }
+        if (!matched) continue;
+
+        const firstLine = fileLines[i]!;
+        const lastLine = fileLines[i + m - 1]!;
+        if (hasTrailingNewline && !lastLine.hasEol) continue;
+
+        const spanStart = hasLeadingNewline ? fileLines[i - 1]!.textEnd : firstLine.start;
+        const spanEnd = hasTrailingNewline ? lastLine.end : lastLine.textEnd;
+        found.push({ lineIdx: i, index: spanStart, length: spanEnd - spanStart });
+    }
+
+    if (found.length === 1 && found[0]) {
+        const hit = found[0];
+        const matchedTexts = fileLines.slice(hit.lineIdx, hit.lineIdx + m).map((l) => l.text);
+        const oldIndent = commonIndentPrefix(effectiveOldLines);
+        const fileIndent = commonIndentPrefix(matchedTexts);
+        return {
+            index: hit.index,
+            length: hit.length,
+            count: 1,
+            ...(oldIndent !== fileIndent ? { indentAdjust: { oldIndent, fileIndent } } : {}),
+        };
+    }
+    if (found.length > 1) {
+        return { index: -1, length: 0, count: found.length, indices: found.map((f) => f.index) };
+    }
+    return { index: -1, length: 0, count: 0 };
 }
 
 function findExactOccurrences(content: string, target: string): number[] {
@@ -95,6 +238,19 @@ function findMatch(content: string, oldContent: string): MatchLocation {
     }
     if (found.length > 1) {
         return { index: -1, length: 0, count: found.length, indices: found.map((f) => f.index) };
+    }
+
+    // 4. Whole-line leading + trailing horizontal-whitespace trimmed match 
+    const fileLines = splitFileLines(content);
+    const trimmedLineMatch = findLineWindowMatch(fileLines, oldContent, trimHorizontal);
+    if (trimmedLineMatch.count !== 0) {
+        return trimmedLineMatch;
+    }
+
+    // 5. Whole-line collapsed horizontal-whitespace match 
+    const collapsedMatch = findLineWindowMatch(fileLines, oldContent, collapseHorizontal);
+    if (collapsedMatch.count !== 0) {
+        return collapsedMatch;
     }
 
     return { index: -1, length: 0, count: 0 };
@@ -170,85 +326,64 @@ export async function editFile(filePath: string, diff: Diff[]): Promise<ToolResu
             };
         }
 
-        interface MatchInfo {
-            index: number;
-            length: number;
-            replacement: string;
-            diffIndex: number;
-        }
-
-        const matches: MatchInfo[] = [];
+        // Apply diffs sequentially in memory (Claude MultiEdit semantics) so later
+        // items see earlier replacements, writing once at the end for atomicity.
+        let workingContent = currentContent;
 
         for (let i = 0; i < diff.length; i++) {
             const d = diff[i];
             if (!d) continue;
 
-            const match = findMatch(currentContent, d.oldContent);
+            const match = findMatch(workingContent, d.oldContent);
 
             if (match.count === 0) {
                 const preview = d.oldContent.length > 80 ? `${d.oldContent.slice(0, 80)}...` : d.oldContent;
                 return {
-                    content: `Error: Diff not found in file (diff item ${i + 1}). Ensure the content matches exactly:\n${preview}`,
+                    content: `Error: Diff not found in file (diff item ${i + 1}). No changes were written — re-read the file before retrying:\n${preview}`,
                     status: "error",
                 };
             }
 
             if (match.count > 1) {
                 const preview = d.oldContent.length > 80 ? `${d.oldContent.slice(0, 80)}...` : d.oldContent;
-                const lineInfo = formatMatchLines(currentContent, match.indices);
+                const rawLineInfo = formatMatchLines(workingContent, match.indices);
+                const lineInfo =
+                    rawLineInfo && workingContent !== currentContent
+                        ? `${rawLineInfo} (after earlier edits in this call)`
+                        : rawLineInfo;
                 return {
-                    content: `Error: Found ${match.count} occurrences of oldContent in file (diff item ${i + 1})${lineInfo}. Ensure oldContent has enough context to be unique:\n${preview}`,
+                    content: `Error: Found ${match.count} occurrences of oldContent in file (diff item ${i + 1})${lineInfo}. No changes were written — ensure oldContent has enough context to be unique:\n${preview}`,
                     status: "error",
                 };
             }
 
             // Never split a CRLF pair; honor explicit exact CRLF <-> LF conversions, else match local EOL.
-            const splitsCrlf = match.index > 0 && currentContent[match.index] === "\n" && currentContent[match.index - 1] === "\r";
+            const splitsCrlf = match.index > 0 && workingContent[match.index] === "\n" && workingContent[match.index - 1] === "\r";
             const index = splitsCrlf ? match.index - 1 : match.index;
             const length = splitsCrlf ? match.length + 1 : match.length;
             const keepEol =
                 match.exact &&
                 !splitsCrlf &&
                 d.oldContent.replace(/\r\n/g, "\n") === d.newContent.replace(/\r\n/g, "\n");
-            let replacement = d.newContent;
+            let replacement = match.indentAdjust
+                ? reindentReplacement(d.newContent.replace(/\r\n/g, "\n"), match.indentAdjust)
+                : d.newContent;
             if (!keepEol) {
-                let nl = currentContent.indexOf("\n", index);
-                if (nl === -1) nl = currentContent.lastIndexOf("\n", index - 1);
-                replacement = d.newContent.replace(/\r?\n/g, nl > 0 && currentContent[nl - 1] === "\r" ? "\r\n" : "\n");
+                let nl = workingContent.indexOf("\n", index);
+                if (nl === -1) nl = workingContent.lastIndexOf("\n", index - 1);
+                replacement = replacement.replace(/\r?\n/g, nl > 0 && workingContent[nl - 1] === "\r" ? "\r\n" : "\n");
             }
 
-            matches.push({ index, length, replacement, diffIndex: i });
-        }
-
-        // Validate that no diff regions overlap
-        const sortedByPos = [...matches].sort((a, b) => a.index - b.index);
-        for (let i = 0; i < sortedByPos.length - 1; i++) {
-            const current = sortedByPos[i];
-            const next = sortedByPos[i + 1];
-            if (current && next && current.index + current.length > next.index) {
-                return {
-                    content: `Error: Diff item ${current.diffIndex + 1} and diff item ${next.diffIndex + 1} overlap in the file.`,
-                    status: "error",
-                };
-            }
-        }
-
-        // Apply diffs in descending order (bottom to top) to prevent index drift
-        const sortedDescending = [...matches].sort((a, b) => b.index - a.index);
-
-        let newContent = currentContent;
-        for (const match of sortedDescending) {
-            const before = newContent.slice(0, match.index);
-            const after = newContent.slice(match.index + match.length);
-            newContent = before + match.replacement + after;
+            workingContent =
+                workingContent.slice(0, index) + replacement + workingContent.slice(index + length);
         }
 
         action = "writing to";
-        await fs.writeFile(normalizedPath, newContent, "utf-8");
+        await fs.writeFile(normalizedPath, workingContent, "utf-8");
 
-        const stats = getContentStats(newContent);
-        const { added, removed } = getLineChangeCounts(currentContent, newContent);
-        const editsApplied = matches.length;
+        const stats = getContentStats(workingContent);
+        const { added, removed } = getLineChangeCounts(currentContent, workingContent);
+        const editsApplied = diff.length;
         return {
             content: `Successfully applied ${pluralize(editsApplied, "edit")} to ${normalizedPath} (+${added} −${removed} lines; file now ${pluralize(stats.lines, "line")}, ${pluralize(stats.bytes, "byte")})`,
             status: "success",
@@ -270,7 +405,10 @@ export async function editFile(filePath: string, diff: Diff[]): Promise<ToolResu
 
 export const editFileTool: ToolSpec = defineTool({
     name: "edit_file",
-    description: "Edits a local file by replacing specific blocks of old content with new content.",
+    description:
+        "Edits a local file by replacing specific blocks of old content with new content. " +
+        "Items in diff are applied sequentially and atomically (each edit sees prior edits in the same call; " +
+        "if any item fails, the file is left unchanged). Keep oldContent concise with just enough surrounding lines to be unique.",
     parameters: {
         type: "object",
         properties: {
@@ -280,13 +418,13 @@ export const editFileTool: ToolSpec = defineTool({
             },
             diff: {
                 type: "array",
-                description: "A list of edits/replacements to apply to the file",
+                description: "An ordered list of replacements to apply sequentially and atomically to the file",
                 items: {
                     type: "object",
                     properties: {
                         oldContent: {
                             type: "string",
-                            description: "The exact sequence of characters to be replaced"
+                            description: "The content to replace (include enough surrounding context to match uniquely)"
                         },
                         newContent: {
                             type: "string",
