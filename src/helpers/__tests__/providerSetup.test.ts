@@ -51,15 +51,6 @@ describe('providerSetup helpers', () => {
             process.env = originalEnv;
         });
 
-        it('detects Anthropic API key from ANTHROPIC_API_KEY', () => {
-            process.env.ANTHROPIC_API_KEY = 'sk-ant-test-key-12345';
-            const detected = detectEnvForProvider('anthropic');
-            expect(detected).toEqual({
-                envKeyName: 'ANTHROPIC_API_KEY',
-                envKeyValue: 'sk-ant-test-key-12345',
-            });
-        });
-
         it('detects OpenAI API key and custom base URL', () => {
             process.env.OPENAI_API_KEY = 'sk-test-openai';
             process.env.OPENAI_BASE_URL = 'https://custom.openai.endpoint/v1';
@@ -71,13 +62,18 @@ describe('providerSetup helpers', () => {
             });
         });
 
-        it('detects Gemini API key from GEMINI_API_KEY', () => {
-            process.env.GEMINI_API_KEY = 'AIzaSyTestKey';
-            const detected = detectEnvForProvider('gemini');
+        it('detects Groq API key from GROQ_API_KEY', () => {
+            process.env.GROQ_API_KEY = 'gsk_test_key';
+            const detected = detectEnvForProvider('groq');
             expect(detected).toEqual({
-                envKeyName: 'GEMINI_API_KEY',
-                envKeyValue: 'AIzaSyTestKey',
+                envKeyName: 'GROQ_API_KEY',
+                envKeyValue: 'gsk_test_key',
             });
+        });
+
+        it('does not treat GOOGLE_API_KEY as wired Gemini provider credentials', () => {
+            process.env.GOOGLE_API_KEY = 'AIzaSyGoogleKey';
+            expect(detectEnvForProvider('gemini')).toBeNull();
         });
 
         it('detects Ollama host from OLLAMA_HOST', () => {
@@ -91,17 +87,17 @@ describe('providerSetup helpers', () => {
         });
 
         it('returns null when no matching environment variable exists', () => {
-            delete process.env.ANTHROPIC_API_KEY;
-            expect(detectEnvForProvider('anthropic')).toBeNull();
+            delete process.env.OPENAI_API_KEY;
+            expect(detectEnvForProvider('openai')).toBeNull();
         });
     });
 
     describe('WIZARD_PRESETS', () => {
-        it('includes standard and popular presets', () => {
+        it('includes standard presets without wired anthropic or gemini entries', () => {
             const names = WIZARD_PRESETS.map(p => p.name);
-            expect(names).toContain('anthropic');
+            expect(names).not.toContain('anthropic');
+            expect(names).not.toContain('gemini');
             expect(names).toContain('openai');
-            expect(names).toContain('gemini');
             expect(names).toContain('ollama');
             expect(names).toContain('openrouter');
             expect(names).toContain('groq');

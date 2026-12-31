@@ -45,7 +45,7 @@ interface AddProviderWizardProps {
 
 type Step = 'provider' | 'name' | 'baseUrl' | 'apiKey' | 'test' | 'customModels' | 'done';
 
-const RESERVED_NAMES = new Set(['ollama', 'openai', 'gemini', 'anthropic', 'system', 'command']);
+const RESERVED_NAMES = new Set(['ollama', 'openai', 'system', 'command']);
 
 const STEP_LABELS: Record<Exclude<Step, 'done'>, string> = {
     provider: 'Preset',

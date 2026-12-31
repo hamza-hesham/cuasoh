@@ -129,8 +129,6 @@ const inFlightProviderFetches = new Map<string, InFlightProviderFetch>();
 const PROVIDER_ENV_KEYS: Record<string, readonly string[]> = {
     openai: ["OPENAI_BASE_URL", "OPENAI_CUSTOM_MODELS", "OPENAI_API_KEY"],
     ollama: ["OLLAMA_HOST", "OLLAMA_BASE_URL", "OLLAMA_API_KEY"],
-    anthropic: [],
-    gemini: [],
 };
 const DEFAULT_PROVIDER_ENV_KEYS = ["OPENAI_BASE_URL", "OPENAI_CUSTOM_MODELS"];
 

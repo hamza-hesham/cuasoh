@@ -261,7 +261,18 @@ function Root({ onExit }: RootProps) {
                     const candidates = Object.keys(c.providers ?? {}).filter(n => {
                         try { getProvider(n); return true; } catch { return false; }
                     });
-                    c.activeProvider = candidates[0] ?? 'ollama';
+                    c.activeProvider = candidates[0] ?? '';
+                    c.model = '';
+                    if (hasConfig) {
+                        await saveConfig(c);
+                    }
+                }
+            } else if (hasConfig && c && !c.activeProvider) {
+                const candidates = Object.keys(c.providers ?? {}).filter(n => {
+                    try { getProvider(n); return true; } catch { return false; }
+                });
+                if (candidates[0]) {
+                    c.activeProvider = candidates[0];
                     c.model = '';
                     await saveConfig(c);
                 }
@@ -318,7 +329,7 @@ function Root({ onExit }: RootProps) {
 
     const forceSetup = process.argv.includes('--setup') || process.argv.includes('--wizard');
 
-    if (!config || !configured || forceSetup) {
+    if (!config || !configured || !config.activeProvider || forceSetup) {
         return (
             <SetupWizard
                 existingConfig={config}

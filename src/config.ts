@@ -41,23 +41,21 @@ export interface AppConfig {
 }
 
 const DEFAULT_CONFIG: AppConfig = {
-    activeProvider: "ollama",
-    model: "qwen3:4b",
-    providers: {
-        ollama: {}
-    }
+    activeProvider: "",
+    model: "",
+    providers: {},
 };
 
 export async function loadConfig(): Promise<AppConfig> {
     try {
         const raw = await fs.readFile(getConfigFile(), "utf-8");
         const parsed = JSON.parse(raw);
-        const config = { ...DEFAULT_CONFIG, ...parsed };
+        const config = { ...DEFAULT_CONFIG, providers: {}, ...parsed };
         setGlobalSettings(config.settings);
         return config;
     } catch {
         setGlobalSettings(DEFAULT_CONFIG.settings);
-        return { ...DEFAULT_CONFIG };
+        return { ...DEFAULT_CONFIG, providers: {} };
     }
 }
 
