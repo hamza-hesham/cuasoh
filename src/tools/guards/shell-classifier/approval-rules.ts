@@ -17,6 +17,7 @@ import type {
 
 export type { ExactApprovalRule, SemanticApprovalRule, ShellApprovalChoice, ShellApprovalRule } from "./types.js";
 
+const SYSTEM_BIN_DIR = /^\/(?:usr\/)?(?:s?bin|lib(?:exec)?)\//;
 const RUNTIMES = /^(?:node(?:js)?|tsx|ts-node|python[\d.]*|bash|sh|zsh|dash|ruby|perl|bun|deno|source|\.)$/;
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -178,7 +179,7 @@ export function getReferencedFiles(analysis: ParsedShellAnalysis, readGate?: (fi
                 }
             }
 
-            if (script || !/^\/(?:usr\/)?(?:s?bin)\//.test(executable)) {
+            if (script || !SYSTEM_BIN_DIR.test(executable)) {
                 add(executable, cwd);
             }
         }

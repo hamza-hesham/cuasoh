@@ -24,7 +24,7 @@ import {
     resolvePhysicalPath,
     resolveSessionPath,
 } from "../path-safety.js";
-import { computeFileFingerprint, getReferencedFiles } from "./approval-rules.js";
+import { computeFileFingerprint, getReferencedFiles, resolveExecutablePath } from "./approval-rules.js";
 import { parseShellCommand, stripShellComments } from "./ast.js";
 import {
     extractReferencedScriptPreviews,
@@ -86,9 +86,15 @@ function referenceFingerprint(analysis: ParsedShellAnalysis, allowedPaths: strin
         const files = getReferencedFiles(analysis, canRead);
         const fingerprints: Array<[string, string, string]> = [];
 
+        const resolvedExecutables = new Set(
+            analysis.commands
+                .map(cmd => (cmd.cwd ? resolveExecutablePath(cmd.executable, cmd.cwd, cmd.env) : ""))
+                .filter(Boolean),
+        );
+
         for (const file of files) {
             const physical = resolvePhysicalPath(file);
-            if (!canRead(physical)) {
+            if (!canRead(physical) && !resolvedExecutables.has(physical)) {
                 return undefined;
             }
 
