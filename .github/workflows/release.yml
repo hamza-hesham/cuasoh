@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and smoke-test without publishing a GitHub Release"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npx vitest run --no-file-parallelism
+
+      - run: npm run build
+
+      - name: Smoke test Node CLI
+        run: |
+          node dist/index.js --version
+          node dist/index.js --help > /dev/null
+          node dist/index.js --headless --help > /dev/null
+
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
+      - run: npm ci
+
+      - name: Cross-compile and package release assets
+        run: node scripts/build-release.mjs
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+
+      - name: Smoke test linux-x64 and verify PE32+
+        run: |
+          mkdir -p /tmp/smoke-linux
+          tar -xzf release-dist/cuasoh-linux-x64.tar.gz -C /tmp/smoke-linux
+          /tmp/smoke-linux/cuasoh --version
+          /tmp/smoke-linux/cuasoh --help > /dev/null
+          /tmp/smoke-linux/cuasoh --headless --help > /dev/null
+          unzip -p release-dist/cuasoh-windows-x64.zip cuasoh.exe > /tmp/cuasoh.exe
+          file /tmp/cuasoh.exe | grep -q "PE32+"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist/*
+          retention-days: 7
+
+  smoke-windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+
+      - name: Smoke test windows-x64
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:TEMP "smoke-win"
+          Expand-Archive -Path release-dist/cuasoh-windows-x64.zip -DestinationPath $dest -Force
+          & (Join-Path $dest "cuasoh.exe") --version
+          & (Join-Path $dest "cuasoh.exe") --help | Out-Null
+          & (Join-Path $dest "cuasoh.exe") --headless --help | Out-Null
+
+  smoke-macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+
+      - name: Smoke test darwin-arm64
+        run: |
+          mkdir -p /tmp/smoke-macos
+          tar -xzf release-dist/cuasoh-darwin-arm64.tar.gz -C /tmp/smoke-macos
+          /tmp/smoke-macos/cuasoh --version
+          /tmp/smoke-macos/cuasoh --help > /dev/null
+          /tmp/smoke-macos/cuasoh --headless --help > /dev/null
+
+  publish:
+    needs: [build, smoke-windows, smoke-macos]
+    if: github.event_name == 'push' || inputs.dry_run == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+
+      - name: Detect prerelease
+        id: meta
+        run: |
+          if [[ "${{ github.ref_name }}" =~ -(alpha|beta|rc) ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-dist/*
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
