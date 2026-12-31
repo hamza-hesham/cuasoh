@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 
 /**
- * Cuasoh Code visual identity tokens, terminal theme detection (dark/light/16-color),
+ * Cuasoh visual identity tokens, terminal theme detection (dark/light/16-color),
  * and status classification helpers.
  */
 
@@ -129,7 +129,7 @@ export const ANSI16_PULSE_COLORS = [
 
 export const PULSE_COLORS = DARK_PULSE_COLORS;
 
-/** Parses explicit CUASOH_THEME / LITE_CODE_THEME overrides. */
+/** Parses explicit CUASOH_THEME overrides. */
 export function parseThemeOverride(value: string | undefined): ResolvedTheme | null {
     if (!value) return null;
     const normalized = value.trim().toLowerCase();
@@ -195,7 +195,7 @@ export function getThemePalette(
 }
 
 function computeThemeSnapshot(): ThemeSnapshot {
-    const envOverride = parseThemeOverride(process.env.CUASOH_THEME ?? process.env.LITE_CODE_THEME);
+    const envOverride = parseThemeOverride(process.env.CUASOH_THEME);
     const resolvedTheme: ResolvedTheme =
         envOverride ??
         (themePreference !== 'auto' ? themePreference : null) ??
@@ -331,7 +331,7 @@ export interface BrandedStatus {
 }
 
 /**
- * Translates raw engine/UI status strings into Cuasoh Code status copy,
+ * Translates raw engine/UI status strings into Cuasoh status copy,
  * keeping error/interrupt/network states explicit and unambiguous.
  */
 export function formatBrandedStatus(rawStatus: string, phaseIndex = 0): BrandedStatus {

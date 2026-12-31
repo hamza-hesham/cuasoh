@@ -107,7 +107,7 @@ export interface HeadlessRunnerOptions {
     session?: Session | undefined;
     /** Explicit session ID to load or assign. */
     sessionId?: string | undefined;
-    /** Whether to keep session files in ~/.lite-code/sessions after disposal. When false (default), new session files are written during the run and deleted on dispose(). */
+    /** Whether to keep session files in ~/.cuasoh/sessions after disposal. When false (default), new session files are written during the run and deleted on dispose(). */
     persistSession?: boolean | undefined;
     /** Workspace root path. Defaults to process.cwd(). */
     projectRoot?: string | undefined;
@@ -139,7 +139,7 @@ export interface HeadlessRunnerOptions {
     thinking?: boolean | undefined;
     /** Optional system prompt override. */
     systemPrompt?: string | undefined;
-    /** Whether to load Lite Code's default system prompt (including project instructions/skills). Defaults to true. */
+    /** Whether to load Cuasoh's default system prompt (including project instructions/skills). Defaults to true. */
     useDefaultSystemPrompt?: boolean | undefined;
     /** Maximum output tokens per model response (overrides model-derived default). */
     maxTokens?: number | undefined;

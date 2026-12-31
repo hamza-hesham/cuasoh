@@ -182,7 +182,7 @@ function mergeSpec(existing: ModelReasoningSpec | undefined, incoming: ModelReas
 }
 
 /**
- * In-memory dynamic catalog populated from ~/.lite-code/cache/models-dev.json
+ * In-memory dynamic catalog populated from ~/.cuasoh/cache/models-dev.json
  * and hot-updated by background sync.
  */
 let DYNAMIC_MODELS_CATALOG: Record<string, ModelReasoningSpec> = {};

@@ -81,7 +81,7 @@ describe('ShellTaskManager timeout and background/persist lifecycle', () => {
             TEMP: process.env.TEMP,
             TMP: process.env.TMP,
         };
-        tempRoot = mkdtempSync(path.join(os.tmpdir(), 'lite-code-stm-test-'));
+        tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cuasoh-stm-test-'));
         process.env.TMPDIR = tempRoot;
         process.env.TEMP = tempRoot;
         process.env.TMP = tempRoot;
@@ -214,7 +214,7 @@ describe('ShellTaskManager timeout and background/persist lifecycle', () => {
 
         const promise = manager.execute('nonexistent-server', undefined, true, undefined, 'main', true);
         const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-        const logDir = path.join(tempRoot, uid !== undefined ? `lite-code-daemons-${uid}` : 'lite-code-daemons');
+        const logDir = path.join(tempRoot, uid !== undefined ? `cuasoh-daemons-${uid}` : 'cuasoh-daemons');
         const createdLogs = readdirSync(logDir);
         expect(createdLogs).toHaveLength(1);
         const logPath = path.join(logDir, createdLogs[0]!);
@@ -234,7 +234,7 @@ describe('ShellTaskManager timeout and background/persist lifecycle', () => {
 
         const promise = manager.execute('my-daemon &', undefined, true, undefined, 'main', true);
         const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-        const logDir = path.join(tempRoot, uid !== undefined ? `lite-code-daemons-${uid}` : 'lite-code-daemons');
+        const logDir = path.join(tempRoot, uid !== undefined ? `cuasoh-daemons-${uid}` : 'cuasoh-daemons');
         const createdLogs = readdirSync(logDir);
         expect(createdLogs).toHaveLength(1);
         const logPath = path.join(logDir, createdLogs[0]!);

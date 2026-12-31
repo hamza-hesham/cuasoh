@@ -56,7 +56,7 @@ export interface RunHeadlessCliDeps {
 
 export function formatHeadlessUsage(): string {
     return [
-        "Usage: lite-code --headless [options] <prompt>",
+        "Usage: cuasoh --headless [options] <prompt>",
         "   or: tsx src/headless/cli.ts [options] <prompt>",
         "",
         "Options:",
@@ -65,7 +65,7 @@ export function formatHeadlessUsage(): string {
         "      --model <id>            Target model identifier",
         "      --root, --cwd <path>    Workspace root directory (default: cwd)",
         "      --session <id>          Resume or create a specific session ID (implies --persist)",
-        "      --persist               Persist session to ~/.lite-code/sessions",
+        "      --persist               Persist session to ~/.cuasoh/sessions",
         "      --no-persist            Do not persist session (default for one-shot runs)",
         "      --auto                  Enable Auto Mode (default)",
         "      --no-auto, --manual     Disable Auto Mode and require confirmation",
@@ -577,7 +577,7 @@ export async function runHeadlessCli(
 }
 
 function isDirectExecution(): boolean {
-    if ((globalThis as Record<string, unknown>).__LITE_CODE_VIA_INDEX__ === true) return false;
+    if ((globalThis as Record<string, unknown>).__CUASOH_VIA_INDEX__ === true) return false;
     const entry = process.argv[1];
     if (!entry) return false;
     try {

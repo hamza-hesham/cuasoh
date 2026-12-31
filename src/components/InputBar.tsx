@@ -34,7 +34,7 @@ export function InputBar({ value, onSubmit, onChange, placeholder, focus = true 
                     onSubmit={onSubmit}
                     tokenizePaste={true}
                     focus={focus}
-                    placeholder={placeholder ?? "Ask Cuasoh Code or type / for commands..."}
+                    placeholder={placeholder ?? "Ask Cuasoh or type / for commands..."}
                 />
             </Box>
         </Box>

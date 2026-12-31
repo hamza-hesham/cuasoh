@@ -130,7 +130,7 @@ describe("HeadlessRunner", () => {
             ]);
         });
 
-        it("loads default Lite Code system prompt by default and supports opt-out and override", async () => {
+        it("loads default Cuasoh system prompt by default and supports opt-out and override", async () => {
             const defaultRunner = trackRunner(
                 createHeadlessRunner({
                     projectRoot: tempDir,
@@ -429,7 +429,7 @@ describe("HeadlessRunner", () => {
                 id: "call_write_1",
                 function: {
                     name: "write_file",
-                    arguments: { filePath: targetFile, content: "Hello Lite Code!" },
+                    arguments: { filePath: targetFile, content: "Hello Cuasoh!" },
                 },
             };
 
@@ -457,7 +457,7 @@ describe("HeadlessRunner", () => {
             expect(result.classifierVerdicts).toHaveLength(0);
 
             const createdContent = await fs.readFile(targetFile, "utf-8");
-            expect(createdContent).toBe("Hello Lite Code!");
+            expect(createdContent).toBe("Hello Cuasoh!");
         });
 
         it("omits guardVerdict on unguarded tools and records only classifier verdicts in classifierVerdicts", async () => {

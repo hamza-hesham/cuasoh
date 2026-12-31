@@ -32,7 +32,7 @@ const mockShellTasks = vi.hoisted(() => [
         owner: "main",
         shell: "bash",
         command: "npm run typecheck && npx vitest run src/components/__tests__/Footer.test.tsx",
-        cwd: "/home/hamza/projects/lite-code/.worktrees/ui-tasks",
+        cwd: "/home/hamza/projects/cuasoh/.worktrees/ui-tasks",
         status: "completed" as const,
         startTime: Date.now() - 8000,
         completedAt: Date.now(),

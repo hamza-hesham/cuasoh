@@ -35,7 +35,7 @@ function textContent(node: React.ReactNode): string {
 describe('getToolPreview', () => {
     let root: string;
     beforeEach(() => {
-        root = mkdtempSync(path.join(os.tmpdir(), 'lite-code-preview-'));
+        root = mkdtempSync(path.join(os.tmpdir(), 'cuasoh-preview-'));
         session.rootPath = root;
     });
     afterEach(() => {

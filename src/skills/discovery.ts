@@ -12,11 +12,11 @@ export interface DiscoverSkillsOptions {
 
 /** User scope — shared across every project. */
 const userSkillsDir = (): string =>
-    process.env.LITE_CODE_USER_SKILLS_DIR || getUserSkillsDir();
+    process.env.CUASOH_USER_SKILLS_DIR || getUserSkillsDir();
 
 /** Project scope — committed alongside the code, shadows user scope by name. */
 const projectSkillsDir = (rootPath: string): string =>
-    path.join(rootPath, ".lite-code", "skills");
+    path.join(rootPath, ".cuasoh", "skills");
 
 async function buildSignature(dirs: string[]): Promise<string> {
     const parts: string[] = [];

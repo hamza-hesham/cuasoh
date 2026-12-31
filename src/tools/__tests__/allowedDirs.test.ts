@@ -75,7 +75,7 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
     let registry: ToolRegistry;
 
     beforeEach(async () => {
-        tempBase = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-allowed-dirs-"));
+        tempBase = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-allowed-dirs-"));
         projectRoot = path.join(tempBase, "project");
         outsideDir = path.join(tempBase, "outside-shared");
         await fs.mkdir(projectRoot, { recursive: true });
@@ -136,7 +136,7 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
             const allowed = getAllowedPaths();
             const coreSkills = path.resolve(getUserSkillsDir());
             const baseSkills = path.resolve(path.join(getBaseDir(), "skills"));
-            const rootSkills = path.resolve("/.lite-code/skills");
+            const rootSkills = path.resolve("/.cuasoh/skills");
 
             expect(allowed).toContain(coreSkills);
             expect(allowed).toContain(baseSkills);
@@ -149,7 +149,7 @@ describe("Allowed Directories & Outside Access/Edit Restrictions", () => {
             const verdict = pathReadGuard({ filePath: sampleSkillPath }, {});
             expect(verdict).toEqual({ action: "allow" });
 
-            // Reading from /.lite-code/skills is also allowed
+            // Reading from /.cuasoh/skills is also allowed
             const rootSkillPath = path.join(rootSkills, "custom-skill", "SKILL.md");
             expect(isWithinAllowedPaths(rootSkillPath)).toBe(true);
             expect(pathReadGuard({ filePath: rootSkillPath }, {})).toEqual({ action: "allow" });

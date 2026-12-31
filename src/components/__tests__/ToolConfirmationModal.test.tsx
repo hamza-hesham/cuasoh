@@ -155,16 +155,16 @@ describe("ConfirmationModal", () => {
             preview: {
                 title: "Running shell",
                 action: "Run shell command",
-                target: "/home/hamza/projects/lite-code",
+                target: "/home/hamza/projects/cuasoh",
                 body: { kind: "code", content: "ls -la ~", lang: "bash" },
             },
             targetDir: "/home/hamza",
             reason: "Shell command accesses path outside allowed directories (/home/hamza). User approval is required.",
             onApproveAndAllowDir: allow,
         });
-        expect(view.output()).toContain("Working directory: /home/hamza/projects/lite-code");
+        expect(view.output()).toContain("Working directory: /home/hamza/projects/cuasoh");
         expect(view.output()).toContain("Directory to allow: /home/hamza");
-        expect(view.output()).not.toContain("Directory to allow: /home/hamza/projects/lite-code");
+        expect(view.output()).not.toContain("Directory to allow: /home/hamza/projects/cuasoh");
         expect(view.output()).toContain("ls -la ~");
         await view.press("", { leftArrow: true });
         await view.press("", { return: true });

@@ -203,14 +203,14 @@ describe("terminal theme detection and adaptive palettes", () => {
     });
 });
 
-describe("Cuasoh Code agent identity prompts", () => {
-    it("identifies the primary agent and subagents as Cuasoh Code", async () => {
+describe("Cuasoh agent identity prompts", () => {
+    it("identifies the primary agent and subagents as Cuasoh", async () => {
         const sysPrompt = await getSystemPrompt("sess-id", "/tmp/demo-project");
-        expect(sysPrompt).toContain("You are Cuasoh Code");
-        expect(sysPrompt).not.toContain("You are Lite Code");
+        expect(sysPrompt).toContain("You are Cuasoh,");
+        expect(sysPrompt).not.toMatch(/\bcuasoh\s+code\b/i);
 
         const subPrompt = buildSubAgentPrompt("researcher", "/tmp/demo-project");
-        expect(subPrompt).toContain("called Cuasoh Code");
-        expect(subPrompt).not.toContain("lite-code");
+        expect(subPrompt).toContain("called Cuasoh.");
+        expect(subPrompt).not.toMatch(/\bcuasoh\s+code\b/i);
     });
 });

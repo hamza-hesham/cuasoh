@@ -585,7 +585,7 @@ export class ShellTaskManager {
             try {
                 if (isPersist) {
                     const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-                    const logDir = path.join(tmpdir(), uid !== undefined ? `lite-code-daemons-${uid}` : 'lite-code-daemons');
+                    const logDir = path.join(tmpdir(), uid !== undefined ? `cuasoh-daemons-${uid}` : 'cuasoh-daemons');
                     mkdirSync(logDir, { recursive: true, mode: 0o700 });
                     for (;;) {
                         preallocatedId = this.generateId();

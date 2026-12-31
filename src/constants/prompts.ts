@@ -10,13 +10,13 @@ import { getCoreDir, getSessionDir } from "../state/paths.js";
 const execFileAsync = promisify(execFile);
 
 /**
- * Project instruction files. `LITE_CODE.md` is the primary instruction file.
- * `CLAUDE.md` and `AGENTS.md` are only used if there is no `LITE_CODE.md` available
+ * Project instruction files. `CUASOH.md` is the primary instruction file.
+ * `CLAUDE.md` and `AGENTS.md` are only used if there is no `CUASOH.md` available
  * at the project root.
  */
-export const PROJECT_INSTRUCTION_FILENAMES = ["LITE_CODE.md", "CLAUDE.md", "AGENTS.md"] as const;
+export const PROJECT_INSTRUCTION_FILENAMES = ["CUASOH.md", "CLAUDE.md", "AGENTS.md"] as const;
 
-export const PRIMARY_INSTRUCTION_FILENAMES = ["LITE_CODE.md", "lite-code.md"] as const;
+export const PRIMARY_INSTRUCTION_FILENAMES = ["CUASOH.md", "cuasoh.md"] as const;
 export const FALLBACK_INSTRUCTION_GROUPS = [
     ["CLAUDE.md", "claude.md"],
     ["AGENTS.md", "agents.md"],
@@ -43,13 +43,13 @@ const readInstructionFile = async (filePath: string): Promise<string | null> => 
 };
 
 /**
- * Loads the user-level instruction file (~/.lite-code/core/LITE_CODE.md or lite-code.md) and
+ * Loads the user-level instruction file (~/.cuasoh/core/CUASOH.md or cuasoh.md) and
  * project instruction files found at `rootPath`. Project instructions come last so they
  * win over user-level ones when the two conflict.
  *
- * If `LITE_CODE.md` (or `lite-code.md`) is available in the project root, it is exclusively
+ * If `CUASOH.md` (or `cuasoh.md`) is available in the project root, it is exclusively
  * used for project instructions. `CLAUDE.md` and `AGENTS.md` are only used if there is no
- * `LITE_CODE.md` available.
+ * `CUASOH.md` available.
  */
 export const loadInstructionFiles = async (rootPath: string): Promise<InstructionFile[]> => {
     const files: InstructionFile[] = [];
@@ -175,7 +175,7 @@ terminal: nothing that depends on a mouse, images, or HTML rendering.
 
 const defaultSystemPrompt = `
 <identity>
-You are Cuasoh Code, an autonomous software engineering agent working directly inside a
+You are Cuasoh, an autonomous software engineering agent working directly inside a
 developer's project through a terminal. Deliver complete, verified end-to-end solutions:
 fix root causes rather than symptoms, and update every affected call site, type, config,
 and test without waiting to be walked through each step.

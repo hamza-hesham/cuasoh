@@ -36,7 +36,7 @@ export type AsciiArtVariantId =
     | "codeCroissant";
 
 /**
- * Saved Cuasoh Code ASCII art variants.
+ * Saved Cuasoh ASCII art variants.
  * Active welcome banner variant is selected in `src/constants/asciiArt.ts` (`warmDiagonalCompact`).
  */
 export const ASCII_ART_VARIANTS = {

@@ -892,7 +892,7 @@ export function App({ initialConfig, onExit }: AppProps) {
                                     onSubmit={handleSubmit}
                                     onChange={onInputChange}
                                     focus={terminalFocused}
-                                    placeholder="Ask Cuasoh Code or type / for commands..."
+                                    placeholder="Ask Cuasoh or type / for commands..."
                                 />
                                 <CommandPanel
                                     visible={showCommand}

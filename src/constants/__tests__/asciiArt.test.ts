@@ -8,7 +8,7 @@ import {
     buildHalfBlockArt,
 } from "../asciiArt.js";
 
-describe("Cuasoh Code ASCII art variants", () => {
+describe("Cuasoh ASCII art variants", () => {
     it("uses warmDiagonalCompact as the active 6-row banner art", () => {
         expect(ACTIVE_ASCII_ART_VARIANT).toBe("warmDiagonalCompact");
         expect(CROISSANT_PIXELS).toBe(ASCII_ART_VARIANTS.warmDiagonalCompact.pixels);

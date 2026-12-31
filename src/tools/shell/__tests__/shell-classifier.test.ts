@@ -102,7 +102,7 @@ describe("shell-classifier", () => {
             category: "destructive",
             reason: "The user has not authorized this mutation.",
         })));
-        tempProjectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-classifier-test-"));
+        tempProjectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-classifier-test-"));
     });
 
     afterEach(async () => {
@@ -244,7 +244,7 @@ describe("shell-classifier", () => {
             }
 
             // Symlink escape and sensitive symlink resolution
-            const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-outside-symlink-"));
+            const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-outside-symlink-"));
             try {
                 await fs.mkdir(path.join(outsideDir, "subdir"), { recursive: true });
                 const marker = path.join(outsideDir, "marker.txt");
@@ -1176,10 +1176,10 @@ EOF`;
 
         it("does NOT treat quoted < or > in sed substitutions and grep patterns as filesystem redirections or root /", async () => {
             const projectRoot = "/home/hamza/Desktop/voxelPagonda";
-            const sessionDir = "/home/hamza/.lite-code/sessions/3a3a9435";
+            const sessionDir = "/home/hamza/.cuasoh/sessions/3a3a9435";
             const allowed = [projectRoot, sessionDir, "/tmp"];
 
-            const command = `cd /home/hamza/.lite-code/sessions/3a3a9435/intermediate_results
+            const command = `cd /home/hamza/.cuasoh/sessions/3a3a9435/intermediate_results
 timeout 120 google-chrome-stable --headless=new --no-sandbox --disable-gpu-sandbox \\
   --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader \\
   --virtual-time-budget=25000 --dump-dom "file://$PWD/probe2.html" 2>/tmp/p2.err \\

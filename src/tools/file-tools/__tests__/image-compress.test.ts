@@ -115,7 +115,7 @@ describe("compressImage runtime-agnostic fallbacks", () => {
     let tempDir: string;
 
     beforeEach(async () => {
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-compress-"));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-compress-"));
     });
 
     afterEach(async () => {
@@ -198,7 +198,7 @@ describe.runIf(isBunImageAvailable())("Bun.Image compression & readFile integrat
     let tempDir: string;
 
     beforeEach(async () => {
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-bun-img-"));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-bun-img-"));
     });
 
     afterEach(async () => {

@@ -11,7 +11,7 @@ describe("useDirectoryBrowser", () => {
     let fileName: string;
 
     beforeEach(async () => {
-        base = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-dirbrowser-"));
+        base = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-dirbrowser-"));
         visibleDir = path.join(base, "visible");
         hiddenDir = path.join(base, ".hidden");
         fileName = path.join(base, "file.txt");

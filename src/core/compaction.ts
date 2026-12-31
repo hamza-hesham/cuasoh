@@ -462,7 +462,7 @@ export async function compactMessages(
         }
         fullResponse = summary;
 
-        if (process.env.LITE_CODE_DEBUG_COMPACTION === '1') {
+        if (process.env.CUASOH_DEBUG_COMPACTION === '1') {
             try {
                 const debugData = {
                     timestamp: new Date().toISOString(),

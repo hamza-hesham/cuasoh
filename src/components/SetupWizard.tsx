@@ -440,7 +440,7 @@ export function SetupWizard({
                 models={models}
                 terminalHeight={termHeight}
                 terminalWidth={termWidth}
-                title={`Cuasoh Code setup · ${providerDisplayName || selectedProvider}`}
+                title={`Cuasoh setup · ${providerDisplayName || selectedProvider}`}
                 subtitle={stepperNode}
                 onSelect={(model) => {
                     setStep('done');
@@ -480,7 +480,7 @@ export function SetupWizard({
 
         return (
             <ViewFrame
-                title="Cuasoh Code setup"
+                title="Cuasoh setup"
                 headerRight={<Text color={COLORS.muted}>Step 1 of 3</Text>}
                 subtitle={stepperNode}
                 search={{
@@ -562,7 +562,7 @@ export function SetupWizard({
         mask?: string;
     }) => (
         <ViewFrame
-            title="Cuasoh Code setup"
+            title="Cuasoh setup"
             headerRight={stepHeaderRight}
             subtitle={stepperNode}
             footerHints={[{ key: 'Enter', label: opts.submitLabel }, { key: 'Esc', label: 'back' }]}
@@ -594,7 +594,7 @@ export function SetupWizard({
     if (step === 'envKeyConfirm' && detectedEnv) {
         return (
             <ViewFrame
-                title="Cuasoh Code setup"
+                title="Cuasoh setup"
                 titleColor={COLORS.plan}
                 headerRight={stepHeaderRight}
                 subtitle={stepperNode}
@@ -669,7 +669,7 @@ export function SetupWizard({
     if (step === 'testing') {
         return (
             <ViewFrame
-                title="Cuasoh Code setup"
+                title="Cuasoh setup"
                 headerRight={stepHeaderRight}
                 subtitle={stepperNode}
                 footerHints={[{ key: 'Esc', label: 'cancel' }]}
@@ -695,7 +695,7 @@ export function SetupWizard({
     if (step === 'testFailed') {
         return (
             <ViewFrame
-                title="Cuasoh Code setup"
+                title="Cuasoh setup"
                 titleColor={COLORS.danger}
                 borderColor={COLORS.danger}
                 headerRight={stepHeaderRight}
@@ -753,7 +753,7 @@ export function SetupWizard({
 
     return (
         <ViewFrame
-            title="Cuasoh Code setup"
+            title="Cuasoh setup"
             titleColor={COLORS.plan}
             headerRight={stepHeaderRight}
             subtitle={stepperNode}

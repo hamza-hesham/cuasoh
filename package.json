@@ -1,10 +1,10 @@
 {
-  "name": "lite-code",
+  "name": "cuasoh",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
   "bin": {
-    "lite-code": "./dist/index.js"
+    "cuasoh": "./dist/index.js"
   },
   "scripts": {
     "dev": "tsx src/index.tsx",

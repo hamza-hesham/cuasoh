@@ -26,7 +26,7 @@ vi.mock("ink", async (importOriginal) => {
 const usageMockState = vi.hoisted(() => ({
     events: [] as UsageLedgerEvent[],
     readCalls: 0,
-    exportPath: "/home/tester/.lite-code/usage/export-2026-12-30.json",
+    exportPath: "/home/tester/.cuasoh/usage/export-2026-12-30.json",
     exportFailMessage: null as string | null,
     listeners: new Set<() => void>(),
     version: 0,
@@ -91,7 +91,7 @@ function makeSampleEvents(now = new Date()): UsageLedgerEvent[] {
             kind: "llm",
             ts: isoDaysAgo(0, 1),
             sessionId: "sess-active",
-            projectPath: "/home/tester/projects/lite-code",
+            projectPath: "/home/tester/projects/cuasoh",
             source: "chat",
             provider: "anthropic",
             model: "claude-sonnet-4",
@@ -162,7 +162,7 @@ function makeSampleEvents(now = new Date()): UsageLedgerEvent[] {
             kind: "tool",
             ts: isoDaysAgo(0, 1),
             sessionId: "sess-active",
-            projectPath: "/home/tester/projects/lite-code",
+            projectPath: "/home/tester/projects/cuasoh",
             toolName: "read_file",
             status: "success",
             durationMs: 45,
@@ -172,7 +172,7 @@ function makeSampleEvents(now = new Date()): UsageLedgerEvent[] {
             kind: "tool",
             ts: isoDaysAgo(0, 1),
             sessionId: "sess-active",
-            projectPath: "/home/tester/projects/lite-code",
+            projectPath: "/home/tester/projects/cuasoh",
             toolName: "run_shell",
             status: "denied",
             durationMs: 12,
@@ -209,7 +209,7 @@ const flush = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 beforeEach(() => {
     usageMockState.events = makeSampleEvents();
     usageMockState.readCalls = 0;
-    usageMockState.exportPath = "/home/tester/.lite-code/usage/export-2026-12-30.json";
+    usageMockState.exportPath = "/home/tester/.cuasoh/usage/export-2026-12-30.json";
     usageMockState.exportFailMessage = null;
     usageMockState.version = 0;
 
@@ -334,7 +334,7 @@ describe("StatsView", () => {
         await view.press("", { rightArrow: true });
         const projectsText = view.output();
         expect(projectsText).toContain("Projects (2)");
-        expect(projectsText).toContain("lite-code");
+        expect(projectsText).toContain("cuasoh");
         expect(projectsText).toContain("api-server");
 
         await view.press("", { rightArrow: true });
@@ -365,7 +365,7 @@ describe("StatsView", () => {
             terminalHeight: 28,
         });
 
-        // 7d includes lite-code + api-server (2 models)
+        // 7d includes cuasoh + api-server (2 models)
         await view.press("", { rightArrow: true });
         expect(view.output()).toContain("Models (2)");
 

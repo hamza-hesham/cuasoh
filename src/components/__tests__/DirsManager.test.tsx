@@ -57,7 +57,7 @@ describe("DirsManager", () => {
     let nestedDir: string;
 
     beforeEach(async () => {
-        tempBase = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-dirs-manager-"));
+        tempBase = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-dirs-manager-"));
         projectRoot = path.join(tempBase, "project");
         outsideDir = path.join(tempBase, "outside-shared");
         nestedDir = path.join(outsideDir, "nested");

@@ -198,7 +198,7 @@ describe("SessionsManager", () => {
         makeSummary({
             id: "sess-active",
             title: "Migrate SessionsManager to ViewFrame",
-            rootPath: "/home/dev/lite-code",
+            rootPath: "/home/dev/cuasoh",
             agentMode: "build",
             messageCount: 8,
             taskCount: 2,
@@ -256,7 +256,7 @@ describe("SessionsManager", () => {
         expect(firstRow).not.toContain("●");
 
         // Inspector tray shows active session's details.
-        expect(text).toContain("ID: sess-active · lite-code · /home/dev/lite-code");
+        expect(text).toContain("ID: sess-active · cuasoh · /home/dev/cuasoh");
         expect(text).toContain("build · 3.2k in (1.1k cache) · 900 out · $0.03 · 2 tasks");
 
         const initialLineCount = lines.length;
@@ -306,10 +306,10 @@ describe("SessionsManager", () => {
         expect(view.output()).toContain("1/3");
         expect(view.output()).toContain("› Refactor authentication middleware");
 
-        // Clear and filter by rootPath ('lite-code') -> matches sess-active and highlights match
+        // Clear and filter by rootPath ('cuasoh') -> matches sess-active and highlights match
         await view.pressKey({ escape: true });
         await view.press("/");
-        await view.type("lite-code");
+        await view.type("cuasoh");
         expect(view.output()).toContain("1/3");
         expect(view.output()).toContain("› Migrate SessionsManager to ViewFrame");
 
@@ -361,7 +361,7 @@ describe("SessionsManager", () => {
     });
 
     it("resumes selected session on Enter, creates a new session on 'n', and refreshes on 'r'", async () => {
-        const view = await mountSessions({ activeSessionId: "sess-active", rootPath: "/home/dev/lite-code" });
+        const view = await mountSessions({ activeSessionId: "sess-active", rootPath: "/home/dev/cuasoh" });
 
         // 'r' triggers refresh and shows (loading…) while pending
         let resolveRefresh!: (rows: SessionSummary[]) => void;
@@ -379,7 +379,7 @@ describe("SessionsManager", () => {
 
         // 'n' creates a new session
         await view.press("n");
-        expect(sessionApi.createSession).toHaveBeenCalledWith("/home/dev/lite-code");
+        expect(sessionApi.createSession).toHaveBeenCalledWith("/home/dev/cuasoh");
         expect(view.onSessionChange).toHaveBeenCalledWith(expect.objectContaining({ id: "sess-new" }));
 
         // Move up and press Enter to resume sess-1

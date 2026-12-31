@@ -7,7 +7,7 @@ import * as os from "os";
  * Single source of truth for every on-disk location the app uses.
  *
  * Layout:
- *   ~/.lite-code/
+ *   ~/.cuasoh/
  *     core/                     app-owned data, not session data
  *       config.json
  *       sessions.index.jsonl    catalog of sessions (one JSON object per line)
@@ -26,7 +26,7 @@ import * as os from "os";
  */
 
 export function getBaseDir(): string {
-    return path.join(os.homedir(), ".lite-code");
+    return path.join(os.homedir(), ".cuasoh");
 }
 
 export function getCoreDir(): string {
@@ -63,7 +63,7 @@ export function getUsageDir(): string {
 
 /**
  * Resolves a session's directory, preferring the new `sessions/<id>` location and
- * falling back to the pre-migration flat `~/.lite-code/<id>` path.
+ * falling back to the pre-migration flat `~/.cuasoh/<id>` path.
  *
  * The fallback keeps a partially-migrated install working: if a move fails or the
  * app is interrupted mid-migration, existing sessions still resolve to their files.

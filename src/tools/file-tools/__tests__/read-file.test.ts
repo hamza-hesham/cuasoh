@@ -148,7 +148,7 @@ describe("readFile", () => {
     let tempDir: string;
 
     beforeEach(async () => {
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-read-file-"));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-read-file-"));
         sessionStore._setSession(makeSession(tempDir), { persist: false });
     });
 

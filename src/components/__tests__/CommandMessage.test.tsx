@@ -72,7 +72,7 @@ describe("CommandMessage redesign", () => {
             <CommandMessage
                 content={[
                     "Allowed Directories:",
-                    "  • Project Root: /home/hamza/projects/lite-code (default)",
+                    "  • Project Root: /home/hamza/projects/cuasoh (default)",
                     "",
                     "Usage:",
                     "  /dirs add <path>       Add an allowed directory",

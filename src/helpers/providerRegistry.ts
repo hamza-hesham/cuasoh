@@ -167,7 +167,7 @@ export function updateDynamicProviderRegistry(apiJson: Record<string, any>): voi
 }
 
 /**
- * Lazy synchronous initialization: loads ~/.lite-code/core/cache/models-dev.json
+ * Lazy synchronous initialization: loads ~/.cuasoh/core/cache/models-dev.json
  * if present on disk, ensuring instant provider availability.
  */
 export function ensureRegistryLoaded(): void {

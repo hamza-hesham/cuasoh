@@ -200,7 +200,7 @@ export async function executeSubAgent(
     // Save conversation log (skip when session persistence is disabled, e.g. ephemeral headless runs)
     if (sessionStore.isPersistenceEnabled()) {
         try {
-            const logDir = session?.id ? path.join(getSessionDir(session.id), 'subagents') : path.join(os.tmpdir(), 'lite-code-subagents');
+            const logDir = session?.id ? path.join(getSessionDir(session.id), 'subagents') : path.join(os.tmpdir(), 'cuasoh-subagents');
             if (session?.id) {
                 await fs.access(getSessionDir(session.id));
             }

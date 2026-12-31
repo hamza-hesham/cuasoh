@@ -37,7 +37,7 @@ describe('state/usageStore', () => {
                 },
             },
         });
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lite-code-usage-store-'));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cuasoh-usage-store-'));
         setUsageDirOverride(tempDir);
     });
 
@@ -141,7 +141,7 @@ describe('state/usageStore', () => {
     });
 
     it('persists costUsd, tokensCache, and tokensCacheWrite on Session and SessionSummary', async () => {
-        const sessionsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lite-code-sess-cost-'));
+        const sessionsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'cuasoh-sess-cost-'));
         const sessDir = path.join(sessionsRoot, 'sess-cost');
         const metaFile = path.join(sessDir, 'session.json');
         const indexFile = path.join(sessionsRoot, 'sessions.index.jsonl');

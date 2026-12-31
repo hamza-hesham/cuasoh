@@ -30,7 +30,7 @@ describe("grep", () => {
     let tempDir: string;
 
     beforeEach(async () => {
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-grep-"));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-grep-"));
         sessionStore._setSession(makeSession(tempDir), { persist: false });
         await fs.writeFile(path.join(tempDir, "sample.txt"), "hello world\n", "utf-8");
     });

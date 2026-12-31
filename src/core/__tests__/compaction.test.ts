@@ -1242,9 +1242,9 @@ describe('compactMessages', () => {
         expect(receivedPrompt).not.toContain('sh-done');
     });
 
-    it('does not write compaction_debug_*.json files unless LITE_CODE_DEBUG_COMPACTION=1', async () => {
-        const prev = process.env.LITE_CODE_DEBUG_COMPACTION;
-        delete process.env.LITE_CODE_DEBUG_COMPACTION;
+    it('does not write compaction_debug_*.json files unless CUASOH_DEBUG_COMPACTION=1', async () => {
+        const prev = process.env.CUASOH_DEBUG_COMPACTION;
+        delete process.env.CUASOH_DEBUG_COMPACTION;
         const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
         try {
             const messages = buildConversation(20);
@@ -1260,7 +1260,7 @@ describe('compactMessages', () => {
             expect(mockWriteFile).not.toHaveBeenCalled();
             expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Saved compaction debug info'));
 
-            process.env.LITE_CODE_DEBUG_COMPACTION = '1';
+            process.env.CUASOH_DEBUG_COMPACTION = '1';
             const debugResult = await compactMessages(messages, [], {
                 provider: fakeProvider('Debug summary'),
                 model: 'test-model',
@@ -1271,8 +1271,8 @@ describe('compactMessages', () => {
             expect(String(mockWriteFile.mock.calls[0]?.[0])).toMatch(/compaction_debug_\d+\.json$/);
         } finally {
             logSpy.mockRestore();
-            if (prev === undefined) delete process.env.LITE_CODE_DEBUG_COMPACTION;
-            else process.env.LITE_CODE_DEBUG_COMPACTION = prev;
+            if (prev === undefined) delete process.env.CUASOH_DEBUG_COMPACTION;
+            else process.env.CUASOH_DEBUG_COMPACTION = prev;
         }
     });
 });

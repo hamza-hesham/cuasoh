@@ -509,7 +509,7 @@ describe("End-to-end image reading across agentLoop, compaction, and session per
     const prevSession = sessionStore.getSnapshot();
 
     beforeEach(async () => {
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-img-e2e-"));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-img-e2e-"));
         if (!toolRegistry.has("read_file")) {
             toolRegistry.register(readFileTool);
         }

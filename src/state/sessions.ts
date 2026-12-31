@@ -75,7 +75,7 @@ export const SESSION_FOLDERS = [
 /**
  * Resolves the root directory path where files for a specific session are stored.
  *
- * Sessions live under `~/.lite-code/sessions/<sessionId>`. See `paths.ts` for the
+ * Sessions live under `~/.cuasoh/sessions/<sessionId>`. See `paths.ts` for the
  * full layout.
  *
  * @param sessionId - Unique identifier of the session.
@@ -103,7 +103,7 @@ export async function ensureSessionFolders(sessionId: string) {
  * Initializes and persists a brand-new session on disk.
  *
  * Generates a unique 8-character ID, sets up necessary session subdirectories,
- * creates the project tracking directory under `~/.lite-code/projects/<name>`,
+ * creates the project tracking directory under `~/.cuasoh/projects/<name>`,
  * builds the default session object, and performs an initial immediate save.
  *
  * @param rootPath - Root directory of the project workspace being worked on.
@@ -1305,8 +1305,8 @@ export type SessionSummary = {
  * instead of a scan, and it does not misfire on sessions whose metadata is empty or
  * corrupt, which never receive an index line by design.
  *
- * @param options.sessionsDir - Directory of session folders. Defaults to `~/.lite-code/sessions`.
- * @param options.indexFile - Index path. Defaults to `~/.lite-code/core/sessions.index.jsonl`.
+ * @param options.sessionsDir - Directory of session folders. Defaults to `~/.cuasoh/sessions`.
+ * @param options.indexFile - Index path. Defaults to `~/.cuasoh/core/sessions.index.jsonl`.
  * @returns Summaries sorted by `updatedAt` descending.
  */
 export async function listSessions(

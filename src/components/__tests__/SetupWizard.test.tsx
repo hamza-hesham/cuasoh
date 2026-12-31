@@ -162,7 +162,7 @@ describe("SetupWizard", () => {
         const view = await mountWizard({ terminalWidth: 100, terminalHeight: 28 });
 
         const initial = view.output();
-        expect(initial).toContain("Cuasoh Code setup");
+        expect(initial).toContain("Cuasoh setup");
         expect(initial).toContain("Step 1 of 3");
         expect(initial).toContain("● 1. Provider ── ○ 2. Configure & Auth ── ○ 3. Model");
         expect(initial).toContain("/ filter providers…");
@@ -276,7 +276,7 @@ describe("SetupWizard", () => {
         await flush();
 
         const modelStep = view.output();
-        expect(modelStep).toContain("Cuasoh Code setup · My Local LLM");
+        expect(modelStep).toContain("Cuasoh setup · My Local LLM");
         expect(modelStep).toContain("✔ 1. Provider ── ✔ 2. Configure & Auth ── ● 3. Model");
         expect(modelStep).toContain("› Llama 3.1 8B");
         expect(modelStep).toContain("Qwen 2.5 Coder");
@@ -358,7 +358,7 @@ describe("SetupWizard", () => {
         await view.type("gpt-4o, gpt-4o-mini");
         await view.pressKey({ return: true });
 
-        expect(view.output()).toContain("Cuasoh Code setup · OpenAI");
+        expect(view.output()).toContain("Cuasoh setup · OpenAI");
         expect(view.output()).toContain("› gpt-4o");
         await view.pressKey({ return: true });
         expect(view.onComplete).toHaveBeenCalledWith(
@@ -375,10 +375,15 @@ describe("SetupWizard", () => {
             const view = await mountWizard({ terminalWidth: cols, terminalHeight: rows });
             const text = view.output();
             assertFrameInvariants(text, cols, rows);
-            expect(text).toContain("Cuasoh Code setup");
+            expect(text).toContain("Cuasoh setup");
             expect(text).toContain("Step 1 of 3");
             expect(text).toContain("● 1. Provider ── ○ 2. Configure & Auth ── ○ 3. Model");
-            expect(text).toContain(`↓ 1/${totalPresets}`);
+            if (cols === 120 && totalPresets <= 16) {
+                // On a clean install with only the 16 static presets, all rows fit at 120×35.
+                expect(text).toMatch(new RegExp(`/ filter providers…\\s+${totalPresets}\\b`));
+            } else {
+                expect(text).toContain(`↓ 1/${totalPresets}`);
+            }
         }
 
         // Narrower than innerWidth 56 (e.g., terminalWidth 56 -> innerWidth 52) uses compact stepper

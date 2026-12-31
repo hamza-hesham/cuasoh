@@ -102,7 +102,7 @@ function resolveConnectionConfigFromApp(
 }
 
 /**
- * Headless runner for Lite Code.
+ * Headless runner for Cuasoh.
  * Executes agent sessions programmatically without TUI/Ink mounting.
  * Full integration with Auto Mode, Tool Guards, and 3-Tier Shell Classifier.
  */

@@ -131,11 +131,11 @@ async function renderChatArea(messages: ChatMessage[], width = 80, height = 24) 
 const logoSignature = ASCII_ART.split("\n")[2]!.trim();
 
 describe("WelcomeMessage simplified layout and visibility", () => {
-    it("shows the scaled 6-row ASCII logo alongside the 6-line Cuasoh Code card on standard and wide screens", async () => {
+    it("shows the scaled 6-row ASCII logo alongside the 6-line Cuasoh card on standard and wide screens", async () => {
         const { output } = await renderWelcome(120, 30);
         const out = output();
         expect(out).toContain(logoSignature);
-        expect(out).toContain("Cuasoh Code");
+        expect(out).toContain("Cuasoh");
         expect(out).toContain("claude-sonnet-4 · Anthropic");
         expect(out).toContain("(ui-work)");
         expect(out).toContain("/ Commands");
@@ -154,7 +154,7 @@ describe("WelcomeMessage simplified layout and visibility", () => {
         const { output } = await renderWelcome(80, 24);
         const out = output();
         expect(out).toContain(logoSignature);
-        expect(out).toContain("Cuasoh Code");
+        expect(out).toContain("Cuasoh");
         expect(out).toContain("/ Commands");
         expect(out.trimEnd().split("\n")).toHaveLength(6);
     });
@@ -163,7 +163,7 @@ describe("WelcomeMessage simplified layout and visibility", () => {
         const { output } = await renderWelcome(70, 30);
         const out = output();
         expect(out).not.toContain(logoSignature);
-        expect(out).toContain("Cuasoh Code");
+        expect(out).toContain("Cuasoh");
         expect(out).toContain("/ Commands");
         expect(out.trimEnd().split("\n")).toHaveLength(6);
     });
@@ -172,7 +172,7 @@ describe("WelcomeMessage simplified layout and visibility", () => {
         const { output } = await renderWelcome(45, 20);
         const out = output();
         expect(out).not.toContain(logoSignature);
-        expect(out).toContain("Cuasoh Code");
+        expect(out).toContain("Cuasoh");
         expect(out).toContain("/ Commands");
         expect(out).toContain("Ctrl+O Details");
         const shortcutLines = out
@@ -188,7 +188,7 @@ describe("WelcomeMessage simplified layout and visibility", () => {
         const { output } = await renderWelcome(120, 14);
         const out = output();
         expect(out).not.toContain(logoSignature);
-        expect(out).toContain("Cuasoh Code");
+        expect(out).toContain("Cuasoh");
         expect(out).toContain("/ Commands");
     });
 
@@ -238,7 +238,7 @@ describe("ChatArea welcome empty-state behavior", () => {
             { role: "system", content: "You are an assistant." },
             { role: "command", content: "New session started.", metadata: { commandType: "success" } },
         ]);
-        expect(out).toContain("Cuasoh Code");
+        expect(out).toContain("Cuasoh");
         expect(out).toContain("New session started.");
     });
 
@@ -249,7 +249,7 @@ describe("ChatArea welcome empty-state behavior", () => {
             { role: "user", content: "Hello world" },
         ]);
         expect(out).toContain("Hello world");
-        expect(out).not.toContain("Cuasoh Code");
+        expect(out).not.toContain("Cuasoh");
         expect(out).not.toContain(logoSignature);
     });
 
@@ -258,7 +258,7 @@ describe("ChatArea welcome empty-state behavior", () => {
             { role: "command", content: ASCII_ART, metadata: { isAsciiArt: true } },
             { role: "system", content: "You are an assistant." },
         ]);
-        const matches = out.match(/Cuasoh Code/g) ?? [];
+        const matches = out.match(/Cuasoh/g) ?? [];
         expect(matches).toHaveLength(1);
     });
 

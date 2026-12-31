@@ -30,7 +30,7 @@ describe("writeFile", () => {
     let tempDir: string;
 
     beforeEach(async () => {
-        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lite-code-write-file-"));
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cuasoh-write-file-"));
         sessionStore._setSession(makeSession(tempDir), { persist: false });
     });
 

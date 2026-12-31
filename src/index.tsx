@@ -33,8 +33,8 @@ export function formatCliUsage(): string {
         `${APP_NAME} v${APP_VERSION}`,
         '',
         'Usage:',
-        '  lite-code [options]',
-        '  lite-code --headless [options] <prompt>',
+        '  cuasoh [options]',
+        '  cuasoh --headless [options] <prompt>',
         '',
         'Interactive Options:',
         '  --session <id>       Resume a specific session by ID',
@@ -311,7 +311,7 @@ function Root({ onExit }: RootProps) {
     if (loading) {
         return (
             <Box flexDirection="column" paddingX={1}>
-                <Text color={COLORS.focus}>Preheating Cuasoh Code…</Text>
+                <Text color={COLORS.focus}>Preheating Cuasoh…</Text>
             </Box>
         );
     }
@@ -442,7 +442,7 @@ if (isDirectExecution()) {
     const cliArgs = process.argv.slice(2);
 
     if (hasHeadlessFlag(cliArgs)) {
-        (globalThis as Record<string, unknown>).__LITE_CODE_VIA_INDEX__ = true;
+        (globalThis as Record<string, unknown>).__CUASOH_VIA_INDEX__ = true;
         import('./headless/cli.js')
             .then(({ runHeadlessCli }) => runHeadlessCli(cliArgs))
             .then((code) => {

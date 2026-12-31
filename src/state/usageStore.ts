@@ -112,7 +112,7 @@ function effectiveUsageDir(): string {
 
 function isPersistenceEnabled(): boolean {
     if (usageDirOverride !== null) return true;
-    return !process.env.VITEST && process.env.LITE_CODE_DISABLE_USAGE !== "1";
+    return !process.env.VITEST && process.env.CUASOH_DISABLE_USAGE !== "1";
 }
 
 function monthKeyFromIso(iso: string): string {

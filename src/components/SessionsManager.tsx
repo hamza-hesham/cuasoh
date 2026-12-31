@@ -336,7 +336,7 @@ export function SessionsManager({
                             </Text>
                         ) : null}
                         <Text color={COLORS.muted} wrap="wrap">
-                            This removes its history from the list. Session files in ~/.lite-code are kept.
+                            This removes its history from the list. Session files in ~/.cuasoh are kept.
                         </Text>
                     </Box>
                 )}

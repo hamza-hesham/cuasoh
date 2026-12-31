@@ -17,7 +17,7 @@ import {
 } from '../models.js';
 
 describe('modelsSync', () => {
-    const testDir = path.join(os.tmpdir(), `lite-code-sync-test-${Date.now()}`);
+    const testDir = path.join(os.tmpdir(), `cuasoh-sync-test-${Date.now()}`);
     const testCacheFile = path.join(testDir, 'models-dev.json');
     const testMetaFile = path.join(testDir, 'models-dev.meta.json');
 

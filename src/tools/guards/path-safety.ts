@@ -130,8 +130,8 @@ export function isPathWithinDir(targetPath: string, dirPath: string): boolean {
 /**
  * Returns the list of allowed paths for the current session:
  * - The session's `rootPath`
- * - The session's data directory (`~/.lite-code/sessions/<id>`)
- * - The user skills directory (`~/.lite-code/core/skills`, `~/.lite-code/skills`, `/.lite-code/skills`)
+ * - The session's data directory (`~/.cuasoh/sessions/<id>`)
+ * - The user skills directory (`~/.cuasoh/core/skills`, `~/.cuasoh/skills`, `/.cuasoh/skills`)
  * - Any user-configured `allowedDirs` stored in `session.settings.allowedDirs`
  */
 export function getAllowedPaths(
@@ -156,14 +156,14 @@ export function getAllowedPaths(
         }
     }
 
-    // Always allow user skills directories in ~/.lite-code and /.lite-code
+    // Always allow user skills directories in ~/.cuasoh and /.cuasoh
     const baseDir = getBaseDir();
     paths.push(resolvePhysicalPath(getUserSkillsDir()));
     paths.push(resolvePhysicalPath(path.join(baseDir, "skills")));
-    if (process.env.LITE_CODE_USER_SKILLS_DIR) {
-        paths.push(resolvePhysicalPath(process.env.LITE_CODE_USER_SKILLS_DIR));
+    if (process.env.CUASOH_USER_SKILLS_DIR) {
+        paths.push(resolvePhysicalPath(process.env.CUASOH_USER_SKILLS_DIR));
     }
-    paths.push(resolvePhysicalPath("/.lite-code/skills"));
+    paths.push(resolvePhysicalPath("/.cuasoh/skills"));
 
     for (const dir of userDirs) {
         if (dir && typeof dir === "string" && dir.trim()) {
