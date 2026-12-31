@@ -507,9 +507,7 @@ export function SetupWizard({
                                 const env = detectEnvForProvider(p.name);
                                 const rawBadge = env?.envKeyValue
                                     ? `key in ${env.envKeyName}`
-                                    : p.name === 'ollama'
-                                        ? 'local default'
-                                        : '';
+                                    : '';
                                 const badgeText = rawBadge && layout.innerWidth >= 36
                                     ? clipText(rawBadge, Math.max(8, layout.innerWidth - 18))
                                     : '';

@@ -42,7 +42,7 @@ interface UseProviderManagerReturn {
     addCustomProvider: (params: { name: string; displayName: string; baseUrl: string; apiKey?: string; modelName?: string }) => Promise<void>;
 }
 
-const BUILT_IN_NAMES = new Set(['ollama', 'openai', 'gemini', 'anthropic']);
+const BUILT_IN_NAMES = new Set(['ollama', 'openai']);
 
 function getBuiltInConfig(name: string): ProviderConnectionConfig | undefined {
     switch (name) {
@@ -53,17 +53,6 @@ function getBuiltInConfig(name: string): ProviderConnectionConfig | undefined {
             if (process.env.OPENAI_API_KEY) cfg.apiKey = process.env.OPENAI_API_KEY;
             if (process.env.OPENAI_BASE_URL) cfg.baseUrl = process.env.OPENAI_BASE_URL;
             if (process.env.OPENAI_CUSTOM_MODELS) cfg.customModels = process.env.OPENAI_CUSTOM_MODELS;
-            return Object.keys(cfg).length > 0 ? cfg : undefined;
-        }
-        case 'gemini': {
-            const cfg: ProviderConnectionConfig = {};
-            const key = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
-            if (key) cfg.apiKey = key;
-            return Object.keys(cfg).length > 0 ? cfg : undefined;
-        }
-        case 'anthropic': {
-            const cfg: ProviderConnectionConfig = {};
-            if (process.env.ANTHROPIC_API_KEY) cfg.apiKey = process.env.ANTHROPIC_API_KEY;
             return Object.keys(cfg).length > 0 ? cfg : undefined;
         }
         default:
@@ -194,7 +183,7 @@ export function useProviderManager({
             // configured one so config never points at an unregistered name.
             if (config.activeProvider === name) {
                 const remaining = Object.keys(config.providers).filter(n => n !== name);
-                config.activeProvider = remaining[0] ?? 'ollama';
+                config.activeProvider = remaining[0] ?? '';
                 config.model = '';
             }
             await saveConfig(config);

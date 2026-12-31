@@ -158,7 +158,7 @@ function assertFrameInvariants(text: string, cols: number, rows: number) {
 
 describe("SetupWizard", () => {
     it("supports Step 1 always-on search, arrow/Ctrl+P/N navigation, Esc clear vs exit, badges, and preset selection to Step 2", async () => {
-        process.env.ANTHROPIC_API_KEY = "sk-ant-1234567890abcdef";
+        process.env.OPENAI_API_KEY = "sk-openai-1234567890abcdef";
         const view = await mountWizard({ terminalWidth: 100, terminalHeight: 28 });
 
         const initial = view.output();
@@ -166,20 +166,22 @@ describe("SetupWizard", () => {
         expect(initial).toContain("Step 1 of 3");
         expect(initial).toContain("● 1. Provider ── ○ 2. Configure & Auth ── ○ 3. Model");
         expect(initial).toContain("/ filter providers…");
-        expect(initial).toContain("› Anthropic");
-        expect(initial).toContain("key in ANTHROPIC_API_KEY");
-        expect(initial).toContain("local default");
+        expect(initial).toContain("› OpenAI");
+        expect(initial).toContain("key in OPENAI_API_KEY");
+        expect(initial).not.toContain("local default");
+        expect(initial).not.toContain("Anthropic");
+        expect(initial).not.toContain("Google Gemini");
         expect(initial).toContain("Esc exit");
 
         // Navigate down with ↓ and Ctrl+N, then back up with ↑ and Ctrl+P
         await view.pressKey({ downArrow: true });
-        expect(view.output()).toContain("› OpenAI");
+        expect(view.output()).toContain("› Ollama");
         await view.press("n", { ctrl: true });
-        expect(view.output()).toContain("› Google Gemini");
+        expect(view.output()).toContain("› Custom (OpenAI-compatible)");
         await view.press("p", { ctrl: true });
-        expect(view.output()).toContain("› OpenAI");
+        expect(view.output()).toContain("› Ollama");
         await view.pressKey({ upArrow: true });
-        expect(view.output()).toContain("› Anthropic");
+        expect(view.output()).toContain("› OpenAI");
 
         // Always-on search filters immediately and updates Esc hint to "Esc clear"
         const totalPresets = getAvailablePresets().length;
@@ -199,18 +201,18 @@ describe("SetupWizard", () => {
 
         // PageDown / PageUp move through the list
         await view.pressKey({ pageDown: true });
-        expect(view.output()).not.toContain("› Anthropic");
+        expect(view.output()).not.toContain("› OpenAI");
         await view.pressKey({ pageUp: true });
-        expect(view.output()).toContain("› Anthropic");
+        expect(view.output()).toContain("› OpenAI");
 
-        // Selecting Anthropic (with env key) moves to Step 2 envKeyConfirm
+        // Selecting OpenAI (with env key) moves to Step 2 envKeyConfirm
         await view.pressKey({ return: true });
         const step2 = view.output();
         expect(step2).toContain("Step 2 of 3");
         expect(step2).toContain("✔ 1. Provider ── ● 2. Configure & Auth ── ○ 3. Model");
         expect(step2).toContain("API Key detected in environment");
-        expect(step2).toContain("Variable: ANTHROPIC_API_KEY");
-        expect(step2).toContain("sk-a••••••••cdef");
+        expect(step2).toContain("Variable: OPENAI_API_KEY");
+        expect(step2).toContain("sk-o••••••••cdef");
         expect(step2).toContain("[1] Use detected key");
         expect(step2).toContain("[2] Enter a different API key");
 
@@ -379,7 +381,7 @@ describe("SetupWizard", () => {
             expect(text).toContain("Step 1 of 3");
             expect(text).toContain("● 1. Provider ── ○ 2. Configure & Auth ── ○ 3. Model");
             if (cols === 120 && totalPresets <= 16) {
-                // On a clean install with only the 16 static presets, all rows fit at 120×35.
+                // On a clean install with only the static presets, all rows fit at 120×35.
                 expect(text).toMatch(new RegExp(`/ filter providers…\\s+${totalPresets}\\b`));
             } else {
                 expect(text).toContain(`↓ 1/${totalPresets}`);

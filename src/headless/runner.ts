@@ -178,8 +178,11 @@ export class HeadlessRunner {
                 providerName = this.options.providerName;
                 this.provider = getProvider(providerName);
             } else {
-                providerName = config?.activeProvider || "ollama";
+                providerName = config?.activeProvider?.trim() || "";
                 try {
+                    if (!providerName) {
+                        throw new Error("No active provider configured.");
+                    }
                     this.provider = getProvider(providerName);
                 } catch {
                     const candidates = Object.keys(config?.providers ?? {}).filter(n => {
@@ -190,22 +193,16 @@ export class HeadlessRunner {
                             return false;
                         }
                     });
-                    const fallbackName = candidates[0] ?? "ollama";
-                    try {
+                    const fallbackName = candidates[0];
+                    if (fallbackName) {
                         this.provider = getProvider(fallbackName);
                         providerName = fallbackName;
-                    } catch {
-                        const all = listProviders();
-                        if (all.length > 0 && all[0]) {
-                            this.provider = getProvider(all[0].name);
-                            providerName = all[0].name;
-                        }
                     }
                 }
             }
 
             if (!this.provider) {
-                throw new Error("No AI provider available for HeadlessRunner.");
+                throw new Error("No AI provider configured for HeadlessRunner. Run setup or pass --provider.");
             }
 
             this.model = this.options.model || config?.model || "default-model";

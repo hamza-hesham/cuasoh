@@ -69,6 +69,7 @@ describe("HeadlessRunner", () => {
             const runner = trackRunner(
                 createHeadlessRunner({
                     projectRoot: tempDir,
+                    provider: makeMockProvider([]),
                     autoAcceptEdits: true,
                     agentMode: "build",
                 })
@@ -94,6 +95,7 @@ describe("HeadlessRunner", () => {
             const runner = trackRunner(
                 createHeadlessRunner({
                     projectRoot: tempDir,
+                    provider: makeMockProvider([]),
                 })
             );
 
@@ -177,6 +179,22 @@ describe("HeadlessRunner", () => {
             );
 
             await expect(runner.init()).rejects.toThrow();
+        });
+
+        it("fails fast when config has no activeProvider and no configured providers instead of defaulting to ollama", async () => {
+            vi.spyOn(configModule, "loadConfig").mockResolvedValue({
+                activeProvider: "",
+                model: "",
+                providers: {},
+            });
+
+            const runner = trackRunner(
+                createHeadlessRunner({
+                    projectRoot: tempDir,
+                })
+            );
+
+            await expect(runner.init()).rejects.toThrow(/No AI provider configured/);
         });
     });
 
@@ -1166,6 +1184,7 @@ describe("HeadlessRunner", () => {
             const runner = trackRunner(
                 createHeadlessRunner({
                     projectRoot: tempDir,
+                    provider: makeMockProvider([]),
                     autoAcceptEdits: false,
                     onConfirm: "approve-all",
                 })

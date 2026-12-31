@@ -150,8 +150,20 @@ describe('providerRegistry', () => {
         expect(defaultBaseUrlFor('friendli')).toBe('https://api.friendli.ai/serverless/v1');
     });
 
-    it('merges presets in getAvailablePresets with custom as number 5 in featured presets', () => {
+    it('merges presets in getAvailablePresets with custom as number 3 in featured presets and skips non-OpenAI-compatible providers', () => {
         const mockApiJson = {
+            anthropic: {
+                id: 'anthropic',
+                name: 'Anthropic',
+                npm: '@ai-sdk/anthropic',
+                models: { 'claude-sonnet-4': {} },
+            },
+            google: {
+                id: 'google',
+                name: 'Google',
+                npm: '@ai-sdk/google',
+                models: { 'gemini-2.5-pro': {} },
+            },
             aimlapi: {
                 id: 'aimlapi',
                 name: 'AI/ML API',
@@ -172,13 +184,16 @@ describe('providerRegistry', () => {
         // Starts with featured presets
         expect(presets.slice(0, FEATURED_PRESETS.length).map(p => p.name)).toEqual(FEATURED_PRESETS.map(p => p.name));
 
-        // Number 5 in setup is custom (OpenAI-compatible)
-        expect(presets[4].name).toBe('custom');
+        // Number 3 in setup is custom (OpenAI-compatible)
+        expect(presets[2].name).toBe('custom');
 
-        // Includes dynamically injected presets
+        // Includes dynamically injected OpenAI-compatible presets, excluding non-OpenAI-compatible ones
         const names = presets.map(p => p.name);
         expect(names).toContain('aimlapi');
         expect(names).toContain('baseten');
+        expect(names).not.toContain('anthropic');
+        expect(names).not.toContain('google');
+        expect(names).not.toContain('gemini');
     });
 
     it('resolves known provider base URLs without synchronously reading models-dev.json', () => {

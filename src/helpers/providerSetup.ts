@@ -43,20 +43,12 @@ export interface DetectedEnvInfo {
 
 export function detectEnvForProvider(providerName: string): DetectedEnvInfo | null {
     const norm = providerName.toLowerCase();
-    if (norm === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
-        return { envKeyName: 'ANTHROPIC_API_KEY', envKeyValue: process.env.ANTHROPIC_API_KEY };
-    }
     if (norm === 'openai' && process.env.OPENAI_API_KEY) {
         return {
             envKeyName: 'OPENAI_API_KEY',
             envKeyValue: process.env.OPENAI_API_KEY,
             ...(process.env.OPENAI_BASE_URL ? { baseUrl: process.env.OPENAI_BASE_URL } : {})
         };
-    }
-    if (norm === 'gemini' && (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)) {
-        const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY!;
-        const name = process.env.GEMINI_API_KEY ? 'GEMINI_API_KEY' : 'GOOGLE_API_KEY';
-        return { envKeyName: name, envKeyValue: key };
     }
     if (norm === 'openrouter' && process.env.OPENROUTER_API_KEY) {
         return { envKeyName: 'OPENROUTER_API_KEY', envKeyValue: process.env.OPENROUTER_API_KEY };
@@ -117,9 +109,7 @@ export interface ProviderPreset {
 }
 
 export const WIZARD_PRESETS: ProviderPreset[] = [
-    { name: 'anthropic', displayName: 'Anthropic', description: KNOWN_PROVIDER_DESCRIPTIONS['anthropic'] },
     { name: 'openai', displayName: 'OpenAI', description: KNOWN_PROVIDER_DESCRIPTIONS['openai'] },
-    { name: 'gemini', displayName: 'Google Gemini', description: KNOWN_PROVIDER_DESCRIPTIONS['gemini'] },
     { name: 'ollama', displayName: 'Ollama', description: KNOWN_PROVIDER_DESCRIPTIONS['ollama'], defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL },
     { name: 'custom', displayName: 'Custom (OpenAI-compatible)', description: 'LocalAI, vLLM, LM Studio, etc.', isCustom: true },
     { name: 'openrouter', displayName: 'OpenRouter', description: KNOWN_PROVIDER_DESCRIPTIONS['openrouter'], isCustom: true, defaultBaseUrl: DEFAULT_OPENROUTER_BASE_URL },
@@ -129,9 +119,7 @@ export const WIZARD_PRESETS: ProviderPreset[] = [
 ];
 
 export const FEATURED_PRESETS: ProviderPreset[] = [
-    { name: 'anthropic', displayName: 'Anthropic', description: KNOWN_PROVIDER_DESCRIPTIONS['anthropic'] },
     { name: 'openai', displayName: 'OpenAI', description: KNOWN_PROVIDER_DESCRIPTIONS['openai'] },
-    { name: 'gemini', displayName: 'Google Gemini', description: KNOWN_PROVIDER_DESCRIPTIONS['gemini'] },
     { name: 'ollama', displayName: 'Ollama', description: KNOWN_PROVIDER_DESCRIPTIONS['ollama'], defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL },
     { name: 'custom', displayName: 'Custom (OpenAI-compatible)', description: 'LocalAI, vLLM, LM Studio, etc.', isCustom: true },
     { name: 'openrouter', displayName: 'OpenRouter', description: KNOWN_PROVIDER_DESCRIPTIONS['openrouter'], isCustom: true, defaultBaseUrl: DEFAULT_OPENROUTER_BASE_URL },
@@ -160,6 +148,7 @@ export function getAvailablePresets(): ProviderPreset[] {
     for (const reg of registryProviders) {
         const idLower = reg.id.toLowerCase();
         if (featuredNames.has(idLower)) continue;
+        if (!reg.isOpenAICompatible) continue;
 
         dynamicPresets.push({
             name: reg.id,
