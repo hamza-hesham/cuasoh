@@ -92,14 +92,45 @@ jobs:
           name: release-dist
           path: release-dist
 
-      - name: Smoke test windows-x64
+      - name: Smoke test install.ps1 and windows-x64
         shell: pwsh
         run: |
-          $dest = Join-Path $env:TEMP "smoke-win"
-          Expand-Archive -Path release-dist/cuasoh-windows-x64.zip -DestinationPath $dest -Force
-          & (Join-Path $dest "cuasoh.exe") --version
-          & (Join-Path $dest "cuasoh.exe") --help | Out-Null
-          & (Join-Path $dest "cuasoh.exe") --headless --help | Out-Null
+          $ErrorActionPreference = "Stop"
+          $port = 18765
+          $serverScript = Join-Path $env:TEMP "serve-release.cjs"
+          @'
+          const http = require("http"), fs = require("fs"), path = require("path");
+          const dir = path.resolve(process.argv[2]);
+          http.createServer((req, res) => {
+            const file = path.join(dir, path.basename(req.url.split("?")[0]));
+            if (!fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
+            res.setHeader("Content-Type", "application/octet-stream");
+            fs.createReadStream(file).pipe(res);
+          }).listen(Number(process.argv[3]), "127.0.0.1");
+          '@ | Set-Content -Path $serverScript -Encoding Ascii
+          $distDir = (Resolve-Path "release-dist").Path
+          $server = Start-Process -FilePath node -ArgumentList "`"$serverScript`"", "`"$distDir`"", "$port" -PassThru -WindowStyle Hidden
+          try {
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $deadline) {
+              try { Invoke-WebRequest -Uri "http://127.0.0.1:$port/install.ps1" -UseBasicParsing | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
+            }
+            $env:CUASOH_BASE_URL = "http://127.0.0.1:$port"
+            foreach ($shell in @("powershell", "pwsh")) {
+              $dest = Join-Path $env:TEMP "smoke-win-$shell"
+              $env:CUASOH_INSTALL_DIR = $dest
+              $cmd = "`$ErrorActionPreference='Stop'; if (`$PSVersionTable['PSEdition'] -ne 'Core') { Import-Module PSReadLine -ErrorAction SilentlyContinue }; Set-StrictMode -Version Latest; irm 'http://127.0.0.1:$port/install.ps1' | iex"
+              & $shell -NoProfile -Command $cmd
+              if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed under $shell ($LASTEXITCODE)" }
+              $exe = Join-Path $dest "cuasoh.exe"
+              foreach ($flag in @(@("--version"), @("--help"), @("--headless", "--help"))) {
+                & $exe @flag | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "cuasoh.exe $($flag -join ' ') failed under $shell ($LASTEXITCODE)" }
+              }
+            }
+          } finally {
+            if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+          }
 
   smoke-macos:
     needs: build
